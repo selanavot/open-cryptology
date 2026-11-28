@@ -2,7 +2,7 @@ import { canonicalId, confirmCurrent, eprintSize, getPaper, knownCopy, parseAuth
 import { coverageChanged } from "./years";
 import { pendingDuplicate, queueForReview } from "./quarantine";
 import { activeContentScan, API_LIMITS, ipHash, overLimit, reviewQueueFull, scanPdf } from "./uploadguard";
-import { verifyPdf } from "./verify";
+import { resavedBy, verifyPdf } from "./verify";
 
 // Upload API for AI agents: POST /api/upload/YYYY/NNNN with the PDF as the request body
 // (Content-Type: application/pdf) or as a multipart "file" field. No CAPTCHA. Files that pass the
@@ -69,9 +69,10 @@ export async function apiUpload(env: Env, req: Request, url: URL, year: number, 
       eprint_pdf: { size: latest, as_of: p.pdf_latest_at },
       message:
         `This is the copy we serve, but the paper stays marked outdated: ePrint's PDF was ${latest} bytes ` +
-        `as of its ${p.pdf_latest_at} version, this file is ${buf.byteLength} bytes. If ePrint posted a newer ` +
-        `version since, the flag clears at the next metadata harvest (every 8 hours) once the sizes match. ` +
-        `No need to upload it again.`,
+        `as of its ${p.pdf_latest_at} version, this file is ${buf.byteLength} bytes. Either ePrint posted a newer ` +
+        `version since (the flag then clears at the next metadata harvest, every 8 hours, once the sizes match), ` +
+        `or this isn't ePrint's file byte for byte (for example, it was opened and saved again): then upload ` +
+        `the PDF exactly as downloaded from ePrint.`,
     });
   }
   if (known === "older")
@@ -136,5 +137,21 @@ export async function apiUpload(env: Env, req: Request, url: URL, year: number, 
     ).bind(id, stamp, key, sha, buf.byteLength, now),
   ]);
   await coverageChanged(url.origin, id);
-  return j(201, { status: "live", id, pdf_url: pdfUrl, sha256: sha, size: buf.byteLength, check: report });
+  // Same rule as STALE_AFTER_UPLOAD: the paper stays outdated when ePrint's known current PDF has
+  // another size. Say so, so the uploader isn't left thinking the flag is our bug.
+  const latest = eprintSize(p);
+  if (latest == null || latest === buf.byteLength)
+    return j(201, { status: "live", id, pdf_url: pdfUrl, sha256: sha, size: buf.byteLength, check: report, maybe_stale: false });
+  const resaved = resavedBy(report.producer);
+  return j(201, {
+    status: "live", id, pdf_url: pdfUrl, sha256: sha, size: buf.byteLength, check: report, maybe_stale: true,
+    eprint_pdf: { size: latest, as_of: p.pdf_latest_at },
+    ...(resaved ? { resaved_by: resaved } : {}),
+    message:
+      `Live, thank you. The paper stays marked outdated, though: this file is ${buf.byteLength} bytes, but ePrint's PDF ` +
+      `for its ${p.pdf_latest_at} version is ${latest} bytes` +
+      (resaved ? `, and this file was written by ${resaved}: it was opened and saved again, or printed` : "") +
+      `. Upload the PDF exactly as downloaded from ePrint, without opening and saving it. (If ePrint posted a newer ` +
+      `version after ${p.pdf_latest_at}, the flag clears by itself at the next metadata harvest, every 8 hours, once the sizes match.)`,
+  });
 }

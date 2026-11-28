@@ -38,7 +38,7 @@ licenses), then original manuscripts, posting them, and comments.
 - Papers that need a PDF (missing, or ours may be outdated), newest first:
   ${origin}/api/missing (JSON)   ${origin}/missing (HTML)
   Filters: ?status=all|missing|outdated&year=YYYY&page=N (2,000 per page; follow "next").
-  Fields: id, status, title, authors, withdrawn, newer_on_eprint, url, api_url, download_from,
+  Fields: id, status, title, authors, withdrawn, newer_on_eprint, eprint_size, url, api_url, download_from,
   upload_url, api_upload_url. Papers with an upload in review are left out.
 - Sitemap of every paper page: ${origin}/sitemap.xml
 - Search (JSON): ${origin}/api/search?q=QUERY&page=1&sort=relevance|new
@@ -62,8 +62,11 @@ download it there. Then either you or they can upload it:
 - Agents: POST the PDF to ${origin}/api/upload/YYYY/NNN
     curl -X POST --data-binary @paper.pdf -H "Content-Type: application/pdf" ${origin}/api/upload/2026/123
   Responses (JSON):
-  - 201 {"status":"live", "pdf_url": ...}: the file matched the paper (title and an author's name on
-    its first pages) and is live now.
+  - 201 {"status":"live", "pdf_url": ..., "maybe_stale"}: the file matched the paper (title and an
+    author's name on its first pages) and is live now. With "maybe_stale": true the paper stays marked
+    outdated: the file's size differs from ePrint's current PDF ("eprint_pdf"), usually because it was
+    opened and saved again or printed ("resaved_by" names the program when its metadata shows it).
+    Upload the PDF exactly as downloaded from ePrint, without opening and saving it.
   - 202 {"status":"queued_for_review", "id", "check", "message"}: received and stored, but we couldn't
     confirm automatically that it is this paper, so a person will review it. This is not a failure:
     do not upload it again (the same file again also gets 202, and isn't stored twice).
@@ -88,7 +91,7 @@ anything else is checked by a person first.
 id, title, authors[], affiliations[] | null, abstract (may contain TeX: $...$), category,
 license {code, url, label, attribution, retroactive, redistribute_verbatim_only, non_commercial},
 dates {submitted, updated, withdrawn}, original_url,
-pdf {url, sha256, size, source, source_date, maybe_stale, newer_on_eprint, withdrawn} | null,
+pdf {url, sha256, size, source, source_date, maybe_stale, newer_on_eprint, eprint_size, withdrawn} | null,
 versions[] {url, captured_at, label, source, source_url, size, sha256, is_default_pdf} (newest first),
 other_sources[], withdrawn, withdrawn_on, bibtex.
 
@@ -116,7 +119,8 @@ field and in the PDF's \`Link: <...>; rel="license"\` and \`X-License\` headers.
 - When citing, cite the ePrint entry (see "bibtex"), not this mirror.
 - "maybe_stale": ePrint changed the paper after our copy was captured, so the mirrored PDF may be
   an older revision. "newer_on_eprint": true when we know ePrint's current PDF differs from ours,
-  false when it is the same file, null when unknown (the change may be metadata only). Uploads of
+  false when it is the same file, null when unknown (the change may be metadata only); "eprint_size"
+  is its byte size, which an upload must match exactly to clear the flag. Uploads of
   the latest version are welcome for these papers, the same way as for missing ones.
 - PDF responses carry X-Captured-At (when the copy was captured) and, for withdrawn papers, X-Withdrawn: 1.
 

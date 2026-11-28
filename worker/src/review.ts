@@ -1,4 +1,5 @@
 import { getPaper, parseAuthors, STALE_AFTER_UPLOAD, type Env } from "./db";
+import { resavedBy } from "./verify";
 import { coverageChanged } from "./years";
 import { html } from "./html";
 import { messagePage } from "./layout";
@@ -34,12 +35,14 @@ export function isReviewPath(path: string): boolean {
 function checkSummary(checks: string | null): string {
   if (!checks) return "no check";
   try {
-    const c = JSON.parse(checks) as { titleScore?: number; authorHit?: string | null; noText?: boolean; error?: string; skipped?: string; active?: string };
+    const c = JSON.parse(checks) as { titleScore?: number; authorHit?: string | null; noText?: boolean; error?: string; skipped?: string; active?: string; producer?: string };
     if (c.active) return `⚠ contains ${c.active}`;
     if (c.skipped) return c.skipped;
     if (c.error) return `couldn’t parse: ${c.error}`;
     const parts = [`title ${Math.round((c.titleScore ?? 0) * 100)}%`, c.authorHit ? `author found (${c.authorHit})` : "no author found"];
     if (c.noText) parts.push("no readable text on pages 1–2");
+    const resaved = resavedBy(c.producer);
+    if (resaved) parts.push(`⚠ re-saved by ${resaved}, not ePrint’s file`);
     return parts.join(" · ");
   } catch {
     return checks.slice(0, 200);
