@@ -107,6 +107,10 @@ function licenseBadge(lic: LicenseInfo): Html {
 // separate result page, Back works, and the page shows the new PDF straight away.
 const UPLOAD_NOTICES: Record<string, { ok: boolean; text: string }> = {
   live: { ok: true, text: "Thank you! The PDF is now live." },
+  live_differs: {
+    ok: true,
+    text: "Thank you, it’s live. Please also upload ePrint’s file exactly as downloaded, without opening and saving it.",
+  },
   review: { ok: true, text: "Thank you! It will appear after review." },
   have: { ok: true, text: "We already have that exact file." },
   have_flagged: {
@@ -158,6 +162,9 @@ function uploadForm(env: Env, p: Paper, orig: string, notice: Html | "" = ""): H
     ? html`<p class="upload-cta-head"><strong>We don’t have this PDF yet.</strong></p>
   <p>Download the latest from <a href="${versionsUrl(env.ORIGIN_BASE, p.id)}" target="_blank" rel="noopener">ePrint’s version list ↗</a>
   and upload it here.</p>`
+    : p.pdf_key && eprintSize(p) != null && p.updated && (p.pdf_source_date ?? "") > p.updated
+    ? html`<p class="upload-cta-head"><strong>Our PDF differs from ePrint’s (<time datetime="${p.updated}">${day(p.updated)}</time>).</strong></p>
+  <p><a href="${orig}" target="_blank" rel="noopener">Download it from ePrint ↗</a> and upload it here as downloaded.</p>`
     : p.pdf_key && eprintSize(p) != null
     ? html`<p class="upload-cta-head"><strong>ePrint has a newer PDF${p.updated ? html` (<time datetime="${p.updated}">${day(p.updated)}</time>)` : ""}.</strong></p>
   <p><a href="${orig}" target="_blank" rel="noopener">Download it from ePrint ↗</a> and upload it here.</p>`
@@ -507,7 +514,8 @@ export async function handleUpload(
       ).bind(id, stamp, key, sha, buf.byteLength, now),
     ]);
     await coverageChanged(url.origin, id);
-    return uploadRedirect(url, id, "live");
+    const latest = eprintSize(p);
+    return uploadRedirect(url, id, latest != null && latest !== buf.byteLength ? "live_differs" : "live");
   }
 
   await queueForReview(env, url.origin, {
@@ -596,9 +604,10 @@ export async function apiPaper(
           source: p.pdf_source,
           source_date: p.pdf_source_date,
           maybe_stale: !!p.pdf_maybe_stale,
-          // true: ePrint's current PDF has a different size (a newer PDF exists); false: same size
-          // (ours is current); null: unknown.
+          // true: ePrint's current PDF has a different size (a newer PDF, or ours isn't ePrint's
+          // file byte for byte); false: same size (ours is current); null: unknown.
           newer_on_eprint: eprintSize(p) == null || p.pdf_size == null ? null : eprintSize(p) !== p.pdf_size,
+          eprint_size: eprintSize(p),
           withdrawn: !!p.withdrawn,
         }
       : null,

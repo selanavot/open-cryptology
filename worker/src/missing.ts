@@ -24,6 +24,9 @@ interface Row {
   withdrawn: number;
   missing: number;
   newer: number | null;
+  /** Our copy was captured after ePrint's latest change (so a size mismatch isn't a newer PDF). */
+  captured_after: number | null;
+  eprint_size: number | null;
 }
 
 interface Query {
@@ -58,7 +61,9 @@ async function load(env: Env, q: Query, perPage: number) {
       // newer: 1 = ePrint's current PDF has another size than ours, 0 = same size, null = unknown.
       `SELECT id, year, num, title, authors, withdrawn, pdf_key IS NULL AS missing,
          CASE WHEN pdf_key IS NOT NULL AND pdf_size IS NOT NULL AND pdf_latest_size IS NOT NULL
-              AND pdf_latest_at = updated THEN pdf_latest_size != pdf_size END AS newer
+              AND pdf_latest_at = updated THEN pdf_latest_size != pdf_size END AS newer,
+         pdf_source_date > updated AS captured_after,
+         CASE WHEN pdf_latest_at = updated THEN pdf_latest_size END AS eprint_size
          FROM papers WHERE ${WHERE(q.status)}
         ORDER BY year DESC, num DESC LIMIT ?2 OFFSET ?3`,
     ).bind(q.year, perPage, (q.page - 1) * perPage),
@@ -105,6 +110,7 @@ export async function apiMissing(env: Env, url: URL): Promise<Response> {
           authors: parseAuthors(r.authors),
           withdrawn: !!r.withdrawn,
           newer_on_eprint: r.missing || r.newer == null ? null : !!r.newer,
+          eprint_size: r.missing ? null : r.eprint_size,
           url: `${origin}/${id}`,
           api_url: `${origin}/api/papers/${id}`,
           // Where a person can download the latest PDF (for withdrawn papers: ePrint's version archive).
@@ -139,7 +145,7 @@ export async function missingPage(env: Env, url: URL): Promise<Response> {
       const authors = parseAuthors(r.authors);
       return html`<li><a class="paperlink" href="/${id}">${id}</a> ${r.missing
         ? html`<a class="small" href="/${id}#upload">no PDF yet: upload it</a>`
-        : html`<a class="small" href="/${id}#upload">${r.newer ? "newer PDF on ePrint" : "may be outdated"}: upload the latest</a>`}${r.withdrawn ? html` <span class="badge bg-secondary">withdrawn</span>` : ""}
+        : html`<a class="small" href="/${id}#upload">${r.newer ? (r.captured_after ? "differs from ePrint’s PDF" : "newer PDF on ePrint") : "may be outdated"}: upload the latest</a>`}${r.withdrawn ? html` <span class="badge bg-secondary">withdrawn</span>` : ""}
       <div><a class="result-title tex" href="/${id}">${r.title || (r.withdrawn ? "Withdrawn paper" : "Untitled")}</a>${authors.length ? html`<span class="year-authors"> · ${authors.length > 6 ? `${authors.slice(0, 6).join(", ")}, and ${authors.length - 6} more` : authors.join(", ")}</span>` : ""}</div></li>\n`;
     })}
   </ol>

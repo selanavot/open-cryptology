@@ -7,6 +7,8 @@ export interface PdfOptions {
   catalogExtra?: string;
   /** Extra objects, numbered after the built-in ones; refer to them as (base + i). */
   extraObjects?: (base: number) => string[];
+  /** Document information dictionary entries, e.g. { Producer: "PDFium" }. */
+  info?: Record<string, string>;
 }
 
 /** Escape a string for a PDF literal string. */
@@ -30,6 +32,9 @@ export function makePdf(opts: PdfOptions = {}): ArrayBuffer {
     objs.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
   });
   objs.push(...(opts.extraObjects?.(base) ?? []));
+  const info = opts.info
+    ? (objs.push(`<< ${Object.entries(opts.info).map(([k, v]) => `/${k} ${lit(v)}`).join(" ")} >>`), ` /Info ${objs.length} 0 R`)
+    : "";
 
   let out = "%PDF-1.7\n%\xe2\xe3\xcf\xd3\n";
   const offsets: number[] = [];
@@ -40,7 +45,7 @@ export function makePdf(opts: PdfOptions = {}): ArrayBuffer {
   const xref = out.length;
   out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
   out += offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("");
-  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R${info} >>\nstartxref\n${xref}\n%%EOF\n`;
   return latin1Bytes(out);
 }
 

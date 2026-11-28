@@ -21,7 +21,39 @@ export interface VerifyReport {
   noText?: boolean;
   /** Set when the PDF carries active content; the upload must be rejected. */
   active?: string;
+  /** The PDF's Producer / Creator (document information), to spot re-saved copies (resavedBy). */
+  producer?: string;
   error?: string;
+}
+
+// Programs whose name in Producer/Creator means the file was written by a viewer or a print
+// dialog, not by the authors' toolchain: an opened-and-saved or printed copy. Such a copy has the
+// right content but not ePrint's bytes, so it never matches ePrint's PDF size and the paper stays
+// "may be outdated" (2026/856: PDFium; 2026/2863: Skia, a browser's print-to-PDF).
+const RESAVERS: [RegExp, string][] = [
+  [/\bPDFium\b/i, "PDFium (Chrome's PDF viewer)"],
+  [/\bSkia\b/i, "Skia (a browser's print to PDF)"],
+  [/Microsoft: Print To PDF/i, "Microsoft Print to PDF"],
+  [/Quartz PDFContext/i, "macOS Quartz (Preview or print to PDF)"],
+  [/\bcairo\b/i, "cairo (print to PDF)"],
+];
+
+/** The viewer or print dialog that wrote this PDF, from its Producer/Creator, or null. */
+export function resavedBy(producer: string | null | undefined): string | null {
+  if (!producer) return null;
+  for (const [re, name] of RESAVERS) if (re.test(producer)) return name;
+  return null;
+}
+
+/** "Producer / Creator" from the document information dictionary (either may be missing). */
+async function producerOf(pdf: Doc): Promise<string | undefined> {
+  try {
+    const info = (await pdf.getMetadata()).info as { Producer?: unknown; Creator?: unknown };
+    const parts = [info.Producer, info.Creator].filter((v): v is string => typeof v === "string" && v.trim() !== "");
+    return parts.length ? [...new Set(parts.map((v) => v.trim()))].join(" / ").slice(0, 200) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Only these pages are read: the title and authors are on page 1 (2 for cover sheets). */
@@ -88,7 +120,8 @@ export async function verifyPdf(buf: ArrayBuffer, title: string, authors: string
       texts.push(joinItems(tc.items as TextItem[]));
       page.cleanup();
     }
-    return { ...matchPaper(texts, title, authors), pages };
+    const producer = await producerOf(pdf);
+    return { ...matchPaper(texts, title, authors), pages, ...(producer ? { producer } : {}) };
   } catch (e) {
     return { ok: false, titleScore: 0, authorHit: null, pages: 0, error: e instanceof Error ? e.message : String(e) };
   } finally {

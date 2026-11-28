@@ -61,7 +61,8 @@ The cron does **not** fetch PDFs, and nothing fetches PDFs from eprint.iacr.org.
   version ("ePrint has a newer PDF" when the size says so), and the upload endpoints accept one.
   An upload of exactly the copy we serve clears the flag unless ePrint's size says otherwise; an
   upload of a copy we hold as an older version is refused; an accepted upload whose size differs
-  from ePrint's known current size stays flagged.
+  from ePrint's known current size stays flagged, and the upload response says so (naming the
+  program when the PDF's Producer shows a viewer or print-to-PDF re-save, e.g. PDFium or Skia).
 
 ## Lessons and numbers
 
