@@ -4,7 +4,7 @@
 //
 //   node scripts/traffic.mjs                  # last 7 days
 //   node scripts/traffic.mjs --days 30
-//   node scripts/traffic.mjs --me "Sela Navot" # whose requests to leave out (default: git user.name)
+//   node scripts/traffic.mjs --me "Ada Lovelace" # whose requests to leave out (default: git user.name)
 //   node scripts/traffic.mjs --sql "SELECT blob1 AS client, SUM(_sample_interval) AS n FROM open_cryptology_requests GROUP BY client"
 //
 // Signs in with your Wrangler login (`npx --prefix worker wrangler login`); no API token needed.
@@ -14,9 +14,9 @@
 //   you      addresses that sent a request signed in as --me, or from our own tools ("site"
 //            client); IPv6 addresses by their /64, since a home connection rotates within it
 //   people   "person" clients (real browser headers) minus you, minus datacenter networks, and
-//            only addresses that opened 2+ pages besides the sign-in/contact links, arrived from
-//            another site or followed a link in a ChatGPT answer: a crawler on home connections that makes one request per address
-//            (seen Nov 2026) otherwise passes for thousands of readers
+//            only addresses that arrived from another site, followed a link in a ChatGPT answer, or
+//            opened 2+ requests besides the sign-in/contact links with at least one of them a web
+//            page
 //   agents   AI assistants fetching for a person (ChatGPT-User, Claude-User, scripts in OpenAI's
 //            sandboxes...), by name; minus you
 //
@@ -96,7 +96,8 @@ const rows = await sql(`
     argMax(blob17, length(blob17)) AS login,
     argMax(blob12, if(blob12 IN ('', 'opencryptology.org', 'www.opencryptology.org'), 0, 1)) AS extRef,
     SUM(_sample_interval) AS n,
-    SUM(if(blob3 IN ('/contact', '/account') OR startsWith(blob3, '/auth/'), _sample_interval, 0)) AS bait
+    SUM(if(blob3 IN ('/contact', '/account') OR startsWith(blob3, '/auth/'), _sample_interval, 0)) AS bait,
+    SUM(if(blob16 = 'text/html', _sample_interval, 0)) AS html
   FROM ${DATASET} WHERE ${since}
   GROUP BY day, ip, client, agent ORDER BY day LIMIT 200000`);
 const paperRows = await sql(`
@@ -110,7 +111,10 @@ const raw = await sql(`
   FROM ${DATASET} WHERE ${since} AND blob1 IN ('person', 'agent')
   ORDER BY t LIMIT ${RAW_LIMIT}`);
 for (const r of [...rows, ...paperRows]) r.n = Number(r.n);
-for (const r of rows) r.bait = Number(r.bait);
+for (const r of rows) {
+  r.bait = Number(r.bait);
+  r.html = Number(r.html);
+}
 if (!rows.length) {
   console.log(`No data in the last ${days} days (the dataset fills from the first deploy with reqlog's dataPoint).`);
   process.exit(0);
@@ -129,15 +133,16 @@ const mine = (ip) => myNets.has(netOf(ip));
 const byIp = new Map();
 for (const r of rows) {
   if (r.client !== "person" || mine(r.ip)) continue;
-  const a = byIp.get(r.ip) ?? { pages: 0, ext: "", org: r.org, country: r.country, days: new Set() };
+  const a = byIp.get(r.ip) ?? { pages: 0, html: 0, ext: "", org: r.org, country: r.country, days: new Set() };
   a.pages += r.n - r.bait;
+  a.html += Math.max(0, r.html - r.bait);
   if (isExternal(r.extRef)) a.ext = r.extRef;
   if (r.n - r.bait > 0) a.days.add(r.day);
   byIp.set(r.ip, a);
 }
 const fromAnswer = (r) => /(^|&)utm_source=chatgpt\.com/.test(r.query) || /(^|\.)chatgpt\.com$/.test(r.ref);
 const answerIps = new Set(raw.filter((r) => r.client === "person" && fromAnswer(r)).map((r) => r.ip));
-const people = new Map([...byIp].filter(([ip, a]) => !DATACENTER.test(a.org) && (a.pages >= 2 || a.ext || answerIps.has(ip))));
+const people = new Map([...byIp].filter(([ip, a]) => !DATACENTER.test(a.org) && (a.ext || answerIps.has(ip) || (a.pages >= 2 && a.html > 0))));
 
 // ---- report
 
