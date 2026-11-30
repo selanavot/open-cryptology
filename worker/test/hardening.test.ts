@@ -2,7 +2,7 @@
 // Run: npm --prefix worker test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bodyTooLarge, withBaseHeaders } from "../src/index";
+import { bodyTooLarge, eprintStylePath, withBaseHeaders } from "../src/index";
 import { toFtsQuery, type Env } from "../src/db";
 import { servePdf } from "../src/paper";
 
@@ -57,4 +57,11 @@ test("an R2 failure answers 503 with Retry-After, not an unhandled 500", async (
   } finally {
     console.error = err;
   }
+});
+
+test("ePrint-style /eprint/... paths map to the site's own", () => {
+  assert.equal(eprintStylePath("/eprint/2013/451"), "/2013/451");
+  assert.equal(eprintStylePath("/eprint/2013/451.pdf"), "/2013/451.pdf");
+  assert.equal(eprintStylePath("/eprint/2014/"), "/2014");
+  for (const p of ["/eprint", "/eprint/", "/eprint/2013/451/upload", "/eprint/x"]) assert.equal(eprintStylePath(p), null, p);
 });

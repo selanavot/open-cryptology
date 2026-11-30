@@ -105,6 +105,8 @@ const SITE_UA = /(?:^|[\s;(])open-?cryptology(?!\.)/i;
 const AGENTS: Array<[RegExp, string]> = [
   [/ChatGPT-User|ChatGPT Agent/i, "chatgpt"],
   [/Claude-User|Claude-Web/i, "claude"],
+  // The Claude desktop app's built-in browser: a full Chrome user-agent with "Claude/<version>".
+  [/\bClaude\/\d/, "claude-app"],
   [/Perplexity-User/i, "perplexity"],
   [/Gemini-CLI|Google-Agent|Gemini-Deep-Research/i, "gemini"],
   [/MistralAI-User/i, "mistral"],
