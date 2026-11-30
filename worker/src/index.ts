@@ -33,6 +33,13 @@ const API_UPLOAD_RE = /^\/api\/upload\/(\d{4})\/(\d{1,6})\/?$/;
 const YEAR_RE = /^\/(\d{4})\/?$/;
 const GRID_RE = /^\/__grid\/(\d{4})$/;
 
+/** ePrint's own paths under /eprint (/eprint/2013/451, /eprint/2013/451.pdf, /eprint/2014), which
+ * agents guess: the same path without the prefix, or null. */
+export function eprintStylePath(path: string): string | null {
+  const m = /^\/eprint(\/\d{4}(?:\/\d{1,6}(?:\.pdf)?)?)\/?$/.exec(path);
+  return m ? m[1] : null;
+}
+
 function redirect(url: URL, path: string, status = 301): Response {
   const to = new URL(path, url);
   to.search = url.search;
@@ -81,6 +88,9 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   const url = new URL(req.url);
   const path = url.pathname;
   const isGet = req.method === "GET" || req.method === "HEAD";
+
+  const ep = isGet ? eprintStylePath(path) : null;
+  if (ep) return redirect(url, ep);
 
   const pm = PAPER_RE.exec(path);
   if (pm) {

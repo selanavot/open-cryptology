@@ -59,6 +59,8 @@ test("each request is labelled with the kind of client", () => {
   assert.deepEqual([gpt.client, gpt.agent], ["agent", "chatgpt"]);
   const cc = lineFor({ "user-agent": "Claude-User (claude-code/2.1.330; +https://support.anthropic.com/)" });
   assert.deepEqual([cc.client, cc.agent], ["agent", "claude"]);
+  const app = lineFor({ "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Claude/6.28899.6 Chrome/142.0.0.0 Electron/39.0.0 Safari/537.36", "accept-language": "en-US", "sec-fetch-dest": "document" });
+  assert.deepEqual([app.client, app.agent], ["agent", "claude-app"]);
   const sandbox = lineFor({ "user-agent": "Python-urllib/3.12" }, { verifiedBotCategory: "AI Assistant", asOrganization: "OpenAI" });
   assert.deepEqual([sandbox.client, sandbox.agent], ["agent", "openai-sandbox"]);
   assert.equal(lineFor({ "user-agent": "Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)" }, { verifiedBotCategory: "AI Crawler" }).client, "crawler");
