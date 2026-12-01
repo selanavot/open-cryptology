@@ -16,7 +16,12 @@
 //   people   "person" clients (real browser headers) minus you, minus datacenter networks, and
 //            only addresses that arrived from another site, followed a link in a ChatGPT answer, or
 //            opened 2+ requests besides the sign-in/contact links with at least one of them a web
-//            page
+//            page; minus archive walks
+//   walks    a crawler spread over many home addresses (a residential proxy network), each opening
+//            a paper or two: neighbouring papers (same year, numbers at most 2 apart) opened by
+//            different addresses without a referrer within 2 minutes of each other link up, and a
+//            chain of 20+ papers is a walk. An address whose papers are mostly in walks is counted
+//            with the crawlers
 //   agents   AI assistants fetching for a person (ChatGPT-User, Claude-User, scripts in OpenAI's
 //            sandboxes...), by name; minus you
 //
@@ -104,6 +109,10 @@ const paperRows = await sql(`
   SELECT blob1 AS client, blob2 AS agent, blob4 AS paper, blob7 AS ip, SUM(_sample_interval) AS n
   FROM ${DATASET} WHERE ${since} AND blob4 != ''
   GROUP BY client, agent, paper, ip LIMIT 200000`);
+const firstOpens = await sql(`
+  SELECT blob7 AS ip, blob4 AS paper, MIN(timestamp) AS t
+  FROM ${DATASET} WHERE ${since} AND blob1 = 'person' AND blob4 != ''
+  GROUP BY ip, paper LIMIT 500000`);
 const RAW_LIMIT = 300000;
 const raw = await sql(`
   SELECT timestamp AS t, blob7 AS ip, blob1 AS client, blob2 AS agent, blob3 AS path, blob4 AS paper,
@@ -142,7 +151,31 @@ for (const r of rows) {
 }
 const fromAnswer = (r) => /(^|&)utm_source=chatgpt\.com/.test(r.query) || /(^|\.)chatgpt\.com$/.test(r.ref);
 const answerIps = new Set(raw.filter((r) => r.client === "person" && fromAnswer(r)).map((r) => r.ip));
-const people = new Map([...byIp].filter(([ip, a]) => !DATACENTER.test(a.org) && (a.ext || answerIps.has(ip) || (a.pages >= 2 && a.html > 0))));
+const walkers = archiveWalkers();
+const people = new Map([...byIp].filter(([ip, a]) => !DATACENTER.test(a.org) && !walkers.has(ip) && (a.ext || answerIps.has(ip) || (a.pages >= 2 && a.html > 0))));
+
+/** Addresses taking part in an archive walk (see "walks" at the top). */
+function archiveWalkers() {
+  const ms = (t) => Date.parse(t.replace(" ", "T") + "Z");
+  const opens = firstOpens
+    .filter((r) => byIp.has(r.ip) && !byIp.get(r.ip).ext && !answerIps.has(r.ip) && /^\d{4}\/\d+$/.test(r.paper))
+    .map((r) => ({ ...r, year: r.paper.slice(0, 4), num: Number(r.paper.slice(5)), t: ms(r.t) }));
+  const parent = opens.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (const list of group(opens.map((o, i) => ({ ...o, i })), (o) => o.year).values()) {
+    list.sort((a, b) => a.num - b.num || a.t - b.t);
+    for (let x = 0; x < list.length; x++)
+      for (let y = x + 1; y < list.length && list[y].num - list[x].num <= 2; y++)
+        if (list[y].num !== list[x].num && list[y].ip !== list[x].ip && Math.abs(list[y].t - list[x].t) <= 120e3)
+          parent[find(list[y].i)] = find(list[x].i);
+  }
+  const chain = group(opens.map((o, i) => ({ ...o, root: find(i) })), (o) => o.root);
+  const inWalk = new Set();
+  for (const os of chain.values()) if (new Set(os.map((o) => o.paper)).size >= 20) for (const o of os) inWalk.add(`${o.ip} ${o.paper}`);
+  const out = new Set();
+  for (const [ip, os] of group(opens, (o) => o.ip)) if (os.filter((o) => inWalk.has(`${ip} ${o.paper}`)).length * 2 >= os.length && os.some((o) => inWalk.has(`${ip} ${o.paper}`))) out.add(ip);
+  return out;
+}
 
 // ---- report
 
@@ -160,19 +193,26 @@ console.log(`Open Cryptology traffic, last ${days} days${me ? ` (leaving out ${m
 
 const dayList = [...new Set(rows.map((r) => r.day))].sort();
 const agentNames = [...new Set(rows.filter((r) => r.client === "agent").map((r) => r.agent || "other"))].sort();
-console.log(pad("day", 11) + col("people") + agentNames.map((a) => col(a.slice(0, 7))).join("") + col("crawler") + col("script") + col("you") + col("all"));
+const walked = (r) => r.client === "person" && walkers.has(r.ip);
+console.log(pad("day", 11) + col("people") + col("views") + agentNames.map((a) => col(a.slice(0, 7))).join("") + col("crawler") + col("script") + col("you") + col("all"));
 for (const d of dayList) {
   const dr = rows.filter((r) => r.day === d);
   const ppl = new Set(dr.filter((r) => people.has(r.ip) && r.n - r.bait > 0).map((r) => r.ip)).size;
+  const views = dr.filter((r) => people.has(r.ip) && r.client === "person").reduce((s, r) => s + Math.max(0, r.html - r.bait), 0);
   const sum = (f) => dr.filter(f).reduce((s, r) => s + r.n, 0);
   console.log(
-    pad(d, 11) + num(ppl) +
+    pad(d, 11) + num(ppl) + num(views) +
       agentNames.map((a) => num(sum((r) => r.client === "agent" && (r.agent || "other") === a && !mine(r.ip)))).join("") +
-      num(sum((r) => r.client === "crawler")) + num(sum((r) => r.client === "script" && !mine(r.ip))) +
+      num(sum((r) => r.client === "crawler" || walked(r))) + num(sum((r) => r.client === "script" && !mine(r.ip))) +
       num(sum((r) => mine(r.ip))) + num(sum(() => true)),
   );
 }
-console.log("(people = distinct addresses; the other columns are requests)\n");
+console.log("(people = distinct addresses; views = their web pages; the other columns are requests; crawler includes archive walks)\n");
+if (walkers.size) {
+  const wr = rows.filter(walked);
+  const wp = new Set(paperRows.filter((r) => r.client === "person" && walkers.has(r.ip)).map((r) => r.paper)).size;
+  console.log(`Archive walks: ${walkers.size} addresses, ${wr.reduce((s, r) => s + r.n, 0)} requests, ${wp} papers; days: ${[...new Set(wr.map((r) => r.day))].sort().join(", ")}\n`);
+}
 
 const returning = [...people.values()].filter((a) => a.days.size >= 2).length;
 console.log(`People: ${people.size} addresses, ${returning} came back on another day.`);
@@ -202,7 +242,7 @@ const kind = (r) => {
 };
 const share = (k, n) => `${k} (${n ? Math.round((100 * k) / n) : 0}%)`;
 const line = (m) => top(m, 20).map(([k, v]) => `${k} ${v}`).join(", ");
-const group = (list, key) => {
+function group(list, key) {
   const m = new Map();
   for (const r of list) {
     const k = key(r);
@@ -210,7 +250,7 @@ const group = (list, key) => {
     m.get(k).push(r);
   }
   return m;
-};
+}
 
 console.log("\n\nWhat they do" + (raw.length >= RAW_LIMIT ? ` (first ${RAW_LIMIT} requests only: use fewer --days)` : ""));
 
