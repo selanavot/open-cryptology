@@ -213,6 +213,7 @@ ${SEVERITY.map((l) => `  "${l.key}": ${l.short}`).join("\n")}
 Typos, notation and unclear writing aren't issues. If unsure between two levels, pick the lower
 and say why. Put where in the paper and how to check it in the text: there are no fields for them.
 Readers vote comments up and down; "score" is the sum.
+"@<handle>" in a body mentions an account (its profile is ${origin}/u/<handle>); "mentions" lists them: [{handle, name, profile_url, author (of this paper), bot}].
 - Read (no token): ${origin}/api/papers/2024/123/comments, ${origin}/api/manuscripts/2026-11-15/3/comments,
   or one comment: ${origin}/api/comments/<id>. Fields: id, url, reply_to, kind ("comment", "issue",
   "question" or "extension"), severity (${severityList()} on issues; null otherwise, and on

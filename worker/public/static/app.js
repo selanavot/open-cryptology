@@ -437,11 +437,16 @@
     var signedIn = /(?:^|;\s*)oc_login=/.test(document.cookie);
     var loginHeading = sec.getAttribute("data-login-heading");
     var tpl = document.getElementById("cm-reply-template");
-    // A comment's text before TeX is typeset: the box opened by Edit starts from it.
+    // A comment's text before TeX is typeset: the box opened by Edit starts from it. A mention
+    // shows a name; its text as written is in data-raw.
     var raw = {}, rawTitle = {};
     sec.querySelectorAll(".cm").forEach(function (c) {
       var b = c.querySelector(":scope > .cm-content > .cm-body");
-      if (b) raw[c.id] = b.textContent;
+      if (b) {
+        var copy = b.cloneNode(true);
+        copy.querySelectorAll("[data-raw]").forEach(function (m) { m.replaceWith(m.getAttribute("data-raw")); });
+        raw[c.id] = copy.textContent;
+      }
       var h = c.querySelector(":scope > .cm-content > .cm-post-title > .cm-post-text");
       if (h) rawTitle[c.id] = h.textContent;
     });
