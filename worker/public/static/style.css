@@ -1011,3 +1011,14 @@ a.cm-sev:hover { text-decoration: underline; }
 .cm-history .cm-version { padding: .8rem 0; border-top: 1px solid #ece8da; }
 .cm-history .cm-version:first-of-type { border-top: 0; }
 .cm-version-when { color: var(--muted); font-size: .85rem; }
+.profile-more { margin: .55rem 0 0 .15rem; font-size: .875rem; }
+.profile-more a { color: var(--muted); }
+.profile-more a:hover { color: var(--link-hover); }
+.find-row .acct-sub strong { color: var(--text); font-weight: 600; }
+.find-row form { margin: 0; flex: none; }
+.find-row .acct-label { color: var(--text); }
+.find-row .acct-label:hover { color: var(--link-hover); }
+.find-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin: 0 0 .5rem; }
+.find-head .acct-h { margin: 0; }
+.find-head form { margin: 0; }
+.find-claim { display: flex; gap: .5rem; max-width: 20rem; }

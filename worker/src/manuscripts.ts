@@ -475,6 +475,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     ${reportUser(u.id)}
   </header>
   ${authored.length > 0 && profileSection("Author of", authored.length, paperList(authored.map((p) => ({ id: p.target, title: p.title, authors: p.authors }))))}
+  <p class="profile-more" data-owner="${u.id}"${authored.length ? "" : raw(" hidden")}><a href="/search?${new URLSearchParams({ q: u.displayName }).toString()}" rel="nofollow">Papers listing ${u.displayName}</a></p>
   ${r.results.length > 0 && profileSection("Original manuscripts uploaded", r.results.length, paperList(r.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at }))))}
 </div>`,
   });

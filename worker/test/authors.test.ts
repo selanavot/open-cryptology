@@ -601,3 +601,61 @@ test("an author's page searches for that whole name as an author, newest first, 
   // Bob is seventh of seven: the shortened list keeps him rather than dropping him.
   assert.match(res, /A One, B Two, C Three, D Four, E Five, <mark>Bob Babbage<\/mark>, and 1 more/);
 });
+
+test("on a verified record, papers listing the person's name are suggested and add in one click", async () => {
+  const t = await setup();
+  t.paper("2023/700", ["Grace Hopper"]);
+  t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id = '2023/700'");
+  // Vouched for by Crossref through 2025/542; 2024/100 ("A. Lovelace") isn't on the record.
+  records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
+  const ada = await orcidSignIn(t, ADA);
+  assert.deepEqual(links(t).map((l) => l.target), ["2025/542"]);
+
+  assert.equal((await t.get("/authors/find")).headers.get("location"), `/account?next=${encodeURIComponent("/authors/find")}`);
+  assert.match(await t.text("/account", ada), /href="\/authors\/find"/);
+  assert.match(await t.text(`/u/${ada.id}`), new RegExp(`class="profile-more" data-owner="${ada.id}"`));
+  let page = await t.text("/authors/find", ada);
+  assert.match(page, /<strong>A\. Lovelace<\/strong>/);
+  assert.doesNotMatch(page, /name="paper" value="2025\/542"/);
+  assert.doesNotMatch(page, /2023\/700/);
+
+  const r = await t.form("/authors/find", { action: "add", paper: "2024/100" }, ada);
+  assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "added");
+  assert.deepEqual(links(t).map((l) => [l.target, l.position, l.via]), [["2024/100", 0, "orcid-name"], ["2025/542", 0, "orcid-work"]]);
+  assertLogged(t);
+  assert.match(await t.text("/2024/100/authors"), /added by them; their verified ORCID record/);
+  page = await t.text("/authors/find", ada);
+  assert.doesNotMatch(page, /name="paper" value="2024\/100"/);
+
+  // A paper that doesn't list the name isn't added.
+  const no = await t.form("/authors/find", { action: "add", paper: "2023/700" }, ada);
+  assert.equal(new URL(no.headers.get("location")!, "https://x.test").searchParams.get("n"), "no-match");
+  assert.equal(links(t).length, 2);
+
+  // Claiming any other paper by id goes to its claim page.
+  assert.equal((await t.get("/authors/find?paper=2023/700", ada)).headers.get("location"), "/2023/700/authors/claim");
+  assert.match(await t.text("/authors/find?paper=nonsense", ada), /That isn(&#39;|&#x27;|')t a paper here/);
+});
+
+test("an unverified record gets no suggestions and can't add by name", async () => {
+  const t = await setup();
+  records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding", self: true }] });
+  const ada = await orcidSignIn(t, ADA);
+  assert.match(await t.text("/authors/find", ada), /Verify your ORCID record/);
+  const r = await t.form("/authors/find", { action: "add", paper: "2024/100" }, ada);
+  assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "unvouched");
+  assert.equal(links(t).length, 0);
+});
+
+test("'Add all' links every suggested paper", async () => {
+  const t = await setup();
+  t.paper("2022/500", ["Dan Ditto", "Ada Lovelace"]);
+  t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id = '2022/500'");
+  records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
+  const ada = await orcidSignIn(t, ADA);
+  assert.match(await t.text("/authors/find", ada), /Add all 2/);
+  const r = await t.form("/authors/find", { action: "add-all" }, ada);
+  assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "added-all");
+  assert.deepEqual(links(t).map((l) => [l.target, l.position, l.via]), [["2022/500", 1, "orcid-name"], ["2024/100", 0, "orcid-name"], ["2025/542", 0, "orcid-work"]]);
+  assertLogged(t);
+});
