@@ -30,6 +30,10 @@
 // takes its parent's. An agent may name an earlier version. Edits keep it. Comments about another
 // version than the current one say so in their header ("on the 2025-03-01 version").
 //
+// "@<handle>" in a body, where the handle is an account's profile id (/u/<handle>), renders as a
+// link showing the account's name, with its Bot and Author chips as in comment headers; the JSON
+// lists the mentions it resolved. Handles are resolved with the comment authors, one query a page.
+//
 // Pages are publicly cached, so they render the public view only; the forms and buttons are in
 // the HTML but hidden, and app.js reveals them from the oc_login cookie and /api/me.
 import type { Env } from "./db";
@@ -76,11 +80,16 @@ export interface Thread {
   /** The manuscript's uploader (their current account), shown as OP; null on ePrint papers. */
   uploader: string | null;
   rows: Row[];
+  /** The comments' authors, and the accounts their bodies mention. */
   people: Map<string, Person>;
   /** Accounts linked as the paper's authors (authors.ts), shown as Author. */
   authors?: Set<string>;
   versions: Versions;
 }
+
+/** What a body's mentions resolve against: accounts by handle (publicUsers: a merged account's old
+ *  handle finds the account it went into) and the paper's authors. */
+type Mentionable = Pick<Thread, "people" | "authors">;
 
 /** A version of a paper that comments can be about: a stored copy of an ePrint paper (key = its
  *  stamp) or a version of a manuscript (key = its number). */
@@ -156,7 +165,7 @@ export async function loadThread(env: Env, target: string): Promise<Thread> {
     target,
     uploader: t?.uploader ?? null,
     rows: r.results,
-    people: await publicUsers(env, r.results.map((x) => x.user_id)),
+    people: await publicUsers(env, [...r.results.map((x) => x.user_id), ...r.results.flatMap((x) => (x.state === "visible" ? mentionHandles(x.body) : []))]),
     authors: r.results.length ? await authorIds(env, target) : new Set(),
     versions: await targetVersions(env, target),
   };
@@ -412,20 +421,63 @@ const LOGIN_HEADING = "Log in or create an account to comment";
 /** Replies indent up to this depth; deeper ones line up under it. */
 const MAX_DEPTH = 6;
 
-/** Plain text with links: the browser typesets $TeX$ (class "tex"); white-space keeps the lines.
- *  Link text is the URL itself, so the element's textContent is the stored body (app.js edits it). */
-function bodyHtml(s: string): Html {
+const URL_RE = /\bhttps?:\/\/[^\s<>"]+/g;
+/** "@<handle>": a person's account id or a bot's bot-<name>, as in /u/<handle>. Not right after a
+ *  letter, digit or one of ._%+-@/ (so emails, a@b and paths stay text), nor followed by more of one. */
+const MENTION_RE = /(?<![\w.%+\-@/])@([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})(?![\w-])/g;
+
+/** The handles a body mentions, outside its URLs (to resolve before rendering). */
+function mentionHandles(s: string): string[] {
+  return [...s.replace(URL_RE, " ").matchAll(MENTION_RE)].map((m) => m[1]);
+}
+
+const BOT_FLAIR = html`<span class="cm-flair cm-flair-bot">Bot</span>`;
+const AUTHOR_FLAIR = html`<span class="cm-flair cm-flair-author" title="An author of this paper">Author</span>`;
+
+/** A text segment with its mentions of live accounts linked; other "@..." stay as written.
+ *  data-raw keeps the text as written, for app.js to rebuild the body when editing. */
+function mentionLinks(s: string, m: Mentionable): Html {
   const out: Html[] = [];
   let last = 0;
-  for (const m of s.matchAll(/\bhttps?:\/\/[^\s<>"]+/g)) {
-    const u = m[0].replace(/[.,;:!?'")\]]+$/, "");
-    const href = safeUrl(u);
-    if (!href) continue;
-    out.push(html`${s.slice(last, m.index)}<a href="${href}" rel="nofollow ugc noopener">${u}</a>`);
-    last = m.index + u.length;
+  for (const x of s.matchAll(MENTION_RE)) {
+    const p = m.people.get(x[1]);
+    if (!p || p.deleted) continue;
+    out.push(
+      html`${s.slice(last, x.index)}<span class="cm-mention" data-raw="${x[0]}"><a href="/u/${p.id}">@${p.displayName}</a>${p.botBio !== null ? BOT_FLAIR : ""}${m.authors?.has(p.id) ? AUTHOR_FLAIR : ""}</span>`,
+    );
+    last = x.index + x[0].length;
   }
   out.push(html`${s.slice(last)}`);
   return html`${out}`;
+}
+
+/** Plain text with links: the browser typesets $TeX$ (class "tex"); white-space keeps the lines.
+ *  Link text is the URL itself, so the element's textContent is the stored body (app.js edits it);
+ *  mentions show a name instead and carry their text in data-raw. Text between URLs goes through
+ *  mentionLinks (further passes over plain text belong there too). */
+function bodyHtml(s: string, m: Mentionable): Html {
+  const out: Html[] = [];
+  let last = 0;
+  for (const x of s.matchAll(URL_RE)) {
+    const u = x[0].replace(/[.,;:!?'")\]]+$/, "");
+    const href = safeUrl(u);
+    if (!href) continue;
+    out.push(html`${mentionLinks(s.slice(last, x.index), m)}<a href="${href}" rel="nofollow ugc noopener">${u}</a>`);
+    last = x.index + u.length;
+  }
+  out.push(mentionLinks(s.slice(last), m));
+  return html`${out}`;
+}
+
+/** The accounts a body mentions, as the JSON lists them (each once, in order). */
+function mentionsJson(origin: string, s: string, m: Mentionable) {
+  const seen = new Set<string>();
+  return mentionHandles(s).flatMap((h) => {
+    const p = m.people.get(h);
+    if (!p || p.deleted || seen.has(p.id)) return [];
+    seen.add(p.id);
+    return [{ handle: h, name: p.displayName, profile_url: `${origin}/u/${p.id}`, author: !!m.authors?.has(p.id), bot: p.botBio !== null }];
+  });
 }
 
 const svg = (d: string) =>
@@ -473,7 +525,7 @@ function composer(action: string, o: { submit: string; replyTo?: number; value?:
 
 function flairs(t: Thread, p: Person): Html {
   // The maintainer role works (remove) but isn't shown: no public mods for now.
-  return html`${p.botBio !== null && html`<span class="cm-flair cm-flair-bot">Bot</span>`}${t.authors?.has(p.id) ? html`<span class="cm-flair cm-flair-author" title="An author of this paper">Author</span>` : ""}${p.id === t.uploader ? html`<span class="cm-flair cm-flair-op" title="Uploaded this manuscript">OP</span>` : ""}`;
+  return html`${p.botBio !== null && BOT_FLAIR}${t.authors?.has(p.id) ? AUTHOR_FLAIR : ""}${p.id === t.uploader ? html`<span class="cm-flair cm-flair-op" title="Uploaded this manuscript">OP</span>` : ""}`;
 }
 
 /** An Issue's chip: with its severity, linked to what the level means. */
@@ -543,7 +595,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
   </div>
   <div class="cm-content">
     <div class="cm-head">${post && !c.title ? kindChip(c.kind, c.severity) : ""}${live ? html`<a class="cm-name" href="/u/${live.id}">${live.displayName}</a>${flairs(t, live)}` : html`<span class="cm-name cm-name-gone">deleted user</span>`}<span class="cm-dot">·</span>${time}${c.edited_at && !deleted ? html`<span class="cm-dot">·</span><a class="cm-edited" href="/comments/${c.id}/history" rel="nofollow" title="${day(c.edited_at)}: see earlier versions">edited</a>` : ""}${versionNote(t, c, c.reply_to != null ? t.rows.find((x) => x.id === c.reply_to) : undefined)}</div>
-    ${deleted ? html`<div class="cm-body cm-body-gone">Comment deleted</div>` : html`${post && c.title ? postTitle(c.kind, c.severity, c.title) : ""}<div class="cm-body tex">${bodyHtml(c.body)}</div>
+    ${deleted ? html`<div class="cm-body cm-body-gone">Comment deleted</div>` : html`${post && c.title ? postTitle(c.kind, c.severity, c.title) : ""}<div class="cm-body tex">${bodyHtml(c.body, t)}</div>
     <div class="cm-actions">
       <form class="cm-vote" method="post" action="/comments/${c.id}/vote">
         <button class="cm-act cm-up" name="vote" value="1" aria-label="Upvote" aria-pressed="false">${ICON.up}</button>
@@ -772,7 +824,9 @@ async function historyPage(env: Env, id: number): Promise<Response> {
   const h = await loadHistory(env, id);
   if (!h) return messagePage(env, 404, "No such comment", html`<p>That comment was deleted or removed.</p>`);
   const { c, versions } = h;
-  const p = (await publicUsers(env, [c.user_id])).get(c.user_id);
+  const people = await publicUsers(env, [c.user_id, ...versions.flatMap((v) => mentionHandles(v.body))]);
+  const authors = await authorIds(env, c.target);
+  const p = people.get(c.user_id);
   const top = c.reply_to == null;
   const n = versions.length;
   return page(env, {
@@ -786,7 +840,7 @@ async function historyPage(env: Env, id: number): Promise<Response> {
   ${versions.map(
     (v, i) => html`<article class="cm-version">
     <div class="cm-head">${top && !v.title ? kindChip(v.kind, v.severity) : ""}<span class="cm-version-when">${i === 0 ? "Current" : i === n - 1 && !h.lost ? "Original" : "Earlier"} · <time datetime="${v.since}">${day(v.since)}</time></span></div>
-    ${top && v.title ? postTitle(v.kind, v.severity, v.title) : ""}<div class="cm-body tex">${bodyHtml(v.body)}</div>
+    ${top && v.title ? postTitle(v.kind, v.severity, v.title) : ""}<div class="cm-body tex">${bodyHtml(v.body, { people, authors })}</div>
   </article>`,
   )}
   ${h.lost && html`<p class="text-muted small">Earlier versions weren’t kept.</p>`}
@@ -837,6 +891,7 @@ function commentJson(origin: string, t: Thread, c: Row) {
     author: { ...personJson(origin, p), uploader: !!p && p.id === t.uploader },
     title: c.title,
     body: c.body,
+    mentions: mentionsJson(origin, c.body, t),
     score: c.score,
     created_at: c.created_at,
     edited_at: c.edited_at,

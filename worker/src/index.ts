@@ -23,6 +23,7 @@ import { handleAccount, isAccountPath } from "./account";
 import { handleManuscripts, isManuscriptPath } from "./manuscripts";
 import { handleAgentApi, isAgentApiPath } from "./agentapi";
 import { handleComments, isCommentsPath } from "./comments";
+import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
 import { handleAuthors, isAuthorsPath } from "./authors";
 
@@ -144,6 +145,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     return handleReview(req, env, url);
   }
   if (isCommentsPath(path)) return handleComments(req, env, url);
+  if (isPeoplePath(path)) return handlePeople(req, env, url);
   if (isAgentApiPath(path, req)) return handleAgentApi(req, env, url);
   if (isAuthPath(path)) return handleAuth(req, env, url, ctx);
   if (path === "/account/bots") return handleBots(req, env, url);

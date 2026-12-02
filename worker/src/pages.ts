@@ -4,6 +4,7 @@ import { categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard, yearStats } from "./years";
 import { ogImage, siteOrigin } from "./seo";
 import { searchManuscripts } from "./manuscripts";
+import { nameQuery, peopleRows, searchPeople } from "./people";
 
 export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
 export const fmtInt = (n: number): string => n.toLocaleString("en-US");
@@ -179,6 +180,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
     runSearch(env, sp),
     sp.page === 1 && toFtsQuery(sp.q) ? searchManuscripts(env, sp.q, 10) : Promise.resolve({ rows: null, count: 0 }),
   ]);
+  const people = sp.page === 1 && sp.q ? await searchPeople(env, nameQuery(sp.q), { limit: 10 }) : [];
   // With no query, the results column lists the most recent papers ("Papers" in the navbar).
   const recent = fts ? [] : (await homeData(env, PER_PAGE)).latest;
   const pages = Math.min(MAX_PAGE, Math.ceil(total / PER_PAGE));
@@ -211,6 +213,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
     </details>
   </div>
   <div class="search-results-col">
+    ${people.length > 0 && html`<section class="search-ms search-people"><h4 class="results-h">People</h4>${peopleRows(people)}</section>`}
     ${!fts
       ? html`<h4 class="results-h">Recent ePrint papers</h4>
       <div class="results">${recent.map((p) => resultItem(p))}</div>`
