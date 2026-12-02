@@ -980,8 +980,8 @@ a.cm-filter, a.cm-filter:hover { text-decoration: none; }
 .cm-thread[data-show="issue"] > [data-state="closed"][data-severity="medium"] { order: 3; }
 .cm-thread[data-show="issue"] > [data-state="closed"][data-severity="low"] { order: 4; }
 
-/* an Issue's line under its title (comments.ts), in words: its severity in its red, open or
-   closed, and the authors' response (their statements in the Author yellow, "fixed" a green) */
+/* an Issue's line under its title (comments.ts), in words: its severity in its red, then open
+   (green) or closed */
 .cm-issue-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .3rem; margin: -.1rem 0 .3rem; font-size: .82rem; color: var(--muted); }
 .cm-sev-word { font-weight: 650; }
 a.cm-sev-word, a.cm-sev-word:visited { text-decoration: none; }
@@ -991,29 +991,24 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .cm-sev-word.cm-sev-medium { color: #8f2a1c; }
 .cm-sev-word.cm-sev-low { color: #4d4538; }
 .cm-st { white-space: nowrap; }
-.cm-st.cm-st-none { color: var(--muted); }
-.cm-st.cm-st-open, .cm-st.cm-st-fixed { color: #2f5d3a; font-weight: 600; }
+.cm-st.cm-st-open { color: #2f5d3a; font-weight: 600; }
 .cm-st.cm-st-closed { font-weight: 600; }
-.cm-st.cm-st-agree, .cm-st.cm-st-disagree { color: #7a5a00; font-weight: 600; }
 /* a closed Issue is quieter than an open one: its title and severity fade, but still read */
 .cm[data-state="closed"] > .cm-content > .cm-post-title > .cm-post-text { color: #4d4a43; font-weight: 600; }
 .cm[data-state="closed"] > .cm-content > .cm-issue-line .cm-sev-word { opacity: .65; }
-/* who can change it gets a toggle in place of the word (app.js), the composer's segmented look;
+/* the poster, the paper's authors and maintainers get a toggle in place of the word (app.js), the composer's segmented look;
    the current value lit in its colour, a clicked one marked until confirmed */
 .cm-st-ctl { position: relative; display: inline-flex; align-items: center; gap: .35rem; align-self: center; }
 .cm-st-ctl[hidden] { display: none; }
-.cm-st-ctl-label { font-weight: 600; }
 .cm-st-seg button { display: block; margin: 0; padding: .16rem .55rem; border: 0; background: none; font: inherit; font-size: .72rem; font-weight: 600; line-height: 1.2; color: var(--muted); cursor: pointer; }
 .cm-st-seg button + button { border-left: 1px solid var(--border); }
 .cm-st-seg button:hover { background: var(--sand); color: var(--text); }
 .cm-st-seg button:focus-visible { outline: 0; box-shadow: inset 0 0 0 .15rem var(--focus); }
 .cm-st-seg button[aria-pressed="true"] { font-weight: 750; cursor: default; }
-.cm-st-seg [data-status="authors"][aria-pressed="true"] { cursor: pointer; }
 .cm-st-seg button.is-pending { box-shadow: inset 0 0 0 1px var(--text); color: var(--text); }
-.cm-st-seg .cm-st-open[aria-pressed="true"], .cm-st-seg .cm-st-fixed[aria-pressed="true"],
+.cm-st-seg .cm-st-open[aria-pressed="true"],
 .cm-state .cm-st-open input:checked + span { color: #2f5d3a; background: #e6f1e6; }
 .cm-st-seg .cm-st-closed[aria-pressed="true"], .cm-state .cm-st-closed input:checked + span { color: var(--text); background: var(--sand-2); }
-.cm-st-seg .cm-st-agree[aria-pressed="true"], .cm-st-seg .cm-st-disagree[aria-pressed="true"] { color: #5c4300; background: #fff1c3; }
 /* a change to it, in the thread: one line, the note (if any) under it */
 .cm-ev { color: var(--text); }
 .cm-event-bare { padding-top: .45rem; }
