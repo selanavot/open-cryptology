@@ -180,6 +180,25 @@ test("a record whose name isn't among the authors links nothing; ORCID being dow
   assert.equal(links(t).length, 0);
 });
 
+test("a maintainer re-reads the ORCID records of accounts that signed in before (never read first)", async () => {
+  const t = await setup();
+  records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
+  orcidDown = true; // as for accounts from before authorship: signed in, record never read
+  const ada = await orcidSignIn(t, ADA);
+  orcidDown = false;
+  assert.equal(links(t).length, 0);
+  const m = await t.person({ maintainer: true });
+  assert.match(await t.text("/review/authors", m), /1 accounts with ORCID, 1 records never read/);
+  const r = await t.form("/review/authors/act", { action: "resync", back: "/review/authors" }, m);
+  assert.match(r.headers.get("location") ?? "", /done=read%201%20ORCID%20records/);
+  assert.deepEqual(links(t).map((l) => [l.target, l.user_id, l.via]), [["2025/542", ada.id, "orcid-work"]]);
+  assert.match(await t.text("/review/authors", m), /1 accounts with ORCID, 0 records never read/);
+  // Only maintainers.
+  const other = await t.person();
+  assert.ok((await t.form("/review/authors/act", { action: "resync", back: "/review/authors" }, other)).status >= 400);
+  assertLogged(t);
+});
+
 test("comments by a linked author carry the Author badge", async () => {
   const t = await setup();
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });

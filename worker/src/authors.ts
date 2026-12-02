@@ -8,7 +8,7 @@
 //   /authors/verify            signed in: your ORCID record, whether it's vouched for, and asking the
 //                              maintainers to verify it
 //   /review/authors            maintainers: open requests with their evidence, recent events, any paper
-//   /review/authors/act (POST) approve, decline, remove, unverify
+//   /review/authors/act (POST) approve, decline, remove, unverify, resync (re-read ORCID records)
 //
 // <paper> is an ePrint paper (2025/542) or an original manuscript (2026-11-15/3).
 //
@@ -1132,6 +1132,7 @@ async function reviewPage(env: Env, url: URL): Promise<Response> {
   const open = (await env.DB.prepare("SELECT * FROM author_requests WHERE decided_at IS NULL ORDER BY created_at LIMIT 200").all<RequestRow>()).results;
   const recent = (await env.DB.prepare("SELECT * FROM author_log ORDER BY id DESC LIMIT 100").all<LogFull>()).results;
   const verified = (await env.DB.prepare("SELECT orcid, verified_at, verified_by FROM orcid_records WHERE verified_at IS NOT NULL ORDER BY verified_at DESC LIMIT 200").all<{ orcid: string; verified_at: string; verified_by: string }>()).results;
+  const orcids = (await env.DB.prepare(`SELECT COUNT(*) AS n, COUNT(*) - COUNT(o.checked_at) AS unread ${ORCID_ACCOUNTS}`).first<{ n: number; unread: number }>()) ?? { n: 0, unread: 0 };
   const lookup = q && (EPRINT.test(q) || MANUSCRIPT.test(q)) ? normTarget(q) : null;
   const lt = lookup ? await loadTarget(env, lookup) : null;
   const ltLinks = lt ? await authorLinks(env, lt.id) : [];
@@ -1207,6 +1208,7 @@ async function reviewPage(env: Env, url: URL): Promise<Response> {
     ${verified.length
       ? html`<ul class="small">${verified.map((v) => html`<li><a href="https://orcid.org/${v.orcid}" rel="noopener">${v.orcid}</a> · ${when(v.verified_at)} by ${name(v.verified_by)} ${actForm("unverify", { orcid: v.orcid }, "Unverify", "/review/authors")}</li>`)}</ul>`
       : html`<p class="small">None.</p>`}
+    <p class="small">${orcids.n} accounts with ORCID, ${orcids.unread} records never read ${actForm("resync", {}, "Re-read ORCID records", "/review/authors")}</p>
     <h5 class="mt-4">Recent events</h5>
     <ul class="small">${recent.map(logLine)}</ul>`,
     NO_STORE,
@@ -1267,6 +1269,24 @@ interface LogFull {
   note: string | null;
 }
 
+/** Accounts that signed in with ORCID, never-read records first, then the longest unread. */
+const ORCID_ACCOUNTS = `FROM identities i JOIN users u ON u.id = i.user_id LEFT JOIN orcid_records o ON o.orcid = i.provider_user_id
+  WHERE i.provider = 'orcid' AND u.deleted_at IS NULL AND u.suspended_at IS NULL`;
+
+/** Re-read the ORCID records of accounts that signed in with ORCID, as a sign-in would (for accounts
+ *  from before authorship, and records that changed since). A few per call: each read is two
+ *  requests to ORCID. Returns how many it read. */
+async function resyncOrcids(env: Env, limit = 10): Promise<number> {
+  const r = await env.DB.prepare(`SELECT i.provider_user_id AS orcid, COALESCE(u.merged_into, u.id) AS uid ${ORCID_ACCOUNTS} ORDER BY o.checked_at IS NOT NULL, o.checked_at LIMIT ?1`)
+    .bind(limit)
+    .all<{ orcid: string; uid: string }>();
+  for (const x of r.results) {
+    await syncManuscriptsFor(env, x.uid, x.orcid);
+    await syncOrcid(env, x.uid, x.orcid);
+  }
+  return r.results.length;
+}
+
 async function reviewAct(env: Env, req: Request, a: Actor): Promise<Response> {
   const form = await req.formData().catch(() => new FormData());
   const field = (k: string) => String(form.get(k) ?? "").trim();
@@ -1278,6 +1298,7 @@ async function reviewAct(env: Env, req: Request, a: Actor): Promise<Response> {
   if (field("action") === "approve" && id) result = (await decide(env, a.user.id, id, "approved", note)) ? "approved" : result;
   if (field("action") === "decline" && id) result = (await decide(env, a.user.id, id, "declined", note)) ? "declined" : result;
   if (field("action") === "unverify" && /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(field("orcid"))) result = (await unverify(env, a.user.id, field("orcid"), note)) ? "unverified" : result;
+  if (field("action") === "resync") result = `read ${await resyncOrcids(env)} ORCID records`;
   if (field("action") === "remove") {
     const t = normTarget(field("target"));
     const uid = field("user");
