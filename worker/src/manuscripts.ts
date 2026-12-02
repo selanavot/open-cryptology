@@ -16,7 +16,7 @@ import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, commentsSection, loadThread } from "./comments";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
-import { authorHref, claimCard, linkedPositions, papersOf, syncManuscript } from "./authors";
+import { authorHref, authorSearchHref, claimCard, linkedPositions, papersOf, syncManuscript } from "./authors";
 
 export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf)?\/?$/;
 const BOT_AVATAR_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
@@ -475,7 +475,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     ${reportUser(u.id)}
   </header>
   ${authored.length > 0 && profileSection("Author of", authored.length, paperList(authored.map((p) => ({ id: p.target, title: p.title, authors: p.authors }))))}
-  <p class="profile-more" data-owner="${u.id}"${authored.length ? "" : raw(" hidden")}><a href="/search?${new URLSearchParams({ q: u.displayName }).toString()}" rel="nofollow">Papers listing ${u.displayName}</a></p>
+  <p class="profile-more" data-owner="${u.id}"${authored.length ? "" : raw(" hidden")}><a href="${authorSearchHref(u.displayName)}" rel="nofollow">Papers listing ${u.displayName}</a></p>
   ${r.results.length > 0 && profileSection("Original manuscripts uploaded", r.results.length, paperList(r.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at }))))}
 </div>`,
   });
