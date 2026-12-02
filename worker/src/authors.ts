@@ -2,7 +2,7 @@
 // it must not be used for: links are a courtesy for the Author badge and author notices, not proof).
 // Which accounts are authors of which papers, how they got there, and the log of all of it.
 //
-//   /<paper>/authors           public: who is linked to the paper's authors, how, and the history
+//   /<paper>/authors           redirects to the paper
 //   /<paper>/authors/<n>       public: the n-th author (from 1), not linked to an account; "Is this
 //                              you?" (a linked author's goes to their profile)
 //   /<paper>/authors/claim     signed in: "I'm an author" (signed out: log in first). Check your
@@ -791,68 +791,6 @@ const VIA_TEXT: Record<Via, string> = {
 
 const authorName = (t: Target, pos: number | null) => (pos !== null && t.authors[pos] ? t.authors[pos] : "an author");
 
-/** One public log line. Notes and private evidence are never shown. */
-function publicEvent(t: Target, e: { at: string; event: Event; via: Via | null; position: number | null; evidence: string | null }, who: Html): Html | null {
-  const ev = e.evidence ? (JSON.parse(e.evidence) as Record<string, unknown>) : {};
-  const how =
-    e.via === "orcid-work"
-      ? html` · ORCID <a href="https://orcid.org/${String(ev.orcid ?? "")}" rel="nofollow noopener">${String(ev.orcid ?? "")}</a> lists it${ev.added_by === "self" ? " (added by them)" : ev.added_by ? html` (added by ${String(ev.added_by)})` : ""}${ev.rule === "title" ? ", matched by title" : ""}${(ev.vouched_by as { maintainers?: boolean } | undefined)?.maintainers ? "; the maintainers verified the record" : ""}`
-      : e.via === "orcid-name"
-        ? html` · added by them; their verified ORCID record <a href="https://orcid.org/${String(ev.orcid ?? "")}" rel="nofollow noopener">${String(ev.orcid ?? "")}</a> goes by that name`
-      : e.via === "manuscript-orcid"
-        ? html` · the uploader gave their ORCID iD`
-        : e.via === "maintainer"
-          ? html` · approved by the maintainers`
-          : "";
-  const name = authorName(t, e.position);
-  switch (e.event) {
-    case "linked":
-    case "approved":
-      return html`${who} linked as ${name}${how}`;
-    case "position_set":
-      return html`${who} is ${name}`;
-    case "removed":
-      return html`${who} removed${e.via === "manuscript-orcid" ? " (the uploader changed the iDs)" : " by the maintainers"}`;
-    case "removed_self":
-      return html`${who} removed themselves`;
-    default:
-      return null;
-  }
-}
-
-async function publicPage(env: Env, t: Target): Promise<Response> {
-  const links = await authorLinks(env, t.id);
-  const log = await env.DB.prepare(
-    "SELECT at, user_id, event, via, position, evidence FROM author_log WHERE target = ?1 AND event IN ('linked', 'approved', 'position_set', 'removed', 'removed_self') ORDER BY id DESC LIMIT 500",
-  )
-    .bind(t.id)
-    .all<{ at: string; user_id: string; event: Event; via: Via | null; position: number | null; evidence: string | null }>();
-  const people = await publicUsers(env, [...links.map((l) => l.userId), ...log.results.map((e) => e.user_id)]);
-  const who = (id: string) => {
-    const u = people.get(id);
-    return u && !u.deleted ? html`<a href="/u/${u.id}">${u.displayName}</a>` : html`a deleted account`;
-  };
-  const byPos = new Map<number, AuthorLink[]>();
-  for (const l of links) if (l.position !== null) byPos.set(l.position, [...(byPos.get(l.position) ?? []), l]);
-  const unplaced = links.filter((l) => l.position === null);
-  const events = log.results.map((e) => [e, publicEvent(t, e, who(e.user_id))] as const).filter(([, h]) => h);
-  return page(env, {
-    title: `Authors of ${t.id}`,
-    cache: "public, max-age=60",
-    body: html`<div class="authors-page">
-  <h4><a href="/${t.id}">${t.kind === "eprint" ? "Paper" : "Original manuscript"} ${t.id}</a></h4>
-  <h3 class="paper-title tex">${t.title}</h3>
-  <ol class="authors-list">${t.authors.map(
-    (a, i) => html`<li><span class="authorName">${a}</span>${(byPos.get(i) ?? []).map((l) => html` · ${who(l.userId)} <small class="text-muted">${VIA_TEXT[l.via]}</small>`)}</li>`,
-  )}</ol>
-  ${unplaced.length > 0 && html`<p>Also linked: ${unplaced.map((l, i) => html`${i ? ", " : ""}${who(l.userId)}`)}</p>`}
-  <p><a class="btn btn-sm btn-outline-dark" href="${claimHref(t.id)}" rel="nofollow" data-login="${CLAIM_LOGIN}">I'm an author</a></p>
-  <h5 class="mt-4">History</h5>
-  ${events.length ? html`<ul class="authors-log">${events.map(([e, h]) => html`<li><time datetime="${e.at}">${when(e.at)}</time> ${h}</li>`)}</ul>` : html`<p class="text-muted">Nothing yet.</p>`}
-</div>`,
-  });
-}
-
 /** Papers listing this name as an author (the whole name, as a phrase), newest first. */
 export const authorSearchHref = (name: string): string =>
   `/search?${new URLSearchParams({ q: `author:"${name.replace(/"/g, " ").trim()}"`, sort: "new" })}`;
@@ -868,7 +806,7 @@ async function authorPage(env: Env, t: Target, position: number): Promise<Respon
     cache: "public, max-age=60",
     noindex: true,
     body: html`<div class="authors-page">
-  <h3>${name}</h3>
+  <h1 class="settings-title">${name}</h1>
   <p>Author of <a href="/${t.id}" class="tex">${t.title}</a>. Not linked to an account on ${env.SITE_NAME} yet.</p>
   ${claimCard(t.id, position)}
   <p class="mt-3"><a href="${authorSearchHref(name)}" rel="nofollow">Papers listing ${name}</a></p>
@@ -928,7 +866,6 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
   const linkedHtml =
     mine &&
     html`<section class="acct-section">
-  <h2 class="acct-h">You're an author of this ${t.kind === "eprint" ? "paper" : "manuscript"}</h2>
   <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">
     <span class="acct-label">${mine.position !== null ? t.authors[mine.position] : "Which author are you?"}</span>
     <span class="acct-sub">${VIA_TEXT[mine.via]}, ${when(mine.created_at)}</span>
@@ -979,15 +916,16 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
   </span></div></div>
 </section>`;
 
+  const noun = t.kind === "eprint" ? "paper" : "manuscript";
+  const heading = mine ? `You're an author of this ${noun}` : `Claim this ${noun}`;
   return page(env, {
-    title: `I'm an author of ${t.id}`,
+    title: `${heading} · ${t.id}`,
     ...NO_STORE,
     body: html`<div class="settings authors-claim">
   ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
   ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
-  <h4><a href="/${t.id}">${t.kind === "eprint" ? "Paper" : "Original manuscript"} ${t.id}</a></h4>
-  <h3 class="paper-title tex">${t.title}</h3>
-  <p class="small">${t.authors.join(", ")} · <a href="/${t.id}/authors">Authors on the site</a></p>
+  <h1 class="settings-title">${heading}</h1>
+  <div class="profile-papers mb-4"><a class="profile-paper" href="/${t.id}"><span class="profile-paper-title tex">${t.title}</span><span class="profile-paper-meta"><span class="profile-paper-id">${t.id}</span> · ${t.authors.join(", ")}</span></a></div>
   ${linkedHtml}${orcidHtml}${askHtml}
 </div>`,
   });
@@ -1119,8 +1057,8 @@ async function verifyPage(env: Env, a: Actor, notice: Notice): Promise<Response>
     body: html`<div class="settings authors-claim">
   ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
   ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
+  <h1 class="settings-title">Your ORCID record</h1>
   <section class="acct-section">
-  <h2 class="acct-h">Your ORCID record</h2>
   <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">${body}</span></div></div>
   </section>
 </div>`,
@@ -1632,7 +1570,7 @@ export async function handleAuthors(req: Request, env: Env, url: URL): Promise<R
 
   if (!m[2] || m[2] !== "/claim") {
     if (isPost) return messagePage(env, 405, "Method not allowed", html`<p>Use the page.</p>`, NO_STORE);
-    return m[2] ? authorPage(env, t, Number(m[2].slice(1)) - 1) : publicPage(env, t);
+    return m[2] ? authorPage(env, t, Number(m[2].slice(1)) - 1) : new Response(null, { status: 301, headers: { location: `/${t.id}` } });
   }
   const a = await requireUser(env, req);
   if (isAuthFailure(a)) {

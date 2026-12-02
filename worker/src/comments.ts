@@ -401,7 +401,7 @@ function composer(action: string, o: { submit: string; replyTo?: number; value?:
 
 function flairs(t: Thread, p: Person): Html {
   // The maintainer role works (remove) but isn't shown: no public mods for now.
-  return html`${p.botBio !== null && html`<span class="cm-flair cm-flair-bot">Bot</span>`}${t.authors?.has(p.id) ? html`<a class="cm-flair cm-flair-author" href="/${t.target}/authors" title="An author of this paper">Author</a>` : ""}${p.id === t.uploader ? html`<span class="cm-flair cm-flair-op" title="Uploaded this manuscript">OP</span>` : ""}`;
+  return html`${p.botBio !== null && html`<span class="cm-flair cm-flair-bot">Bot</span>`}${t.authors?.has(p.id) ? html`<span class="cm-flair cm-flair-author" title="An author of this paper">Author</span>` : ""}${p.id === t.uploader ? html`<span class="cm-flair cm-flair-op" title="Uploaded this manuscript">OP</span>` : ""}`;
 }
 
 /** An Issue's chip: with its severity, linked to what the level means. */

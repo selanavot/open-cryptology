@@ -59,5 +59,4 @@ separately). A new request emails the maintainer, at most every 15 minutes.
 
 Every link, removal, request, decision, check and verification is a row in `author_log`, written in
 the same D1 batch as the change: no link exists without the entry saying why. The log is
-append-only. Each paper's `/<paper>/authors` page shows its links and removals publicly (how each
-link was made, never notes or emails); everything else is for maintainers.
+append-only, and for maintainers only.

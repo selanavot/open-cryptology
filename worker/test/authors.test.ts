@@ -156,10 +156,10 @@ test("signing in with ORCID links the papers the record lists, and the page link
   assert.match(page, /<span class="authorName"><a href="\/2025\/542\/authors\/2" rel="nofollow">Bob Babbage<\/a><\/span>/);
   assert.match(page, /href="\/2025\/542\/authors\/claim"[^>]*data-login/);
 
-  // The public page says how; the profile lists the papers.
-  const pub = await t.text("/2025/542/authors");
-  assert.match(pub, /ORCID <a href="https:\/\/orcid.org\/0000-0002-1825-0097"/);
-  assert.match(pub, /added by Crossref/);
+  // The old public authors page goes to the paper; the profile lists the papers.
+  const old = await t.get("/2025/542/authors");
+  assert.equal(old.status, 301);
+  assert.equal(old.headers.get("location"), "/2025/542");
   const prof = await t.text(`/u/${ada.id}`);
   assert.match(prof, /Author of/);
   assert.match(prof, /href="\/2025\/542"/);
@@ -192,7 +192,7 @@ test("every author's name links: linked ones to their profile, the others to a p
   const bob = await t.get("/2025/542/authors/2");
   assert.equal(bob.status, 200);
   const html = await bob.text();
-  assert.match(html, /<h3>Bob Babbage<\/h3>/);
+  assert.match(html, /<h1 class="settings-title">Bob Babbage<\/h1>/);
   assert.match(html, /Not linked to an account on .* yet/);
   assert.match(html, /href="\/2025\/542\/authors\/claim\?as=1"[^>]*>\s*<strong>Is this you\?<\/strong>/);
   assert.match(html, /<meta name="robots" content="noindex">/);
@@ -257,7 +257,7 @@ test("signed out, I'm an author sends you to log in and back", async () => {
   assert.match(login, /your comments get an Author badge/);
   assert.doesNotMatch(await t.text("/account"), /Author badge/);
   assert.match(await t.text("/2025/542"), /class="author-claim"[^>]*data-login-note="As an author, your comments get an Author badge/);
-  assert.equal((await t.get("/2025/0542/authors")).headers.get("location"), "/2025/542/authors");
+  assert.equal((await t.get("/2025/0542/authors/claim")).headers.get("location"), "/2025/542/authors/claim");
 });
 
 test("checking ORCID from the claim page: not listed, wrong name, then listed", async () => {
@@ -280,15 +280,17 @@ test("checking ORCID from the claim page: not listed, wrong name, then listed", 
     events(t, "2025/542").map((e) => e.event),
     ["check_no_match", "check_no_match", "linked", "checked"],
   );
-  assert.match(await t.text("/2025/542/authors"), /added by them/);
-  // Check-no-match rows are private.
-  assert.doesNotMatch(await t.text("/2025/542/authors"), /check_no_match|Augusta/);
+  const page = await t.text("/2025/542/authors/claim", ada);
+  assert.match(page, /<h1 class="settings-title">You(&#39;|')re an author of this paper<\/h1>/);
+  assert.match(page, /<a class="profile-paper" href="\/2025\/542">/);
 });
 
 test("an account without ORCID is pointed at connecting it", async () => {
   const t = await setup();
   const me = await t.person();
   const page = await t.text("/2025/542/authors/claim", me);
+  assert.match(page, /<h1 class="settings-title">Claim this paper<\/h1>/);
+  assert.doesNotMatch(page, /Authors on the site/);
   assert.match(page, /Connect ORCID/);
   assert.match(page, /Ask the maintainers/);
 });
@@ -310,10 +312,6 @@ test("removing yourself sticks until you check again; a maintainer's removal sti
   assert.ok(links(t).find((l) => l.target === "2025/542")!.removed_at);
   assert.equal(notice(await claim(t, "2025/542", { action: "check" }, ada)), "blocked");
   assert.ok(links(t).find((l) => l.target === "2025/542")!.removed_at);
-  const pub = await t.text("/2025/542/authors");
-  assert.match(pub, /removed by the maintainers/);
-  assert.match(pub, /removed themselves/);
-  assert.doesNotMatch(pub, /not them/, "maintainer notes stay private");
 });
 
 test("a maintainer's removal survives merging the account into another", async () => {
@@ -390,12 +388,10 @@ test("a request: pending, emailed, visible to its sender; approved, it links and
   const page = await t.text("/2025/542");
   assert.match(page, /cm-flair-author/, "the earlier comment now has the badge");
   assert.match(page, new RegExp(`<a href="/u/${me.id}">Bob Babbage</a>`));
-  const pub = await t.text("/2025/542/authors");
-  assert.match(pub, /approved by the maintainers/);
-  assert.doesNotMatch(pub, /homepage/, "the request's note stays private");
+  assert.match(await t.text("/2025/542/authors/claim", me), /approved by the maintainers/);
 });
 
-test("a declined request leaves no public trace; withdrawing closes it", async () => {
+test("a declined request shows to its sender; withdrawing closes it", async () => {
   const t = await setup();
   const me = await t.person();
   await claim(t, "2025/542", { action: "request", position: "0" }, me);
@@ -403,8 +399,6 @@ test("a declined request leaves no public trace; withdrawing closes it", async (
   const id = t.d1.rows<{ id: number }>("SELECT id FROM author_requests")[0].id;
   await t.form("/review/authors/act", { action: "decline", id: String(id), note: "no evidence", back: "/review/authors" }, m);
   assert.equal(links(t).length, 0);
-  const pub = await t.text("/2025/542/authors");
-  assert.doesNotMatch(pub, new RegExp(me.id));
   assert.match(await t.text("/2025/542/authors/claim", me), /Declined/);
 
   await claim(t, "2025/542", { action: "request", position: "0" }, me);
@@ -546,7 +540,6 @@ test("a record nobody vouches for links nothing until a maintainer verifies it; 
   assert.deepEqual(links(t).map((l) => [l.target, l.position, l.via]), [["2024/100", 0, "orcid-work"], ["2025/542", 0, "orcid-work"]]);
   assertLogged(t);
   assert.ok(events(t, `orcid/${ADA}`).some((e) => e.event === "verified" && e.by === m.id));
-  assert.match(await t.text("/2025/542/authors"), /the maintainers verified the record/);
   assert.match(await t.text("/authors/verify", ada), /Verified by the maintainers/);
 
   // Unverifying is logged; papers already linked stay.
@@ -623,7 +616,6 @@ test("on a verified record, papers listing the person's name are suggested and a
   assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "added");
   assert.deepEqual(links(t).map((l) => [l.target, l.position, l.via]), [["2024/100", 0, "orcid-name"], ["2025/542", 0, "orcid-work"]]);
   assertLogged(t);
-  assert.match(await t.text("/2024/100/authors"), /added by them; their verified ORCID record/);
   page = await t.text("/authors/find", ada);
   assert.doesNotMatch(page, /value="add"><input type="hidden" name="paper" value="2024\/100"/);
 
