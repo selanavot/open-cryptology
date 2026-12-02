@@ -128,7 +128,7 @@ test("a comment's edit history is public, until a maintainer deletes the earlier
 test("a comment's short link goes to its place on the paper's page", async () => {
   const { t, id } = await setup();
   const r = await t.get(`/comments/${id}`);
-  assert.equal(r.status, 301);
+  assert.equal(r.status, 302);
   assert.equal(location(r), `/2025/542#comment-${id}`);
   assert.equal((await t.get(`/comments/${id + 1000}`)).status, 404);
 });

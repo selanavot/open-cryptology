@@ -457,7 +457,11 @@
       t.textContent = rel;
     });
     // ?comment=<code> only made the redirect skip the cache; keep the address clean.
-    if (/[?&]comment=/.test(location.search) && window.history.replaceState) history.replaceState(null, "", location.pathname + location.hash);
+    if (/[?&]comment=/.test(location.search) && window.history.replaceState) {
+      var u = new URL(location.href);
+      u.searchParams.delete("comment");
+      history.replaceState(null, "", u.pathname + u.search + u.hash);
+    }
 
     // @mentions. Typing "@" lists the paper's authors and commenters; more letters search everyone
     // by name (/api/people). Picking one writes @<handle>, which the page shows as the name.
@@ -688,7 +692,7 @@
         // Without it, the log-in page; either way, back to these comments afterwards.
         var go = function (e) {
           e.preventDefault();
-          var next = location.pathname + "#comments";
+          var next = location.pathname + location.search + "#comments";
           if (!(window.ocLogin && window.ocLogin(loginHeading, next))) location.assign("/account?next=" + encodeURIComponent(next));
         };
         t.box.addEventListener("click", go);
@@ -769,7 +773,7 @@
         var folded = c.classList.toggle("is-collapsed");
         c.querySelector(".cm-expand").hidden = !folded;
       } else if (el.matches("[data-share]")) {
-        var url = location.origin + location.pathname + "#" + c.id;
+        var url = location.origin + "/comments/" + c.id.slice(8);
         var label = el.querySelector("span");
         if (sheet) navigator.share({ url: url }).catch(function () { /* closed */ });
         else if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () {
@@ -793,7 +797,7 @@
     if (filters) {
       filters.hidden = false;
       filters.addEventListener("click", function (e) {
-        var b = e.target.closest(".cm-filter");
+        var b = e.target.closest("button.cm-filter");
         if (!b) return;
         filters.querySelectorAll(".cm-filter").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
         thread.setAttribute("data-show", b.getAttribute("data-filter"));
@@ -804,6 +808,8 @@
     window.addEventListener("hashchange", function () {
       var m = /^#(comment-\d+)$/.exec(location.hash);
       var c = m && document.getElementById(m[1]);
+      // On a page of a long discussion, a comment on another page: go to its page.
+      if (m && !c && sec.querySelector(".cm-pages")) return location.assign("/comments/" + m[1].slice(8));
       if (!c || !sec.contains(c)) return;
       for (var p = c; p && p !== sec; p = p.parentElement) {
         if (!p.classList.contains("is-collapsed")) continue;
@@ -830,7 +836,7 @@
       var c = form.closest(".cm");
       if (!signedIn) {
         e.preventDefault();
-        var next = location.pathname + "#" + c.id;
+        var next = "/comments/" + c.id.slice(8);
         if (!(window.ocLogin && window.ocLogin("Log in or create an account to vote", next))) location.assign("/account?next=" + encodeURIComponent(next));
         return;
       }
@@ -843,7 +849,7 @@
         body: new URLSearchParams({ vote: e.submitter.value }),
       }).then(function (r) { return r.json(); }).then(function (d) {
         if (d && typeof d.score === "number") showVote(form, d.score, d.vote);
-        else if (d && d.error === "signin") location.assign("/account?next=" + encodeURIComponent(location.pathname + "#" + c.id));
+        else if (d && d.error === "signin") location.assign("/account?next=" + encodeURIComponent("/comments/" + c.id.slice(8)));
       }, function () { /* leave it as it was */ });
     });
 

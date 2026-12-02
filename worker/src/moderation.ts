@@ -214,7 +214,7 @@ async function findReported(env: Env, kind: string, target: string): Promise<Rep
       kind,
       target: String(c.id),
       label: "comment",
-      back: `/${c.target}#comment-${c.id}`,
+      back: `/comments/${c.id}`,
       preview: html`<blockquote class="report-quote">${c.title && html`<strong>${c.title}</strong><br>`}<span class="report-text">${excerpt(c.body)}</span><footer class="small text-muted">${who?.displayName ?? ""}</footer></blockquote>`,
       snapshot: JSON.stringify({ title: c.title, body: c.body }),
     };
@@ -444,7 +444,7 @@ async function reportsPage(env: Env, url: URL): Promise<Response> {
       const c = comments.get(target);
       const snap = rows[0].snapshot ? (JSON.parse(rows[0].snapshot) as { title: string | null; body: string }) : null;
       head = c
-        ? html`Comment on <a href="/${c.target}#comment-${c.id}">${c.target}</a> by ${name(c.owner)}${stateTag(c.state)} · <a href="/review/comments/${c.id}">details</a>
+        ? html`Comment on <a href="/comments/${c.id}">${c.target}</a> by ${name(c.owner)}${stateTag(c.state)} · <a href="/review/comments/${c.id}">details</a>
           <blockquote class="report-quote">${c.title && html`<strong>${c.title}</strong><br>`}<span class="report-text">${excerpt(c.state === "deleted" && snap ? snap.body : c.body)}</span>
           ${c.edited_at && c.edited_at >= rows[rows.length - 1].created_at && html`<footer class="small"><strong>Edited since it was reported.</strong></footer>`}</blockquote>`
         : html`Comment ${target} (gone)`;
@@ -538,7 +538,7 @@ async function userPage(env: Env, id: string, url: URL): Promise<Response> {
     <h5 class="mt-4">Comments${comments.length === 100 ? " (latest 100)" : ""}</h5>
     ${comments.length
       ? html`<ul class="mod-list small">${comments.map(
-          (c) => html`<li class="mod-item">${when(c.created_at)} on <a href="/${c.target}#comment-${c.id}">${c.target}</a>${stateTag(c.state)}${c.edited_at ? " · edited" : ""} · <a href="/review/comments/${c.id}">details</a>
+          (c) => html`<li class="mod-item">${when(c.created_at)} on <a href="/comments/${c.id}">${c.target}</a>${stateTag(c.state)}${c.edited_at ? " · edited" : ""} · <a href="/review/comments/${c.id}">details</a>
           <div>${c.title && html`<strong>${c.title}</strong> `}${excerpt(c.body, 200)}</div>${commentActions(c, back)}</li>`,
         )}</ul>`
       : html`<p class="small text-muted">None.</p>`}
@@ -592,7 +592,7 @@ async function commentPage(env: Env, id: number, url: URL): Promise<Response> {
     `Comment ${id}`,
     html`${reviewNav()}
     ${done && html`<p class="upload-notice upload-notice-ok" role="status">Done: ${done}.</p>`}
-    <p class="small">On <a href="/${c.target}#comment-${c.id}">${c.target}</a> by ${name(c.owner)} · ${when(c.created_at)}${stateTag(c.state)}${c.edited_at ? ` · last edited ${when(c.edited_at)}` : ""}</p>
+    <p class="small">On <a href="/comments/${c.id}">${c.target}</a> by ${name(c.owner)} · ${when(c.created_at)}${stateTag(c.state)}${c.edited_at ? ` · last edited ${when(c.edited_at)}` : ""}</p>
     ${c.state === "deleted"
       ? deletedSnap
         ? html`<p class="small">Deleted by its author. As reported:</p>${(() => {

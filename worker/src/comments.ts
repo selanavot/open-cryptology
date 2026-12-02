@@ -22,7 +22,10 @@
 // A suspended account (moderation.ts) can't post, edit or vote; it can still delete its own.
 // Edits keep the earlier text in comment_revisions, shown publicly at /comments/<id>/history (and
 // /api/comments/<id>/history); deleting the comment erases it too, and maintainers can delete it.
-// A comment's link is /<target>#comment-<id>; /comments/<id> redirects there.
+// A comment's link is /comments/<id>: it redirects to the page of the discussion that shows it.
+// The discussion comes in pages of whole posts, about PAGE_COMMENTS comments each (?page=); a post
+// shows its first REPLIES_SHOWN replies, and all of them on its own page (?thread=<id>). With
+// ?show=issues, a page lists only the Issues, most severe first.
 // Every comment is pinned to the version of the paper it is about (column version: an ePrint copy's
 // stamp, or a manuscript's version number; NULL = unknown, for some comments from before versions).
 // By default that's the version current when it was posted: on an ePrint paper, the PDF we serve,
@@ -52,6 +55,7 @@ import { SEVERITY, SEVERITY_KEYS, severityLevel, severityList, type Severity } f
 export const MAX_BODY = 10_000;
 export const MAX_TITLE = 200;
 const DAILY = 200; // comments per account per 24 hours; lower it if there is abuse
+const EDITS_DAILY = 200; // edits per account per 24 hours
 const VOTES_DAILY = 2000; // votes (and changes of vote) per account per 24 hours
 const KINDS = ["comment", "issue"] as const;
 type Kind = (typeof KINDS)[number];
@@ -139,7 +143,7 @@ export async function botCommentFeed(env: Env, userId: string, url: URL): Promis
       <a href="${path}?sort=top#activity" aria-current="${top ? "page" : "false"}">Top</a>
     </nav></header>
     ${rows.results.slice(0, limit).map(c => {
-      const permalink = `/${c.target}#comment-${c.id}`;
+      const permalink = `/comments/${c.id}`;
       const excerpt = Array.from(c.excerpt);
       const label = c.reply_to !== null ? "Reply" : KIND_LABEL[c.kind];
       return html`<article class="bot-feed-item">
@@ -232,6 +236,7 @@ const ERRORS = {
   empty: [400, "Write something first."],
   too_long: [400, `Comments are up to ${MAX_BODY.toLocaleString("en")} characters.`],
   rate: [429, `That's ${DAILY} comments in 24 hours, the most one account can post. Try again tomorrow.`],
+  edit_rate: [429, `That's ${EDITS_DAILY} edits in 24 hours, the most one account can make. Try again tomorrow.`],
   not_found: [404, "No such comment, or no such page."],
   bad_reply: [400, "reply_to must be a visible comment on the same page."],
   bad_kind: [400, 'kind is "comment" or "issue"; replies are always comments.'],
@@ -342,6 +347,12 @@ export async function editComment(
   if (untitled) k.title = null;
   if (body !== c.body || k.title !== c.title || k.kind !== c.kind || k.severity !== c.severity) {
     const now = new Date().toISOString();
+    const edits = await env.DB.prepare(
+      "SELECT count(*) AS n FROM comment_revisions r JOIN comments c ON c.id = r.comment_id WHERE c.user_id = ?1 AND r.replaced_at > ?2",
+    )
+      .bind(c.user_id, new Date(Date.now() - 86400_000).toISOString())
+      .first<{ n: number }>();
+    if ((edits?.n ?? 0) >= EDITS_DAILY) return { error: "edit_rate" };
     // The text being replaced goes to comment_revisions (maintainers only), in the same batch.
     await env.DB.batch([
       env.DB.prepare(
@@ -558,7 +569,91 @@ function versionNote(t: Thread, c: Row, parent: Row | undefined): Html | "" {
   return html`<span class="cm-dot">·</span>${v.path ? html`<a class="cm-ver" href="${v.path}" rel="nofollow">${label}</a>` : html`<span class="cm-ver">${label}</span>`}`;
 }
 
-function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<number>, depth: number): Html[] {
+// ---------------------------------------------------------------------------------------------
+// pages of the discussion
+
+const PAGE_COMMENTS = 100; // a page holds whole posts up to about this many comments
+const PAGE_POSTS = 25; // and at most this many posts
+const REPLIES_SHOWN = 50; // replies under a post on a page; the rest on the post's own page
+const THREAD_MAX = 1000; // replies on a post's own page
+const SEV_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+
+type Lite = Pick<Row, "id" | "reply_to" | "state" | "kind" | "severity">;
+
+/** The thread as a tree (rows oldest first): what to show (visible and deleted comments, and
+ *  removed ones that still hold replies), each comment's replies, and the posts. */
+function treeOf<T extends Lite>(rows: T[]) {
+  const byId = new Map(rows.map((c) => [c.id, c]));
+  const kids = new Map<number, T[]>();
+  for (const c of rows) if (c.reply_to != null) kids.set(c.reply_to, [...(kids.get(c.reply_to) ?? []), c]);
+  const keep = new Set<number>();
+  for (const c of rows.filter((x) => x.state !== "hidden")) {
+    for (let x: T | undefined = c; x && !keep.has(x.id); x = x.reply_to != null ? byId.get(x.reply_to) : undefined) keep.add(x.id);
+  }
+  const top = rows.filter((c) => c.reply_to == null && keep.has(c.id));
+  return { byId, kids, keep, top };
+}
+type Tree<T extends Lite> = ReturnType<typeof treeOf<T>>;
+
+/** A post and the first `max` of its replies, in the order shown; `more` counts the rest. */
+function threadOf<T extends Lite>(tr: Tree<T>, post: number, max: number): { ids: number[]; more: number } {
+  const ids: number[] = [post];
+  let more = 0;
+  const walk = (id: number) => {
+    for (const k of tr.kids.get(id) ?? []) {
+      if (!tr.keep.has(k.id)) continue;
+      if (ids.length > max) more++;
+      else ids.push(k.id);
+      walk(k.id);
+    }
+  };
+  walk(post);
+  return { ids, more };
+}
+
+/** The posts in order: all, or (show = "issues") the visible Issues, most severe first. */
+function postsOf<T extends Lite>(tr: Tree<T>, show: string): T[] {
+  if (show !== "issues") return tr.top;
+  const rank = (c: T) => SEV_RANK[c.severity ?? ""] ?? 4;
+  return tr.top.filter((c) => c.kind === "issue" && c.state === "visible").sort((a, b) => rank(a) - rank(b));
+}
+
+/** The posts split into pages: whole posts, up to PAGE_COMMENTS comments and PAGE_POSTS posts. */
+function pagesOf<T extends Lite>(tr: Tree<T>, posts: T[]): T[][] {
+  const pages: T[][] = [];
+  let cur: T[] = [];
+  let n = 0;
+  for (const p of posts) {
+    const size = threadOf(tr, p.id, REPLIES_SHOWN).ids.length;
+    if (cur.length && (n + size > PAGE_COMMENTS || cur.length >= PAGE_POSTS)) {
+      pages.push(cur);
+      cur = [];
+      n = 0;
+    }
+    cur.push(p);
+    n += size;
+  }
+  if (cur.length) pages.push(cur);
+  return pages;
+}
+
+/** Where a comment is shown: "?page=3", "?thread=12", or "" (the first page). */
+function placeOf<T extends Lite>(tr: Tree<T>, id: number): string {
+  let c = tr.byId.get(id);
+  while (c && c.reply_to != null) c = tr.byId.get(c.reply_to);
+  if (!c) return "";
+  if (id !== c.id && !threadOf(tr, c.id, REPLIES_SHOWN).ids.includes(id) && tr.keep.has(id)) return `?thread=${c.id}`;
+  const i = pagesOf(tr, tr.top).findIndex((pg) => pg.some((x) => x.id === c!.id));
+  return i > 0 ? `?page=${i + 1}` : "";
+}
+
+/** A comment's place on its page, as a path: /2024/123?page=2#comment-45. */
+export async function commentPath(env: Env, target: string, id: number): Promise<string> {
+  const r = await env.DB.prepare("SELECT id, reply_to, state, kind, severity FROM comments WHERE target = ?1 ORDER BY created_at, id").bind(target).all<Lite>();
+  return `/${target}${placeOf(treeOf(r.results), id)}#comment-${id}`;
+}
+
+function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<number>, depth: number, more?: Map<number, number>): Html[] {
   const children = (kids.get(c.id) ?? []).filter((x) => keep.has(x.id));
   const nested = depth < MAX_DEPTH;
   const childHtml = children.flatMap((x) => commentHtml(t, x, kids, keep, nested ? depth + 1 : depth));
@@ -583,7 +678,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
   const p = t.people.get(c.user_id);
   const live = p && !p.deleted ? p : null;
   const owner = live?.id ?? c.user_id;
-  const login = `/account?next=${encodeURIComponent(`/${t.target}#comment-${c.id}`)}`;
+  const login = `/account?next=${encodeURIComponent(`/comments/${c.id}`)}`;
   const deleted = c.state === "deleted";
   const post = c.reply_to == null && !deleted;
   return [
@@ -615,7 +710,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
         </div>
       </details>
     </div>`}
-    ${inner}
+    ${inner}${more?.get(c.id) ? html`<a class="cm-more" href="/${t.target}?thread=${c.id}#comment-${c.id}">${more.get(c.id)} more ${more.get(c.id) === 1 ? "reply" : "replies"}</a>` : ""}
   </div>
 </article>`,
     ...tail,
@@ -636,41 +731,74 @@ const PAGE_ERRORS: Record<string, string> = {
   bot_vote: ERRORS.bot_vote[1],
   bad_vote: "Couldn’t count that vote. Try again.",
   vote_rate: "You’ve reached today’s voting limit.",
+  edit_rate: "You’ve reached today’s edit limit.",
   removed: "That comment was deleted.",
   not_yours: "You can’t do that.",
   maintainers: "You can’t do that.",
   suspended: "Your account is suspended.",
 };
 
-/** The comments section of a paper or manuscript page. */
+/** The comments section of a paper or manuscript page: one page of it (see "pages of the discussion"). */
 export function commentsSection(t: Thread, url: URL): Html {
   const error = PAGE_ERRORS[url.searchParams.get("comment") ?? ""];
-  const shown = (c: Row) => c.state === "visible";
-  const byId = new Map(t.rows.map((c) => [c.id, c]));
-  const kids = new Map<number, Row[]>();
-  for (const c of t.rows) if (c.reply_to != null) kids.set(c.reply_to, [...(kids.get(c.reply_to) ?? []), c]);
-  // Visible and deleted comments (shown with their author), and removed ones that still hold replies.
-  const keep = new Set<number>();
-  for (const c of t.rows.filter((x) => x.state !== "hidden")) {
-    for (let x: Row | undefined = c; x && !keep.has(x.id); x = x.reply_to != null ? byId.get(x.reply_to) : undefined) keep.add(x.id);
+  const q = url.searchParams;
+  const tr = treeOf(t.rows);
+  const count = t.rows.filter((c) => c.state === "visible").length;
+  const issues = tr.top.filter((c) => c.kind === "issue" && c.state === "visible").length;
+  const base = `/${t.target}`;
+
+  // One post on its own page, or a page of posts.
+  const solo = tr.top.find((c) => c.id === Number(q.get("thread")));
+  const show = !solo && q.get("show") === "issues" && issues ? "issues" : "";
+  const pages = solo ? [[solo]] : pagesOf(tr, postsOf(tr, show));
+  const n = Math.min(Math.max(1, Math.floor(Number(q.get("page")) || 1)), Math.max(1, pages.length));
+  const posts = pages[n - 1] ?? [];
+  const shown = new Set<number>();
+  const more = new Map<number, number>();
+  for (const p of posts) {
+    const th = threadOf(tr, p.id, solo ? THREAD_MAX : REPLIES_SHOWN);
+    th.ids.forEach((id) => shown.add(id));
+    if (th.more && !solo) more.set(p.id, th.more);
   }
-  const top = t.rows.filter((c) => c.reply_to == null && keep.has(c.id));
-  const count = t.rows.filter(shown).length;
-  // The filter row (app.js shows it): only when the page has an Issue to pick out.
-  const issues = top.filter((c) => c.kind === "issue" && c.state === "visible").length;
-  const filters = issues
-    ? html`<div class="cm-filters" role="group" aria-label="Show" hidden>
+  const link = (o: { page?: number; show?: string }) => {
+    const u = new URLSearchParams();
+    if (o.show) u.set("show", o.show);
+    if (o.page && o.page > 1) u.set("page", String(o.page));
+    return `${base}${u.size ? `?${u}` : ""}#comments`;
+  };
+
+  // The filter row: buttons that filter in place (app.js) when the whole discussion is on this
+  // page, otherwise links to the server's filtered pages.
+  const paged = pages.length > 1 || !!show || !!solo;
+  const filters = !issues
+    ? ""
+    : paged
+      ? html`<div class="cm-filters" role="group" aria-label="Show" hidden>
+    <a class="cm-filter" href="${link({})}" aria-pressed="${!show && !solo ? "true" : "false"}">All</a>
+    <a class="cm-filter" href="${link({ show: "issues" })}" aria-pressed="${show ? "true" : "false"}" title="Most severe first">Issues <span class="cm-count">${issues}</span></a>
+  </div>`
+      : html`<div class="cm-filters" role="group" aria-label="Show" hidden>
     <button type="button" class="cm-filter" data-filter="" aria-pressed="true">All</button>
     <button type="button" class="cm-filter" data-filter="issue" aria-pressed="false" title="Most severe first">Issues <span class="cm-count">${issues}</span></button>
-  </div>`
-    : "";
+  </div>`;
+  const pager =
+    pages.length > 1
+      ? html`<nav class="cm-pages" aria-label="Discussion pages">
+    ${n > 1 ? html`<a href="${link({ page: n - 1, show })}" rel="prev">Previous</a>` : html`<span></span>`}
+    <span class="cm-pages-at">${n} of ${pages.length}</span>
+    ${n < pages.length ? html`<a href="${link({ page: n + 1, show })}" rel="next">Next</a>` : html`<span></span>`}
+  </nav>`
+      : solo
+        ? html`<nav class="cm-pages" aria-label="Discussion pages"><a href="${base}${placeOf(tr, solo.id)}#comment-${solo.id}">All posts</a></nav>`
+        : "";
   return html`<section id="comments" class="cm-section" data-target="${t.target}" data-login-heading="${LOGIN_HEADING}">
   <h2 class="cm-title">Discussion${count ? html` <span class="cm-count">${count}</span>` : ""}</h2>
   ${error && html`<div class="cm-error" role="alert">${error}</div>`}
   ${composer(`/${t.target}/comments`, { submit: "Post", id: "comment-new" })}
   <template id="cm-reply-template">${composer(`/${t.target}/comments`, { submit: "Reply", replyTo: 0, id: "" })}</template>
   ${filters}
-  <div class="cm-thread">${top.flatMap((c) => commentHtml(t, c, kids, keep, 1))}</div>
+  <div class="cm-thread">${posts.flatMap((c) => commentHtml(t, c, tr.kids, shown, 1, more))}</div>
+  ${pager}
 </section>`;
 }
 
@@ -707,7 +835,7 @@ export async function handleComments(req: Request, env: Env, url: URL): Promise<
   const hm = HISTORY_RE.exec(path) ?? API_HISTORY_RE.exec(path);
   if (hm) {
     if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET" } });
-    return isApi ? historyJson(env, url, Number(hm[1])) : historyPage(env, Number(hm[1]));
+    return isApi ? historyJson(env, url, Number(hm[1])) : historyPage(env, url, Number(hm[1]));
   }
   const lm = LINK_RE.exec(path);
   if (lm) {
@@ -715,7 +843,7 @@ export async function handleComments(req: Request, env: Env, url: URL): Promise<
     if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET" } });
     const c = await getComment(env, Number(lm[1]));
     if (!c) return messagePage(env, 404, "No such comment", html`<p>That comment was deleted or removed.</p>`);
-    return new Response(null, { status: 301, headers: { location: `/${c.target}#comment-${c.id}` } });
+    return new Response(null, { status: 302, headers: { location: await commentPath(env, c.target, c.id), "cache-control": "public, max-age=60" } });
   }
   try {
     return isApi ? await api(req, env, url) : await form(req, env, path);
@@ -726,8 +854,14 @@ export async function handleComments(req: Request, env: Env, url: URL): Promise<
   }
 }
 
-const back = (target: string, code: string, hash = "comments") =>
-  new Response(null, { status: 303, headers: { location: `/${target}?comment=${code}#${hash}`, "cache-control": "no-store" } });
+/** Back to the page, with ?comment=<code> (an error, or what was done, which also skips the cache);
+ *  with a comment id, to the page that shows it. */
+async function back(env: Env, target: string, code: string, id?: number): Promise<Response> {
+  const path = id ? await commentPath(env, target, id) : `/${target}#comments`;
+  const [where, hash] = path.split("#");
+  const location = `${where}${where.includes("?") ? "&" : "?"}comment=${code}#${hash}`;
+  return new Response(null, { status: 303, headers: { location, "cache-control": "no-store" } });
+}
 
 async function form(req: Request, env: Env, path: string): Promise<Response> {
   const noStore = { "cache-control": "no-store" };
@@ -758,18 +892,18 @@ async function form(req: Request, env: Env, path: string): Promise<Response> {
   if (isAuthFailure(a))
     return a.code === "signin"
       ? new Response(null, { status: 303, headers: { location: `/account?next=${encodeURIComponent(`/${target}#comments`)}`, "cache-control": "no-store" } })
-      : back(target, a.code);
+      : back(env, target, a.code);
   if (nm) {
     const replyTo = Number(field("reply_to")) || null;
     const kind = replyTo ? "comment" : kindField() || "comment";
     const severity = kind === "issue" ? field("severity") : "";
     const r = await addComment(env, a.user, target, { body: field("body"), replyTo, kind, title: replyTo ? "" : field("title"), severity });
-    return "error" in r ? back(target, r.error) : back(target, "posted", `comment-${r.id}`);
+    return "error" in r ? back(env, target, r.error) : back(env, target, "posted", r.id);
   }
   const action = am![2];
   if (action === "vote") {
     const v = await voteComment(env, a.user, c!, Number(field("vote")), true);
-    return back(target, "error" in v ? v.error : "voted", `comment-${c!.id}`);
+    return back(env, target, "error" in v ? v.error : "voted", c!.id);
   }
   const r =
     action === "edit"
@@ -784,7 +918,7 @@ async function form(req: Request, env: Env, path: string): Promise<Response> {
         )
       : await removeComment(env, a.user, c!, action as "delete" | "hide");
   const done = { edit: "edited", delete: "deleted", hide: "hidden" }[action]!;
-  return r ? back(target, r.error, `comment-${c!.id}`) : back(target, done, `comment-${c!.id}`);
+  return back(env, target, r ? r.error : done, c!.id);
 }
 
 const fail = (f: Fail) => err(ERRORS[f.error][0], f.error, ERRORS[f.error][1]);
@@ -801,34 +935,62 @@ interface Version {
   until: string | null; // when an edit replaced it; null for the current text
 }
 
-/** A visible comment and its versions (null if it is gone). Edits from before versions were kept
- *  (2026-11) left nothing behind: then the current text runs from its last edit, and `lost` is set. */
-async function loadHistory(env: Env, id: number): Promise<{ c: Row & { owner: string }; versions: Version[]; lost: boolean } | null> {
+const HISTORY_PAGE = 50; // versions per page of the history
+
+/** One page of a visible comment's versions, newest first (null if it is gone), and the number of
+ *  pages. Edits from before versions were kept (2026-11) left nothing behind: then the current
+ *  text runs from its last edit, and `lost` is set. */
+async function loadHistory(
+  env: Env,
+  id: number,
+  url: URL,
+): Promise<{ c: Row & { owner: string }; versions: Version[]; lost: boolean; page: number; pages: number; first: number; total: number } | null> {
   const c = await getComment(env, id);
   if (!c || c.state !== "visible") return null;
-  const revs = await env.DB.prepare("SELECT kind, title, severity, body, replaced_at FROM comment_revisions WHERE comment_id = ?1 ORDER BY replaced_at, rowid")
-    .bind(id)
-    .all<{ kind: Kind; title: string | null; severity: Severity | null; body: string; replaced_at: string }>();
-  const lost = !!c.edited_at && !revs.results.length;
-  const versions: Version[] = [];
-  let since = c.created_at;
-  for (const r of revs.results) {
-    versions.push({ kind: r.kind, title: r.title, severity: r.severity, body: r.body, since, until: r.replaced_at });
-    since = r.replaced_at;
+  // When each edit happened (light), then the text of the ones on this page.
+  const all = (
+    await env.DB.prepare("SELECT rowid AS rid, replaced_at FROM comment_revisions WHERE comment_id = ?1 ORDER BY replaced_at, rowid")
+      .bind(id)
+      .all<{ rid: number; replaced_at: string }>()
+  ).results;
+  const lost = !!c.edited_at && !all.length;
+  const total = all.length + 1;
+  const pages = Math.ceil(total / HISTORY_PAGE);
+  const page = Math.min(Math.max(1, Math.floor(Number(url.searchParams.get("page")) || 1)), pages);
+  // Newest first: index 0 is the current text, index i (i >= 1) is revision all[all.length - i].
+  const first = (page - 1) * HISTORY_PAGE;
+  const idx = Array.from({ length: Math.min(HISTORY_PAGE, total - first) }, (_, k) => first + k);
+  const want = idx.filter((i) => i > 0).map((i) => all[all.length - i].rid);
+  const text = new Map<number, { kind: Kind; title: string | null; severity: Severity | null; body: string }>();
+  if (want.length) {
+    const r = await env.DB.prepare("SELECT rowid AS rid, kind, title, severity, body FROM comment_revisions WHERE rowid IN (SELECT value FROM json_each(?1))")
+      .bind(JSON.stringify(want))
+      .all<{ rid: number; kind: Kind; title: string | null; severity: Severity | null; body: string }>();
+    for (const x of r.results) text.set(x.rid, x);
   }
-  versions.push({ kind: c.kind, title: c.title, severity: c.severity, body: c.body, since: lost ? c.edited_at! : since, until: null });
-  return { c, versions: versions.reverse(), lost };
+  const versions: Version[] = idx.map((i) => {
+    if (i === 0) return { kind: c.kind, title: c.title, severity: c.severity, body: c.body, since: lost ? c.edited_at! : (all.at(-1)?.replaced_at ?? c.created_at), until: null };
+    const k = all.length - i;
+    const t = text.get(all[k].rid)!;
+    return { ...t, since: k > 0 ? all[k - 1].replaced_at : c.created_at, until: all[k].replaced_at };
+  });
+  return { c, versions, lost, page, pages, first, total };
 }
 
-async function historyPage(env: Env, id: number): Promise<Response> {
-  const h = await loadHistory(env, id);
+/** "?page=n" links around a history page. */
+function historyPager(path: string, page: number, pages: number): Html | "" {
+  if (pages < 2) return "";
+  return html`<nav class="cm-pages" aria-label="Pages of the history">${page > 1 ? html`<a href="${path}${page > 2 ? `?page=${page - 1}` : ""}">Newer</a>` : html`<span></span>`}<span class="cm-pages-at">${page} of ${pages}</span>${page < pages ? html`<a href="${path}?page=${page + 1}">Older</a>` : html`<span></span>`}</nav>`;
+}
+
+async function historyPage(env: Env, url: URL, id: number): Promise<Response> {
+  const h = await loadHistory(env, id, url);
   if (!h) return messagePage(env, 404, "No such comment", html`<p>That comment was deleted or removed.</p>`);
   const { c, versions } = h;
   const people = await publicUsers(env, [c.user_id, ...versions.flatMap((v) => mentionHandles(v.body))]);
   const authors = await authorIds(env, c.target);
   const p = people.get(c.user_id);
   const top = c.reply_to == null;
-  const n = versions.length;
   return page(env, {
     title: `Edit history of a comment on ${c.target}`,
     katex: true,
@@ -836,27 +998,33 @@ async function historyPage(env: Env, id: number): Promise<Response> {
     cache: "public, max-age=60",
     body: html`<section class="cm-history">
   <h1 class="ms-title">Edit history</h1>
-  <p class="text-muted"><a class="tex" href="/${c.target}#comment-${c.id}">${top && c.title ? c.title : "A comment"}</a>${p && !p.deleted ? ` by ${p.displayName}` : ""}</p>
-  ${versions.map(
-    (v, i) => html`<article class="cm-version">
-    <div class="cm-head">${top && !v.title ? kindChip(v.kind, v.severity) : ""}<span class="cm-version-when">${i === 0 ? "Current" : i === n - 1 && !h.lost ? "Original" : "Earlier"} · <time datetime="${v.since}">${day(v.since)}</time></span></div>
+  <p class="text-muted"><a class="tex" href="/comments/${c.id}">${top && c.title ? c.title : "A comment"}</a>${p && !p.deleted ? ` by ${p.displayName}` : ""}</p>
+  ${versions.map((v, k) => {
+    const i = h.first + k;
+    return html`<article class="cm-version">
+    <div class="cm-head">${top && !v.title ? kindChip(v.kind, v.severity) : ""}<span class="cm-version-when">${i === 0 ? "Current" : i === h.total - 1 && !h.lost ? "Original" : "Earlier"} · <time datetime="${v.since}">${day(v.since)}</time></span></div>
     ${top && v.title ? postTitle(v.kind, v.severity, v.title) : ""}<div class="cm-body tex">${bodyHtml(v.body, { people, authors })}</div>
-  </article>`,
-  )}
+  </article>`;
+  })}
   ${h.lost && html`<p class="text-muted small">Earlier versions weren’t kept.</p>`}
+  ${historyPager(url.pathname, h.page, h.pages)}
   <a class="report-link" href="${reportHref("comment", String(c.id))}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>
 </section>`,
   });
 }
 
 async function historyJson(env: Env, url: URL, id: number): Promise<Response> {
-  const h = await loadHistory(env, id);
+  const h = await loadHistory(env, id, url);
   if (!h) return fail({ error: "not_found" });
   const origin = siteOrigin(env, url);
   return json(
     {
       id,
-      url: `${origin}/${h.c.target}#comment-${id}`,
+      url: `${origin}/comments/${id}`,
+      total: h.total,
+      page: h.page,
+      pages: h.pages,
+      next: h.page < h.pages ? `${origin}${url.pathname}?page=${h.page + 1}` : null,
       versions: h.versions.map((v) => ({ title: v.title, kind: v.kind, severity: v.severity, body: v.body, since: v.since, until: v.until })),
       earlier_versions_lost: h.lost,
     },
@@ -881,7 +1049,7 @@ function versionJson(origin: string, t: Thread, c: Row) {
 }
 
 function commentJson(origin: string, t: Thread, c: Row) {
-  const base = { id: c.id, url: `${origin}/${c.target}#comment-${c.id}`, reply_to: c.reply_to, kind: c.kind, severity: c.severity ?? null };
+  const base = { id: c.id, url: `${origin}/comments/${c.id}`, reply_to: c.reply_to, kind: c.kind, severity: c.severity ?? null };
   if (c.state === "hidden") return { ...base, removed: true };
   const p = t.people.get(c.user_id);
   const version = versionJson(origin, t, c);
@@ -902,16 +1070,24 @@ function commentJson(origin: string, t: Thread, c: Row) {
 
 /** The page's comments as JSON: visible and deleted ones (deleted: true, no body), plus {removed: true}
  *  for ones a maintainer removed that still hold replies. */
-function threadJson(origin: string, t: Thread) {
-  const byId = new Map(t.rows.map((c) => [c.id, c]));
-  const keep = new Set<number>();
-  for (const c of t.rows.filter((x) => x.state !== "hidden")) {
-    for (let x: Row | undefined = c; x && !keep.has(x.id); x = x.reply_to != null ? byId.get(x.reply_to) : undefined) keep.add(x.id);
-  }
+const API_PAGE = 200;
+
+/** One page of a discussion as JSON, oldest first: API_PAGE comments, and the next page's url. */
+function threadJson(origin: string, t: Thread, url: URL) {
+  const { keep } = treeOf(t.rows);
+  const all = t.rows.filter((c) => keep.has(c.id));
+  const pages = Math.max(1, Math.ceil(all.length / API_PAGE));
+  const n = Math.min(Math.max(1, Math.floor(Number(url.searchParams.get("page")) || 1)), pages);
+  const next = new URL(url);
+  next.searchParams.set("page", String(n + 1));
   return {
     target: t.target,
     url: `${origin}/${t.target}#comments`,
-    comments: t.rows.filter((c) => keep.has(c.id)).map((c) => commentJson(origin, t, c)),
+    total: all.length,
+    page: n,
+    pages,
+    next: n < pages ? `${origin}${next.pathname}${next.search}` : null,
+    comments: all.slice((n - 1) * API_PAGE, n * API_PAGE).map((c) => commentJson(origin, t, c)),
   };
 }
 
@@ -936,7 +1112,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const target = targetFrom(lm);
     if (isGet) {
       if (!(await targetInfo(env, target))) return fail({ error: "not_found" });
-      return json(threadJson(origin, await loadThread(env, target)), 200, pub);
+      return json(threadJson(origin, await loadThread(env, target), url), 200, pub);
     }
     if (req.method !== "POST") return err(405, "method_not_allowed", "GET lists the comments; POST adds one.");
     const who = await tokenActor(env, req, origin, "comments");
@@ -953,7 +1129,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     });
     if ("error" in r) return fail(r);
     const t = await loadThread(env, target);
-    return json(commentJson(origin, t, t.rows.find((x) => x.id === r.id)!), 201, { location: `${origin}/${target}#comment-${r.id}` });
+    return json(commentJson(origin, t, t.rows.find((x) => x.id === r.id)!), 201, { location: `${origin}/comments/${r.id}` });
   }
   const id = Number(API_ONE_RE.exec(url.pathname)![1]);
   const c = await getComment(env, id);
