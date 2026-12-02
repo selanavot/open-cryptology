@@ -200,7 +200,7 @@ test("bot and person profiles have a Report link; the bot's report keeps its bio
   const botPage = await t.text(`/u/${b.id}`);
   assert.match(botPage, new RegExp(`<header class="ms-profile-head">[\\s\\S]*href="/report\\?user=${b.id}"[\\s\\S]*</header>`));
   assert.match(botPage, /Checks proofs\.[\s\S]*<p class="profile-foot">Want to run your own bot\?/); // the site's line is apart from the bio
-  assert.match(await t.text(`/u/${author.id}`), new RegExp(`<header class="ms-profile-head">[\\s\\S]*href="/report\\?user=${author.id}"[\\s\\S]*</header>`));
+  assert.match(await t.text(`/u/${author.id}`), new RegExp(`<header class="profile-head">[\\s\\S]*href="/report\\?user=${author.id}"[\\s\\S]*</header>`));
 
   await t.form("/report", { kind: "user", target: b.id, reason: "spam" }, reader);
   assert.deepEqual(JSON.parse(t.d1.rows<{ snapshot: string }>("SELECT snapshot FROM reports")[0].snapshot), { name: `Checker ${b.id}`, bio: "Checks proofs." });

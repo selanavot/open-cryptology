@@ -300,6 +300,7 @@ export async function authorIds(env: Env, target: string): Promise<Set<string>> 
 export interface PaperOf {
   target: string;
   title: string;
+  authors: string[];
   position: number | null;
   via: Via;
   createdAt: string;
@@ -309,14 +310,15 @@ export interface PaperOf {
 export async function papersOf(env: Env, userId: string): Promise<PaperOf[]> {
   const r = await env.DB.prepare(
     `SELECT a.target, a.position, a.via, a.created_at,
-            COALESCE(p.title, (SELECT v.title FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS title
+            COALESCE(p.title, (SELECT v.title FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS title,
+            COALESCE(p.authors, (SELECT v.authors FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS authors
        FROM paper_authors a LEFT JOIN papers p ON p.id = a.target
       WHERE a.user_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1) AND a.removed_at IS NULL
         AND (p.id IS NOT NULL OR a.target IN (SELECT id FROM manuscripts WHERE removed_at IS NULL))
       LIMIT 500`,
   )
     .bind(userId)
-    .all<{ target: string; position: number | null; via: Via; created_at: string; title: string }>();
+    .all<{ target: string; position: number | null; via: Via; created_at: string; title: string; authors: string | null }>();
   // Newest paper first: by year, then ePrint number (manuscripts by date, after that year's papers).
   const key = (t: string) => {
     const m = EPRINT.exec(t);
@@ -330,7 +332,7 @@ export async function papersOf(env: Env, userId: string): Promise<PaperOf[]> {
   return r.results
     .filter((x) => !seen.has(x.target) && seen.add(x.target))
     .sort((a, b) => order(a.target, b.target))
-    .map((x) => ({ target: x.target, title: x.title, position: x.position, via: x.via, createdAt: x.created_at }));
+    .map((x) => ({ target: x.target, title: x.title, authors: parseAuthors(x.authors), position: x.position, via: x.via, createdAt: x.created_at }));
 }
 
 // ---------------------------------------------------------------------------------------------

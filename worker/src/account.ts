@@ -63,6 +63,14 @@ export function identityDetail(i: Identity): Html {
   return html`<a href="${i.url}" rel="noopener">${i.handle}</a>`;
 }
 
+/** A log-in method on a public profile: a small chip with its icon, linked to its page if it has one. */
+export function identityChip(i: Identity): Html {
+  const label = html`<span class="visually-hidden">${PROVIDER_LABEL[i.provider]}: </span>`;
+  if (i.provider === "google")
+    return html`<span class="id-chip">${PROVIDER_ICON.google}${label}${PERSONAL_DOMAINS.has(i.handle) ? "Google account" : html`verified @${i.handle}`}</span>`;
+  return html`<a class="id-chip" href="${i.url}" rel="noopener">${PROVIDER_ICON[i.provider]}${label}${i.handle}</a>`;
+}
+
 /** A log-in method on its owner's /account page: as elsewhere, plus the email it gave us. */
 const identityLine = (i: Identity, email?: string): Html =>
   !email ? identityDetail(i) : i.provider === "google" ? html`<span>${email}</span>` : html`${identityDetail(i)} · <span>${email}</span>`;

@@ -638,8 +638,37 @@ ol.year-list .badge { margin-left: .35rem; }
 .ms-profile-head { display: flex; gap: 1.1rem; align-items: center; margin-bottom: .5rem; }
 .profile-report { margin: 0 0 0 auto; align-self: flex-start; }
 .profile-foot { margin-top: 2rem; padding-top: .75rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; }
-.ms-idents { list-style: none; padding: 0; margin: .25rem 0 0; display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; }
-.ms-idents .provider-tag { font-weight: 600; font-size: .9rem; }
+/* a person's public profile: ringed photo, log-in chips, papers in cards */
+.profile-head { display: flex; gap: 1.25rem; align-items: center; padding: .5rem 0 1.5rem; border-bottom: 1px solid var(--line); }
+.profile-head .avatar-lg { width: 5rem; height: 5rem; font-size: 1.7rem; border: 0; box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--nav); }
+.profile-who { flex: 1; min-width: 0; }
+.profile-name { font-size: 1.9rem; font-weight: 650; letter-spacing: -.015em; line-height: 1.2; margin: 0 0 .6rem; overflow-wrap: anywhere; }
+.profile-idents { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+.id-chip {
+  display: inline-flex; align-items: center; gap: .4rem; padding: .2rem .7rem .2rem .55rem;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--sand);
+  color: var(--text); font-size: .85rem; line-height: 1.4; text-decoration: none; white-space: nowrap;
+}
+a.id-chip:visited { color: var(--text); }
+a.id-chip:hover { background: var(--sand-2); border-color: var(--sand-3); color: var(--text); text-decoration: none; }
+.id-chip .provider-icon { width: .95rem; height: .95rem; }
+.profile-section { margin-top: 1.75rem; }
+.profile-h { display: flex; align-items: center; gap: .5rem; font-size: 1rem; font-weight: 600; margin: 0 0 .6rem; }
+.profile-count { padding: 0 .5rem; border-radius: 999px; background: var(--sand-2); color: var(--muted); font-size: .75rem; font-weight: 600; line-height: 1.5; }
+.profile-papers { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: .75rem; background: #fff; overflow: hidden; }
+.profile-papers > li + li { border-top: 1px solid #f1eee6; }
+.profile-paper { display: block; padding: .85rem 1.1rem; color: var(--text); text-decoration: none; }
+.profile-paper:visited { color: var(--text); }
+.profile-paper:hover { background: #fbf9f3; color: var(--text); text-decoration: none; }
+.profile-paper-title { display: block; font-weight: 600; line-height: 1.35; }
+.profile-paper:hover .profile-paper-title { color: var(--link-hover); }
+.profile-paper-meta { display: block; margin-top: .2rem; color: var(--muted); font-size: .875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-paper-id { color: var(--link); font-variant-numeric: tabular-nums; }
+@media (max-width: 575.98px) {
+  .profile-head { gap: .9rem; align-items: flex-start; }
+  .profile-head .avatar-lg { width: 3.75rem; height: 3.75rem; font-size: 1.2rem; }
+  .profile-name { font-size: 1.4rem; }
+}
 .hm-primary { background: var(--text); color: #fff; padding: .55rem 1.1rem; }
 .hm-primary:hover { background: #000; color: #fff; }
 /* as a link: a.btn:visited would otherwise turn the label the same dark as the background */
