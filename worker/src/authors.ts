@@ -1101,7 +1101,8 @@ async function verifyPost(env: Env, req: Request, url: URL, a: Actor): Promise<R
 // --- maintainers
 
 async function reviewPage(env: Env, url: URL): Promise<Response> {
-  const q = (url.searchParams.get("target") ?? "").trim().replace(/^https?:\/\/[^/]+\//, "").replace(/\/+$/, "");
+  let q = (url.searchParams.get("target") ?? "").trim().slice(0, 200).replace(/^https?:\/\/[^/]+\//, "");
+  while (q.endsWith("/")) q = q.slice(0, -1);
   const done = url.searchParams.get("done");
   const open = (await env.DB.prepare("SELECT * FROM author_requests WHERE decided_at IS NULL ORDER BY created_at LIMIT 200").all<RequestRow>()).results;
   const recent = (await env.DB.prepare("SELECT * FROM author_log ORDER BY id DESC LIMIT 100").all<LogFull>()).results;
