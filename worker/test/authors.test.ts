@@ -616,7 +616,7 @@ test("on a verified record, papers listing the person's name are suggested and a
   assert.match(await t.text(`/u/${ada.id}`), new RegExp(`class="profile-more" data-owner="${ada.id}"`));
   let page = await t.text("/authors/find", ada);
   assert.match(page, /<strong>A\. Lovelace<\/strong>/);
-  assert.doesNotMatch(page, /name="paper" value="2025\/542"/);
+  assert.doesNotMatch(page, /value="add"><input type="hidden" name="paper" value="2025\/542"/);
   assert.doesNotMatch(page, /2023\/700/);
 
   const r = await t.form("/authors/find", { action: "add", paper: "2024/100" }, ada);
@@ -625,7 +625,7 @@ test("on a verified record, papers listing the person's name are suggested and a
   assertLogged(t);
   assert.match(await t.text("/2024/100/authors"), /added by them; their verified ORCID record/);
   page = await t.text("/authors/find", ada);
-  assert.doesNotMatch(page, /name="paper" value="2024\/100"/);
+  assert.doesNotMatch(page, /value="add"><input type="hidden" name="paper" value="2024\/100"/);
 
   // A paper that doesn't list the name isn't added.
   const no = await t.form("/authors/find", { action: "add", paper: "2023/700" }, ada);
@@ -635,7 +635,7 @@ test("on a verified record, papers listing the person's name are suggested and a
   // The search box: an id shows that paper (claimed through its page when the name isn't on it),
   // words search titles and authors; a paper already linked says so; adding keeps the search.
   assert.match(await t.text("/authors/find?q=2023/700", ada), /href="\/2023\/700\/authors\/claim">Claim</);
-  assert.match(await t.text("/authors/find?q=lattice+folding", ada), /2025\/542[\s\S]*Yours/);
+  assert.match(await t.text("/authors/find?q=lattice+folding", ada), /value="2025\/542"><input type="hidden" name="q" value="lattice folding"><button class="btn btn-sm find-remove">Remove/);
   assert.match(await t.text("/authors/find?q=nothing+like+this", ada), /No papers found/);
   t.paper("2021/300", ["Ada Lovelace"]);
   t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id = '2021/300'");
@@ -664,4 +664,25 @@ test("'Add all' links every suggested paper", async () => {
   assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "added-all");
   assert.deepEqual(links(t).map((l) => [l.target, l.position, l.via]), [["2022/500", 1, "orcid-name"], ["2024/100", 0, "orcid-name"], ["2025/542", 0, "orcid-work"]]);
   assertLogged(t);
+});
+
+test("a person unlinks a paper from their page of papers, with or without ORCID", async () => {
+  const t = await setup();
+  records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
+  const ada = await orcidSignIn(t, ADA);
+  let page = await t.text("/authors/find", ada);
+  assert.match(page, /Linked to you[\s\S]*value="2025\/542"[\s\S]*>Remove</);
+  const r = await t.form("/authors/find", { action: "remove", paper: "2025/542" }, ada);
+  assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "removed");
+  assert.ok(links(t).find((l) => l.target === "2025/542")!.removed_at);
+  assert.ok(events(t, "2025/542").some((e) => e.event === "removed_self" && e.by === ada.id));
+  assert.doesNotMatch(await t.text(`/u/${ada.id}`), /href="\/2025\/542"/);
+  page = await t.text("/authors/find", ada);
+  assert.doesNotMatch(page, /Linked to you/);
+
+  // An account without ORCID (linked by a maintainer) can unlink too.
+  const bob = await t.person();
+  t.d1.run("INSERT INTO paper_authors (target, user_id, position, via, created_at) VALUES ('2024/100', ?1, 1, 'maintainer', '2026-01-01')", bob.id);
+  await t.form("/authors/find", { action: "remove", paper: "2024/100" }, bob);
+  assert.ok(links(t).find((l) => l.target === "2024/100" && l.user_id === bob.id)!.removed_at);
 });
