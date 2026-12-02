@@ -710,6 +710,10 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 
 /* search: matching manuscripts above the ePrint results */
 .search-ms { margin: 0 0 1.5rem; }
+.people-list { list-style: none; margin: 0; padding: 0; }
+.people-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .5rem 0; border-top: 1px solid #f0eee8; }
+.people-link { display: inline-flex; align-items: center; font-weight: 600; color: var(--text); }
+.people-detail, .cm-suggest-detail { color: var(--muted); font-size: .85rem; }
 @media (min-width: 992px) { .search-ms { margin-left: 1.5rem; } }
 
 /* submit */
@@ -786,7 +790,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .cm-error { color: #a12a1c; font-size: .88rem; margin: 0 0 .5rem; }
 
 /* the comment box */
-.cm-composer { border: 1px solid var(--border); border-radius: 1.1rem; background: #fff; margin: 0 0 1.25rem; transition: border-color .15s; }
+.cm-composer { position: relative; border: 1px solid var(--border); border-radius: 1.1rem; background: #fff; margin: 0 0 1.25rem; transition: border-color .15s; }
 .cm-composer:focus-within { border-color: #8f8a7e; }
 .cm-composer textarea, .cm-preview {
   display: block; width: 100%; padding: .6rem 1rem; border: 0; background: transparent; border-radius: 1.1rem;
@@ -865,6 +869,14 @@ a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underli
   border: 1px solid #e6e4df; border-radius: .6rem; box-shadow: 0 6px 18px rgba(0, 0, 0, .1);
 }
 .cm-menu-list form { margin: 0; }
+.cm-suggest {
+  position: absolute; z-index: 6; left: .6rem; right: .6rem; max-width: 26rem; margin: 0; padding: .3rem 0; list-style: none; background: #fff;
+  border: 1px solid #e6e4df; border-radius: .6rem; box-shadow: 0 6px 18px rgba(0, 0, 0, .1);
+}
+.cm-suggest-item { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .45rem .9rem; font-size: .88rem; cursor: pointer; }
+.cm-suggest-item[aria-selected="true"] { background: #f6f5f1; }
+.cm-suggest-name { font-weight: 600; }
+.cm-suggest-detail { flex-basis: 100%; font-size: .78rem; }
 .cm-menu-item { display: block; width: 100%; padding: .5rem .9rem; border: 0; background: none; font: inherit; font-size: .88rem; text-align: left; color: var(--text); cursor: pointer; }
 .cm-menu-item:hover { background: #f6f5f1; }
 a.cm-menu-item { text-decoration: none; }

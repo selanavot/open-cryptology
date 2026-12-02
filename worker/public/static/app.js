@@ -459,6 +459,138 @@
     // ?comment=<code> only made the redirect skip the cache; keep the address clean.
     if (/[?&]comment=/.test(location.search) && window.history.replaceState) history.replaceState(null, "", location.pathname + location.hash);
 
+    // @mentions. Typing "@" lists the paper's authors and commenters; more letters search everyone
+    // by name (/api/people). Picking one writes @<handle>, which the page shows as the name.
+    var target = sec.getAttribute("data-target");
+    var known = {}; // handle -> {name, bot, author}: for Preview
+    sec.querySelectorAll(".cm-mention[data-raw]").forEach(function (m) {
+      var a = m.querySelector("a");
+      known[m.getAttribute("data-raw").slice(1)] = {
+        name: a.textContent.replace(/^@/, ""),
+        bot: !!m.querySelector(".cm-flair-bot"),
+        author: !!m.querySelector(".cm-flair-author"),
+      };
+    });
+    var MENTION_RE = /(^|[^\w.%+\-@/])@([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})(?![\w-])/g;
+    function flair(cls, text, title) {
+      var f = document.createElement("span");
+      f.className = "cm-flair " + cls;
+      f.textContent = text;
+      if (title) f.title = title;
+      return f;
+    }
+    function mentionEl(handle, p) {
+      var m = document.createElement("span");
+      m.className = "cm-mention";
+      var a = document.createElement("a");
+      a.href = "/u/" + handle;
+      a.textContent = "@" + p.name;
+      m.appendChild(a);
+      if (p.bot) m.appendChild(flair("cm-flair-bot", "Bot"));
+      if (p.author) m.appendChild(flair("cm-flair-author", "Author", "An author of this paper"));
+      return m;
+    }
+    // Preview: the text, with mentions of people picked here (or already on the page) as names.
+    function previewText(el, text) {
+      el.textContent = "";
+      var last = 0;
+      text.replace(MENTION_RE, function (all, pre, handle, i) {
+        if (!known[handle]) return all;
+        var at = i + pre.length;
+        el.appendChild(document.createTextNode(text.slice(last, at)));
+        el.appendChild(mentionEl(handle, known[handle]));
+        last = at + 1 + handle.length;
+        return all;
+      });
+      el.appendChild(document.createTextNode(text.slice(last)));
+    }
+    var found = {}; // query -> results, for this page view
+    function suggest(form, box, changed) {
+      var list = document.createElement("ul");
+      list.className = "cm-suggest";
+      list.setAttribute("role", "listbox");
+      list.hidden = true;
+      box.after(list);
+      var items = [], active = 0, at = -1, timer = 0, asked = "";
+      var close = function () { list.hidden = true; items = []; at = -1; };
+      var mark = function (i) {
+        active = i;
+        list.querySelectorAll(".cm-suggest-item").forEach(function (li, j) { li.setAttribute("aria-selected", String(j === i)); });
+      };
+      var pick = function (p) {
+        var end = box.selectionEnd;
+        var before = box.value.slice(0, at) + "@" + p.handle + " ";
+        box.value = before + box.value.slice(end).replace(/^ /, "");
+        box.setSelectionRange(before.length, before.length);
+        known[p.handle] = { name: p.name, bot: p.bot, author: !!p.author };
+        close();
+        box.focus();
+        changed();
+      };
+      var show = function (results) {
+        items = results;
+        list.textContent = "";
+        if (!results.length) { list.hidden = true; return; }
+        results.forEach(function (p, i) {
+          var li = document.createElement("li");
+          li.className = "cm-suggest-item";
+          li.setAttribute("role", "option");
+          var name = document.createElement("span");
+          name.className = "cm-suggest-name";
+          name.textContent = p.name;
+          li.appendChild(name);
+          if (p.bot) li.appendChild(flair("cm-flair-bot", "Bot"));
+          if (p.author) li.appendChild(flair("cm-flair-author", "Author", "An author of this paper"));
+          var detail = [p.detail, p.papers ? p.papers + (p.papers === 1 ? " paper" : " papers") : ""].filter(Boolean).join(" · ");
+          if (detail) {
+            var d = document.createElement("span");
+            d.className = "cm-suggest-detail";
+            d.textContent = detail;
+            li.appendChild(d);
+          }
+          li.addEventListener("mousedown", function (e) { e.preventDefault(); pick(p); });
+          li.addEventListener("mousemove", function () { if (active !== i) mark(i); });
+          list.appendChild(li);
+        });
+        list.hidden = false;
+        mark(0);
+      };
+      var look = function () {
+        var m = /(^|[^\w.%+\-@/])@([^\s@]{0,30}(?: [^\s@]{1,30}){0,2})$/.exec(box.value.slice(0, box.selectionEnd));
+        if (!m || box.selectionStart !== box.selectionEnd) { close(); return; }
+        at = m.index + m[1].length;
+        var q = m[2];
+        asked = q;
+        if (found[q]) { show(found[q]); return; }
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          fetch("/api/people?" + new URLSearchParams({ q: q, on: target }))
+            .then(function (r) { return r.ok ? r.json() : { results: [] }; })
+            .then(function (j) {
+              found[q] = j.results || [];
+              if (asked === q && at >= 0) show(found[q]);
+            })
+            .catch(function () {});
+        }, q ? 150 : 0);
+      };
+      box.addEventListener("input", look);
+      box.addEventListener("click", look);
+      box.addEventListener("blur", close);
+      box.addEventListener("keydown", function (e) {
+        if (list.hidden || !items.length) return;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          mark((active + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length);
+        } else if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          pick(items[active]);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          close();
+        }
+      });
+    }
+
     // A comment box: grows with its text; Preview typesets it; Comment is off while it's empty.
     function wire(form, o) {
       var box = form.querySelector("textarea");
@@ -505,10 +637,11 @@
       };
       box.addEventListener("input", grow);
       box.addEventListener("invalid", write);
+      suggest(form, box, grow);
       toggle.addEventListener("click", function () {
         if (!box.hidden) {
           preview.style.minHeight = box.offsetHeight + "px";
-          preview.textContent = box.value.trim();
+          previewText(preview, box.value.trim());
           box.hidden = true;
           preview.hidden = false;
           toggle.setAttribute("aria-pressed", "true");

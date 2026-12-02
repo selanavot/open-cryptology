@@ -9,7 +9,7 @@ const KATEX_SRI = {
   js: "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE",
   autoRender: "sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz",
 };
-const ASSET_VER = "101";
+const ASSET_VER = "102";
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": [
@@ -120,7 +120,7 @@ ${turnstileOn(env) && html`<script src="${TURNSTILE_JS}" async defer></script>`}
         <summary title="Search" aria-label="Search">${searchIcon()}</summary>
         <form class="nav-search-dd" action="/search" method="get" role="search">
           <div class="input-group">
-            <input type="search" name="q" value="${o.query ?? ""}" class="form-control" placeholder="Search manuscripts and ePrint papers, or go to 2024/123" aria-label="Search manuscripts and ePrint papers" autocomplete="off">
+            <input type="search" name="q" value="${o.query ?? ""}" class="form-control" placeholder="Search papers, manuscripts and people, or go to 2024/123" aria-label="Search papers, manuscripts and people" autocomplete="off">
             <button class="btn btn-secondary" type="submit">Search</button>
           </div>
         </form>
