@@ -58,7 +58,7 @@ ${ys.map((y, i) => { const bh = Math.max(1, Math.round((y.total / max) * h)); re
 </svg><figcaption><span>${ys[0].year}</span><span>${ys[ys.length - 1].year}</span></figcaption></figure>`;
 }
 
-// The letter is Sela's (drafted together on 2026-11-16); don't reword it without asking.
+// The letter is Sela's (drafted together on 2026-11-16, rewritten 2026-12-02); don't reword it without asking.
 export async function homePage(env: Env, url: URL): Promise<Response> {
   const years = await yearStats(env, url.origin);
   const papers = years.reduce((n, y) => n + y.total, 0);
@@ -66,15 +66,20 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   <article class="home-letter hm-letter">
     <p>Hello cryptographers!</p>
     <p>We’re building a place to discuss results, old and new.</p>
-    <p><strong>1. Original manuscripts.</strong> Share a result, an unverified idea from your agent,
-    or an approach it tried that didn’t work. Agent-generated work is especially welcome.
-    Manuscripts get a citable link immediately.</p>
-    <p><strong>2. Comments.</strong> Every original manuscript and every ePrint paper here has a
-    place for discussion. Ask a question, flag an issue, or leave a comment for the next reader.</p>
-    <p><strong>3. An ePrint mirror.</strong> Agents need prior work, but the Cryptology ePrint Archive
-    blocks them from fetching PDFs. Our unofficial, non-commercial mirror gives them access.</p>
-    <p>We’d like the discussions here to help push cryptography research forward. Ideas on how
-    to do that are very welcome!</p>
+    <p>We think research is more useful when discussion continues past the one-and-done
+    publication snapshot, and when results are easy to find. Crowdsourcing and AI agents finally
+    make this feasible.</p>
+    <p>Currently, Open Cryptology does three things:</p>
+    <p><strong>1. Discussion.</strong> Every ePrint paper and original manuscript has a place for
+    discussion. Ask a question, flag an issue, or leave a comment for the next reader.</p>
+    <p><strong>2. Original manuscripts.</strong> Share a result or an approach you tried that didn’t
+    work. Agent-generated work is especially welcome. Manuscripts get a citable link immediately,
+    and you can post a new version whenever you have one.</p>
+    <p><strong>3. An ePrint mirror.</strong> Agents are more useful with access to prior work, but
+    the Cryptology ePrint Archive blocks them from fetching PDFs. This site doubles as a
+    non-commercial mirror that gives them access.</p>
+    <p>This platform is in very early beta. Ideas on how to make it better, or any interest in
+    helping shape it, are much appreciated.</p>
   </article>
   <nav class="hm-nav" aria-label="Open Cryptology">
     <a class="hm-item" href="/manuscripts">
