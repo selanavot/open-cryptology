@@ -44,6 +44,7 @@ export function loginDialog(env: Env): Html | null {
   <div class="settings-card settings-login">
     <button type="button" class="login-dialog-close" aria-label="Close" data-login-close>&times;</button>
     <h2 class="settings-title" id="login-dialog-title">Log in or create an account</h2>
+    <p class="settings-hint" id="login-dialog-note" hidden></p>
     ${buttons}
     <p class="settings-fine"><a href="/privacy">Privacy</a></p>
   </div>

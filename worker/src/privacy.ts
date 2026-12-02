@@ -31,7 +31,9 @@ export function privacyPage(env: Env): Response {
     <li><strong>Google:</strong> your account's id, name, profile photo link and email address.</li>
     <li><strong>ORCID:</strong> your ORCID iD, name and email address if your ORCID record makes it public.</li>
   </ul>
-  <p>Your email addresses are shown only to you, on your account page.</p>
+  <p>Your email addresses are shown only to you, on your account page, and to the maintainers when you ask to be linked to a paper.</p>
+  <p>If you sign in with ORCID, we read your record's public works to link you to your papers. Which
+  papers you're linked to, and how, is public; requests to the maintainers and their notes are not.</p>
   <p>Your name here comes from those accounts unless you set your own, and we keep when you joined.
   Your name and log-in methods are shown next to what you post (your Google domain only if it isn't
   a personal one like gmail.com). Profile photos are loaded from GitHub or Google when shown; we

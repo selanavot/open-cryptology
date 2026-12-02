@@ -11,6 +11,7 @@ import type { Env } from "./db";
 import { html } from "./html";
 import { messagePage } from "./layout";
 import { parseEmail } from "./orcid";
+import { afterOrcidSignIn, unlinkAll } from "./authors";
 
 export type Role = "member" | "maintainer";
 
@@ -394,7 +395,7 @@ export async function signInWith(env: Env, v: Verified): Promise<string> {
 /** The end of every provider's callback: link to the signed-in account, or sign in. Adding a
  *  sign-in that already belongs to another account offers to merge the two (/account/merge):
  *  having just signed in with it, the person can reach that account anyway. */
-async function identityDone(env: Env, req: Request, v: Verified, mode: "login" | "link", next: string, extraCookies: string[] = []): Promise<Response> {
+async function identityDone(env: Env, req: Request, v: Verified, mode: "login" | "link", next: string, extraCookies: string[] = [], ctx?: ExecutionContext): Promise<Response> {
   if (mode === "link") {
     const me = await currentUser(env, req);
     if (!me) return authMessage(env, 401, "Logged out", "Log in again, then add the account.", "/account", extraCookies);
@@ -403,11 +404,13 @@ async function identityDone(env: Env, req: Request, v: Verified, mode: "login" |
     const email = saveEmail(env, v);
     const writes = [...(owner ? [] : [insertIdentity(env, v, me.user.id, nowIso())]), ...(email ? [email] : [])];
     if (writes.length) await env.DB.batch(writes);
+    if (v.provider === "orcid" && !me.user.suspended) await afterOrcidSignIn(env, me.user.id, v.providerUserId, ctx);
     const u = await loadUser(env, me.user.id);
     return redirect303("/account?saved=linked", [...extraCookies, ...(u ? [loginCookie(u)] : [])]);
   }
   const user = await loadUser(env, await signInWith(env, v));
   if (!user) return authMessage(env, 500, "Log-in failed", "Please try again.", "/account", extraCookies);
+  if (v.provider === "orcid" && !user.suspended) await afterOrcidSignIn(env, user.id, v.providerUserId, ctx);
   // Drop the session this browser held before, if any, rather than leaving it valid.
   const old = cookies(req).get(SESSION_COOKIE);
   if (old) await env.DB.prepare("DELETE FROM sessions WHERE id = ?1").bind(await sha256hex(old)).run();
@@ -472,7 +475,7 @@ function oauthCallbackState(req: Request, url: URL): OAuthState | null {
 }
 const clearOAuthCookie = `${OAUTH_COOKIE}=; HttpOnly; ${cookieAttrs(0)}`;
 
-const UA = "open-cryptology (+https://github.com/selanavot/open-cryptology)";
+export const UA = "open-cryptology (+https://github.com/selanavot/open-cryptology)";
 
 function authMessage(env: Env, status: number, title: string, text: string, next = "/", setCookies: string[] = []): Response {
   const res = messagePage(env, status, title, html`<p>${text}</p><p><a href="${safeNext(next)}">Go back</a></p>`, {
@@ -494,7 +497,7 @@ export function isAuthPath(path: string): boolean {
   return path.startsWith("/auth/") || path === "/api/me";
 }
 
-export async function handleAuth(req: Request, env: Env, url: URL): Promise<Response> {
+export async function handleAuth(req: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
   const path = url.pathname;
   const isGet = req.method === "GET" || req.method === "HEAD";
 
@@ -549,7 +552,7 @@ export async function handleAuth(req: Request, env: Env, url: URL): Promise<Resp
     if (!p.ready(env)) return authMessage(env, 503, "Sign-in isn't set up", `${label} sign-in isn't configured on this server yet.`);
     const v = await p.exchange(env, url.searchParams.get("code")!, st.v, redirectUri);
     if (!v) return authMessage(env, 502, "Sign-in failed", `${label} didn't confirm the sign-in. Please try again.`, st.n, [clearOAuthCookie]);
-    return identityDone(env, req, v, st.m, st.n, [clearOAuthCookie]);
+    return identityDone(env, req, v, st.m, st.n, [clearOAuthCookie], ctx);
   }
 
   // Local testing without OAuth apps: made-up accounts. Needs AUTH_DEV_LOGIN=1 *and* a localhost
@@ -576,7 +579,7 @@ export async function handleAuth(req: Request, env: Env, url: URL): Promise<Resp
     if (!v) return authMessage(env, 400, "Bad dev sign-in", "See docs/ACCOUNTS.md for the dev sign-in routes.");
     const mode = await startMode(env, req, url);
     if (mode === "signed-in") return redirect303("/account");
-    return identityDone(env, req, v, mode, next);
+    return identityDone(env, req, v, mode, next, [], ctx);
   }
 
   return authMessage(env, 404, "Not found", "There's nothing here.");
@@ -694,7 +697,7 @@ const githubVerified = (gh: { id: number; login: string; name: string; avatar: s
 export const ORCID_RE = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/;
 const orcidBase = (env: Env) => (env.ORCID_BASE || "https://orcid.org").replace(/\/$/, "");
 /** ORCID's public API: pub.orcid.org, or pub.sandbox.orcid.org for the sandbox. */
-const orcidPub = (env: Env) => orcidBase(env).replace("://", "://pub.");
+export const orcidPub = (env: Env) => orcidBase(env).replace("://", "://pub.");
 
 /** GitHub's primary email, if verified (GET /user/emails). */
 export function githubEmail(list: unknown): string | null {
@@ -814,6 +817,7 @@ export async function dropMerge(env: Env, offerId: string): Promise<void> {
 /** Delete an account, keeping a tombstone so what it posted stays attributed to "deleted user":
  *  sign-ins and sessions go; the users row stays with deleted_at set and the name freed. */
 export async function deleteAccount(env: Env, userId: string): Promise<void> {
+  await unlinkAll(env, userId);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(userId),
     env.DB.prepare("UPDATE api_tokens SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL").bind(userId, nowIso()),

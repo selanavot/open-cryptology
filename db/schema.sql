@@ -311,7 +311,8 @@ CREATE INDEX IF NOT EXISTS manuscript_author_emails_email ON manuscript_author_e
 --   sed -n '/^-- account emails/,$p' db/schema.sql
 -- (idempotent). The email each log-in method vouches for: Google's, GitHub's primary verified
 -- email (scope user:email), or the ORCID record's public verified email. Refreshed at each sign-in.
--- Personal data: never shown except to its owner on /account; kept apart from identities so a
+-- Personal data: shown only to its owner on /account, and to maintainers reviewing the owner's
+-- authorship requests (/review/authors); kept apart from identities so a
 -- SELECT * there can't carry it. Keyed like identities, so it follows them through merges.
 CREATE TABLE IF NOT EXISTS identity_emails (
   provider          TEXT NOT NULL,
@@ -374,3 +375,73 @@ CREATE INDEX IF NOT EXISTS comment_revisions_comment ON comment_revisions(commen
 -- Set while a maintainer has suspended the account: it can still sign in, read, delete its own
 -- comments and delete itself, but not post, edit, vote, rename, merge or use agents.
 ALTER TABLE users ADD COLUMN suspended_at TEXT;
+
+-- authorship (2026-11): worker/src/authors.ts. Run on an existing database with:
+--   sed -n '/^-- authorship (2026-11)/,$p' db/schema.sql
+-- (idempotent). Which accounts are authors of which papers (ePrint papers and original manuscripts),
+-- requests to the maintainers, and a log of everything that happened to either.
+
+-- An account is an author of a paper. Rows are never deleted: removing a link sets removed_at, and
+-- linking again clears it. user_id may be an account since merged into another (read through
+-- users.merged_into) or deleted (then the link no longer shows).
+CREATE TABLE IF NOT EXISTS paper_authors (
+  target      TEXT NOT NULL,                 -- '2025/542' (ePrint) or '2026-11-15/3' (manuscript)
+  user_id     TEXT NOT NULL,
+  position    INTEGER,                       -- index into the paper's author list; NULL until known
+  via         TEXT NOT NULL,                 -- 'orcid-work' | 'manuscript-orcid' | 'maintainer'
+  orcid       TEXT,                          -- the iD that matched (orcid-work, manuscript-orcid)
+  put_code    TEXT,                          -- the ORCID work that matched (orcid-work)
+  created_at  TEXT NOT NULL,
+  removed_at  TEXT,
+  PRIMARY KEY (target, user_id)
+);
+CREATE INDEX IF NOT EXISTS paper_authors_user ON paper_authors(user_id);
+
+-- A request to the maintainers: "I'm an author of this paper" (kind 'paper'), or "this ORCID record
+-- is mine" (kind 'orcid', target 'orcid/<iD>'). One open request per person per paper or record.
+CREATE TABLE IF NOT EXISTS author_requests (
+  id          INTEGER PRIMARY KEY,
+  kind        TEXT NOT NULL DEFAULT 'paper', -- 'paper' | 'orcid'
+  target      TEXT NOT NULL,
+  user_id     TEXT NOT NULL,
+  position    INTEGER,                       -- which author they say they are
+  note        TEXT,                          -- their words (maintainers only)
+  created_at  TEXT NOT NULL,
+  decided_at  TEXT,
+  decided_by  TEXT,                          -- the maintainer
+  outcome     TEXT                           -- 'approved' | 'declined' | 'withdrawn'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS author_requests_open ON author_requests(target, user_id) WHERE decided_at IS NULL;
+CREATE INDEX IF NOT EXISTS author_requests_pending ON author_requests(decided_at, created_at);
+
+-- ORCID records we've read, and who vouches that a record is its owner's (anyone can make an ORCID
+-- record with any name and add any work to it): a publisher or university that put one of our papers
+-- on it (found at each read), or a maintainer who verified it. A vouched-for record's papers link.
+CREATE TABLE IF NOT EXISTS orcid_records (
+  orcid        TEXT PRIMARY KEY,
+  checked_at   TEXT,                         -- last read
+  vouched_by   TEXT,                         -- JSON {paper, put_code, source}: the work that vouches, or NULL
+  verified_at  TEXT,                         -- a maintainer verified it (NULL: never, or revoked)
+  verified_by  TEXT
+);
+
+-- Every authorship event, append-only: written in the same batch as the change it records, never
+-- updated or deleted. Public at /<paper>/authors (links and removals, without notes); all of it
+-- for maintainers at /review/authors.
+CREATE TABLE IF NOT EXISTS author_log (
+  id        INTEGER PRIMARY KEY,
+  at        TEXT NOT NULL,
+  target    TEXT NOT NULL,                   -- a paper, or 'orcid/<iD>' for an ORCID record
+  user_id   TEXT NOT NULL,                   -- whose authorship it is about
+  by        TEXT,                            -- who acted: that person, a maintainer, NULL = the site
+  event     TEXT NOT NULL,                   -- linked | removed | removed_self | position_set | requested | checked
+                                             -- | withdrawn | approved | declined | check_no_match | orcid_work_gone
+                                             -- | verified | unverified (an ORCID record)
+  via       TEXT,                            -- 'orcid-work' | 'manuscript-orcid' | 'maintainer'
+  position  INTEGER,
+  evidence  TEXT,                            -- JSON: what the decision rested on, as it was then
+  note      TEXT                             -- the person's or the maintainer's words (maintainers only)
+);
+CREATE INDEX IF NOT EXISTS author_log_target ON author_log(target, at);
+CREATE INDEX IF NOT EXISTS author_log_user ON author_log(user_id, at);
+CREATE INDEX IF NOT EXISTS author_log_at ON author_log(at);

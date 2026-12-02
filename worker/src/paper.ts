@@ -11,6 +11,7 @@ import { bibtex, licenseInfo, originalUrl, versionsUrl, type LicenseInfo } from 
 import { day, json } from "./pages";
 import { ogImage, paperHead, siteOrigin } from "./seo";
 import { commentsSection, loadThread, threadHasTex } from "./comments";
+import { claimCard, linkedPositions } from "./authors";
 
 export const MAX_UPLOAD = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB
 /** Above this, the upload is streamed (no in-memory copy) and sent to review instead of auto-verified. */
@@ -38,6 +39,7 @@ export async function paperPage(
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
   const versions = await getVersions(env, id);
   const thread = await loadThread(env, id);
+  const linked = await linkedPositions(env, id);
   const title = p.title || `Withdrawn paper ${id}`;
 
   const body = html`<div class="paper-row">
@@ -48,7 +50,7 @@ export async function paperPage(
       ${pdfHref ? "The last version we have is kept for reference." : ""}
     </div>`}
     <h3 class="paper-title tex"><a href="${pdfHref ?? orig}">${title}</a></h3>
-    ${authors.map((a, i) => html`<div class="author"><span class="authorName">${a}</span>${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)}
+    ${authors.map((a, i) => html`<div class="author"><span class="authorName">${linked.has(i) ? html`<a href="/u/${linked.get(i)!}">${a}</a>` : a}</span>${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)}
     ${pdfHref && !outdated ? uploadNotice(url.searchParams.get("upload")) : ""}
     ${(!pdfHref || outdated) && uploadForm(env, p, orig, uploadNotice(url.searchParams.get("upload")))}
     <h5 class="mt-3">Abstract</h5>
@@ -67,6 +69,7 @@ export async function paperPage(
       ${!withdrawn && p.updated && p.updated !== p.submitted && html`<dt>Updated</dt><dd><time datetime="${p.updated}">${day(p.updated)}</time></dd>`}
       ${versionsList(id, versions)}
     </dl>
+    ${claimCard(p.id)}
     <p class="meta-report"><a href="/contact#paper=${p.id}" rel="nofollow">Report a problem</a></p>
   </div>
 </div>

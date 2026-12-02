@@ -35,6 +35,7 @@ import { err, json, tokenActor } from "./agentapi";
 import { siteOrigin } from "./seo";
 import { day } from "./pages";
 import { messagePage, page } from "./layout";
+import { authorIds } from "./authors";
 import { hideComment, REPORT_LOGIN, reportHref } from "./moderation";
 import { SEVERITY, SEVERITY_KEYS, severityLevel, severityList, type Severity } from "./severity";
 
@@ -69,6 +70,8 @@ export interface Thread {
   uploader: string | null;
   rows: Row[];
   people: Map<string, Person>;
+  /** Accounts linked as the paper's authors (authors.ts), shown as Author. */
+  authors?: Set<string>;
 }
 
 const ROW_SQL = "SELECT c.*, (SELECT COALESCE(SUM(vote), 0) FROM comment_votes v WHERE v.comment_id = c.id) AS score FROM comments c";
@@ -123,7 +126,13 @@ export async function botCommentFeed(env: Env, userId: string, url: URL): Promis
 export async function loadThread(env: Env, target: string): Promise<Thread> {
   const r = await env.DB.prepare(`${ROW_SQL} WHERE c.target = ?1 ORDER BY c.created_at, c.id`).bind(target).all<Row>();
   const t = await targetInfo(env, target);
-  return { target, uploader: t?.uploader ?? null, rows: r.results, people: await publicUsers(env, r.results.map((x) => x.user_id)) };
+  return {
+    target,
+    uploader: t?.uploader ?? null,
+    rows: r.results,
+    people: await publicUsers(env, r.results.map((x) => x.user_id)),
+    authors: r.results.length ? await authorIds(env, target) : new Set(),
+  };
 }
 
 /** Whether `target` is a page that takes comments, and who uploaded it (manuscripts). */
@@ -392,7 +401,7 @@ function composer(action: string, o: { submit: string; replyTo?: number; value?:
 
 function flairs(t: Thread, p: Person): Html {
   // The maintainer role works (remove) but isn't shown: no public mods for now.
-  return html`${p.botBio !== null && html`<span class="cm-flair cm-flair-bot">Bot</span>`}${p.id === t.uploader ? html`<span class="cm-flair cm-flair-op" title="Uploaded this manuscript">OP</span>` : ""}`;
+  return html`${p.botBio !== null && html`<span class="cm-flair cm-flair-bot">Bot</span>`}${t.authors?.has(p.id) ? html`<a class="cm-flair cm-flair-author" href="/${t.target}/authors" title="An author of this paper">Author</a>` : ""}${p.id === t.uploader ? html`<span class="cm-flair cm-flair-op" title="Uploaded this manuscript">OP</span>` : ""}`;
 }
 
 /** An Issue's chip: with its severity, linked to what the level means. */

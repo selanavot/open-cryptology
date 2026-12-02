@@ -24,6 +24,7 @@ import { handleManuscripts, isManuscriptPath } from "./manuscripts";
 import { handleAgentApi, isAgentApiPath } from "./agentapi";
 import { handleComments, isCommentsPath } from "./comments";
 import { logRequest } from "./reqlog";
+import { handleAuthors, isAuthorsPath } from "./authors";
 
 // /YYYY/NNNN, optional trailing slash, .pdf, /upload, or /versions/<stamp>.pdf (one stored
 // version, stamp = capture time YYYYMMDDThhmmssZ). Numbers may be zero-padded.
@@ -136,6 +137,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (req.method !== "POST") return json({ error: "method_not_allowed", message: "POST the PDF to this URL." }, 405, "no-store");
     return apiUpload(env, req, url, Number(um[1]), Number(um[2]));
   }
+  if (isAuthorsPath(path)) return handleAuthors(req, env, url);
   if (isModerationPath(path)) return handleModeration(req, env, url);
   if (isReviewPath(path)) {
     if (req.method !== "GET" && req.method !== "POST") return methodNotAllowed("GET, POST");
@@ -143,7 +145,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   }
   if (isCommentsPath(path)) return handleComments(req, env, url);
   if (isAgentApiPath(path, req)) return handleAgentApi(req, env, url);
-  if (isAuthPath(path)) return handleAuth(req, env, url);
+  if (isAuthPath(path)) return handleAuth(req, env, url, ctx);
   if (path === "/account/bots") return handleBots(req, env, url);
   if (isAccountPath(path)) return handleAccount(req, env, url);
   if (isManuscriptPath(path)) return handleManuscripts(req, env, url);

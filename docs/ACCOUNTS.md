@@ -28,7 +28,8 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   merges carry it): Google's, GitHub's primary verified email, or the ORCID record's public verified
   email (most are private, so many ORCID sign-ins have none). Refreshed at each sign-in; cleared
   when the provider no longer gives one; deleted with the account. Shown only to its owner on
-  `/account`. Kept for notifications and for recognizing manuscript authors by email later.
+  `/account`, and to maintainers reviewing that person's authorship requests
+  ([AUTHORSHIP.md](AUTHORSHIP.md)). Kept for notifications and for recognizing manuscript authors by email later.
 - **Sessions.** The `__Host-oc_session` cookie (HttpOnly, Secure, SameSite=Lax) holds 32 random
   bytes. Expiry is enforced in D1: 30 days from the last use, 180 days at most. "Log out" ends
   this browser's session.
