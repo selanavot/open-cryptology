@@ -175,7 +175,7 @@
     var span = document.createElement("span");
     span.className = "avatar";
     span.textContent = initialsOf(name);
-    if (!/^https:\/\//.test(photo || "")) return span;
+    if (!/^https:\/\//.test(photo || "") && (photo || "").indexOf(location.origin + "/") !== 0) return span;
     var img = document.createElement("img");
     img.className = "avatar";
     img.alt = "";
@@ -504,7 +504,23 @@
       });
       el.appendChild(document.createTextNode(text.slice(last)));
     }
-    var found = {}; // query -> results, for this page view
+    // query -> a promise of its results, for this page view. Each answer's photos start loading
+    // as it arrives, so they are there when the menu shows; the list for "@" alone is fetched as
+    // soon as a box is opened.
+    var found = {};
+    function people(q) {
+      if (!found[q]) {
+        found[q] = fetch("/api/people?" + new URLSearchParams({ q: q, on: target }))
+          .then(function (r) { return r.ok ? r.json() : { results: [] }; })
+          .then(function (j) {
+            var rs = j.results || [];
+            rs.forEach(function (p) { if (p.avatar) new Image().src = p.avatar; });
+            return rs;
+          })
+          .catch(function () { delete found[q]; return []; });
+      }
+      return found[q];
+    }
     function suggest(form, box, changed) {
       var list = document.createElement("ul");
       list.className = "cm-suggest";
@@ -535,19 +551,23 @@
           var li = document.createElement("li");
           li.className = "cm-suggest-item";
           li.setAttribute("role", "option");
+          li.appendChild(avatarEl(p.name, p.avatar));
+          var who = document.createElement("span");
+          who.className = "cm-suggest-who";
           var name = document.createElement("span");
           name.className = "cm-suggest-name";
           name.textContent = p.name;
-          li.appendChild(name);
-          if (p.bot) li.appendChild(flair("cm-flair-bot", "Bot"));
-          if (p.author) li.appendChild(flair("cm-flair-author", "Author", "An author of this paper"));
+          who.appendChild(name);
+          if (p.bot) who.appendChild(flair("cm-flair-bot", "Bot"));
+          if (p.author) who.appendChild(flair("cm-flair-author", "Author", "An author of this paper"));
           var detail = [p.detail, p.papers ? p.papers + (p.papers === 1 ? " paper" : " papers") : ""].filter(Boolean).join(" · ");
           if (detail) {
             var d = document.createElement("span");
             d.className = "cm-suggest-detail";
             d.textContent = detail;
-            li.appendChild(d);
+            who.appendChild(d);
           }
+          li.appendChild(who);
           li.addEventListener("mousedown", function (e) { e.preventDefault(); pick(p); });
           li.addEventListener("mousemove", function () { if (active !== i) mark(i); });
           list.appendChild(li);
@@ -561,18 +581,12 @@
         at = m.index + m[1].length;
         var q = m[2];
         asked = q;
-        if (found[q]) { show(found[q]); return; }
+        var answer = function (rs) { if (asked === q && at >= 0) show(rs); };
         clearTimeout(timer);
-        timer = setTimeout(function () {
-          fetch("/api/people?" + new URLSearchParams({ q: q, on: target }))
-            .then(function (r) { return r.ok ? r.json() : { results: [] }; })
-            .then(function (j) {
-              found[q] = j.results || [];
-              if (asked === q && at >= 0) show(found[q]);
-            })
-            .catch(function () {});
-        }, q ? 150 : 0);
+        if (found[q] || !q) people(q).then(answer);
+        else timer = setTimeout(function () { people(q).then(answer); }, 150);
       };
+      box.addEventListener("focus", function () { people(""); });
       box.addEventListener("input", look);
       box.addEventListener("click", look);
       box.addEventListener("blur", close);
