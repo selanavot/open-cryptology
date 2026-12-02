@@ -948,11 +948,12 @@
       var me = d && d.user;
       if (!me) return;
       var mod = me.role === "maintainer";
+      var author = (sec.getAttribute("data-authors") || "").split(" ").indexOf(me.id) >= 0;
       sec.querySelectorAll(".cm[data-owner]").forEach(function (c) {
         var own = c.getAttribute("data-owner") === me.id;
-        // An Issue's toggle, in place of its state: for its poster (and maintainers).
+        // An Issue's toggle, in place of its state: for its poster, the paper's authors and maintainers.
         c.querySelectorAll(":scope > .cm-content > .cm-issue-line > [data-ctl]").forEach(function (it) {
-          var can = own || mod;
+          var can = own || author || mod;
           it.hidden = !can;
           it.previousElementSibling.hidden = can;
         });

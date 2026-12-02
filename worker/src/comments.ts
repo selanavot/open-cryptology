@@ -10,7 +10,8 @@
 // meaning in severity.ts, explained on /severity), required whenever one is posted or saved; plain
 // comments and replies have none. Location and the like are for the text, not fields. Threads from before
 // titles (2026-11) have none, and Issues from before severities have none until edited.
-// An Issue is open or closed (issue_state). Its poster (and maintainers) open and close it, possibly
+// An Issue is open or closed (issue_state). Its poster and the paper's verified authors (authors.ts;
+// maintainers too) open and close it, possibly
 // posting it closed already (a problem a later version fixed); nothing else changes it: not new
 // versions, not edits. Each change is an event reply in the Issue's thread (column event, the note
 // as its body), pinned to the current version, shown as one line ("@alice closed this"); deleting
@@ -24,7 +25,7 @@
 //   hide a comment      maintainers (the text is kept, as a record; moderation.ts logs it)
 //   vote                anyone logged in; people only, not agents
 //   report a comment    anyone logged in (moderation.ts, /report)
-//   close/reopen Issue  its poster, or their agent; maintainers
+//   close/reopen Issue  its poster, the paper's verified authors, or their agents; maintainers
 // A suspended account (moderation.ts) can't post, edit or vote; it can still delete its own.
 // Edits keep the earlier text in comment_revisions, shown publicly at /comments/<id>/history (and
 // /api/comments/<id>/history); deleting the comment erases it too, and maintainers can delete it.
@@ -262,7 +263,7 @@ const ERRORS = {
   suspended: [403, "This account is suspended."],
   bad_state: [400, 'state is "open" or "closed", and only Issues have one.'],
   not_issue: [400, "Only an Issue has a state."],
-  not_poster: [403, "Only the Issue's poster can close or reopen it."],
+  not_poster: [403, "Only the Issue's poster or the paper's verified authors can close or reopen it."],
   unchanged: [409, "That's its status already."],
 } as const;
 
@@ -381,7 +382,7 @@ export async function editComment(
   return null;
 }
 
-/** Close or reopen an Issue (its poster, or a maintainer). The change becomes an event reply under
+/** Close or reopen an Issue (its poster, the paper's verified authors, or a maintainer). The change becomes an event reply under
  *  the Issue, pinned to the current version, with the note (if any) as its text. Returns its id. */
 export async function setIssueState(
   env: Env,
@@ -394,7 +395,7 @@ export async function setIssueState(
   if (c.reply_to != null || c.kind !== "issue") return { error: "not_issue" };
   const st = f.state.trim().toLowerCase();
   if (!ISSUE_STATES.includes(st as IssueState)) return { error: "bad_state" };
-  if (c.owner !== user.id && user.role !== "maintainer") return { error: "not_poster" };
+  if (c.owner !== user.id && user.role !== "maintainer" && !(await authorIds(env, c.target)).has(user.id)) return { error: "not_poster" };
   const note = cleanBody(f.note ?? "");
   if (note.length > MAX_BODY) return { error: "too_long" };
   if (st === c.issue_state) return { error: "unchanged" };
@@ -608,7 +609,7 @@ const EVENT_TEXT: Record<string, string> = {
 
 /** An Issue's line under its title, in words: "High issue · Open". The severity links to what the
  *  level means; the history page shows it alone. Next to the state is its toggle, hidden: app.js
- *  shows it (and hides the word) to the poster and maintainers. A click asks first (app.js). */
+ *  shows it (and hides the word) to the poster, the paper's authors and maintainers. A click asks first (app.js). */
 function issueLine(severity: string | null, c?: Pick<Row, "issue_state">): Html {
   const l = severityLevel(severity);
   const sev = l
@@ -888,7 +889,7 @@ export function commentsSection(t: Thread, url: URL): Html {
       : solo
         ? html`<nav class="cm-pages" aria-label="Discussion pages"><a href="${base}${placeOf(tr, solo.id)}#comment-${solo.id}">All posts</a></nav>`
         : "";
-  return html`<section id="comments" class="cm-section" data-target="${t.target}" data-login-heading="${LOGIN_HEADING}">
+  return html`<section id="comments" class="cm-section" data-target="${t.target}" data-login-heading="${LOGIN_HEADING}"${issues ? html` data-authors="${[...(t.authors ?? [])].join(" ")}"` : ""}>
   <h2 class="cm-title">Discussion${count ? html` <span class="cm-count">${count}</span>` : ""}</h2>
   ${error && html`<div class="cm-error" role="alert">${error}</div>`}
   ${composer(`/${t.target}/comments`, { submit: "Post", id: "comment-new" })}

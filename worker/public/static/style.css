@@ -996,7 +996,7 @@ a.cm-sev-word:hover { text-decoration: underline; }
 /* a closed Issue is quieter than an open one: its title and severity fade, but still read */
 .cm[data-state="closed"] > .cm-content > .cm-post-title > .cm-post-text { color: #4d4a43; font-weight: 600; }
 .cm[data-state="closed"] > .cm-content > .cm-issue-line .cm-sev-word { opacity: .65; }
-/* the poster and maintainers get a toggle in place of the word (app.js), the composer's segmented look;
+/* the poster, the paper's authors and maintainers get a toggle in place of the word (app.js), the composer's segmented look;
    the current value lit in its colour, a clicked one marked until confirmed */
 .cm-st-ctl { position: relative; display: inline-flex; align-items: center; gap: .35rem; align-self: center; }
 .cm-st-ctl[hidden] { display: none; }

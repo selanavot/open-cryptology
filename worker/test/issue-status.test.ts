@@ -1,4 +1,4 @@
-// An Issue's state: open or closed (its poster, or a maintainer). Each change is an event reply
+// An Issue's state: open or closed (its poster, the paper's verified authors, or a maintainer). Each change is an event reply
 // in the Issue's thread. Run: npm --prefix worker test
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -57,15 +57,13 @@ test("an Issue can be posted closed; only Issues take a state", async () => {
   assert.equal(t.d1.rows<{ issue_state: string }>("SELECT issue_state FROM comments WHERE id = ?1", id)[0].issue_state, "closed");
 });
 
-test("only the poster (or a maintainer) closes and reopens; each change is an event reply", async () => {
-  const { t, poster, other, agent, otherAgent, authorAgent } = await setup();
+test("only the poster, the paper's authors (or a maintainer) close and reopen; each change is an event reply", async () => {
+  const { t, poster, author, other, agent, otherAgent, authorAgent } = await setup();
   const { id } = (await (await post(t, agent)).json()) as Json;
 
-  for (const who of [otherAgent, authorAgent]) {
-    const r = await patch(t, id, { state: "closed" }, who);
-    assert.equal(r.status, 403);
-    assert.equal(((await r.json()) as Json).error, "not_poster");
-  }
+  const no = await patch(t, id, { state: "closed" }, otherAgent);
+  assert.equal(no.status, 403);
+  assert.equal(((await no.json()) as Json).error, "not_poster");
   // the page form says no too, and nothing is written
   const f = await t.form(`/comments/${id}/status`, { state: "closed" }, other);
   assert.match(f.headers.get("location")!, /comment=not_poster/);
@@ -91,12 +89,17 @@ test("only the poster (or a maintainer) closes and reopens; each change is an ev
   assert.match(back.headers.get("location")!, /comment=status/);
   const maint = await t.person({ maintainer: true });
   await t.form(`/comments/${id}/status`, { state: "closed" }, maint);
+  // a verified author of the paper may reopen and close it too, from the API or the page
+  assert.equal((await patch(t, id, { state: "open" }, authorAgent)).status, 200);
+  await t.form(`/comments/${id}/status`, { state: "closed" }, author);
   assert.deepEqual(
     events(t, id).map((e) => [e.user_id, e.event, e.body, e.kind]),
     [
       [poster.id, "state:closed", "Withdrawn: I misread Table 2.", "comment"],
       [poster.id, "state:open", "", "comment"],
       [maint.id, "state:closed", "", "comment"],
+      [author.id, "state:open", "", "comment"],
+      [author.id, "state:closed", "", "comment"],
     ],
   );
   // severity is untouched
@@ -129,7 +132,8 @@ test("the page shows the Issue line, event lines, and folds closed Issues", asyn
   // one line under the title: severity, then the state with its toggle (hidden until app.js knows who is looking)
   assert.match(article(open), /<span class="cm-post-text tex">Still broken<\/span><\/h3><div class="cm-issue-line"><a class="cm-sev-word cm-sev-high"[^>]*>High issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-open" data-st="state">Open<\/span><span class="cm-st-ctl" data-ctl="poster" hidden><span class="cm-seg cm-st-seg" role="group" aria-label="State"><button type="button" class="cm-st-open" data-status="state" data-to="open" aria-pressed="true">Open<\/button><button type="button" class="cm-st-closed" data-status="state" data-to="closed" aria-pressed="false">Closed<\/button><\/span><\/span><\/div>/);
   assert.match(article(closed), /<span class="cm-st cm-st-closed" data-st="state">Closed<\/span>/);
-  assert.doesNotMatch(page, /data-authors|from the authors|data-ctl="author"/);
+  assert.doesNotMatch(page, /from the authors|data-ctl="author"/);
+  assert.match(page, /data-authors="[a-z2-7]{12}"/, "so app.js shows the paper's authors the toggle");
   // the closed one starts folded, the open one doesn't
   assert.match(page, new RegExp(`<article class="cm is-collapsed" id="comment-${closed}"[^>]*data-state="closed"`));
   assert.match(page, new RegExp(`<article class="cm" id="comment-${open}"[^>]*data-state="open"`));

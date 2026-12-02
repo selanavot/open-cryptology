@@ -473,7 +473,7 @@ UPDATE comments SET version = (
 -- issue status (2026-12): worker/src/comments.ts. Run on an existing database with:
 --   sed -n '/^-- issue status/,$p' db/schema.sql
 -- (the ALTERs fail with "duplicate column" if run twice).
--- An Issue is open or closed (its poster decides; maintainers too). Every change after it is
+-- An Issue is open or closed (its poster or the paper's authors decide; maintainers too). Every change after it is
 -- posted is also a reply in the Issue's thread: event says what changed ('state:closed' or
 -- 'state:open'), the body is the optional note. Unused on comments and replies.
 ALTER TABLE comments ADD COLUMN issue_state TEXT NOT NULL DEFAULT 'open'; -- 'open' | 'closed'
