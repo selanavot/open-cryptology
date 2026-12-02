@@ -187,3 +187,35 @@ test("the page shows chips, event lines, and folds closed Issues", async () => {
   const issues = await t.text(`/${ID}?show=issues`);
   assert.ok(issues.indexOf(`id="comment-${open}"`) < issues.indexOf(`id="comment-${closed}"`));
 });
+
+test("a bot posts an Issue already closed, critical, about an earlier version, in one call", async () => {
+  const { t } = await setup();
+  const OLD = "20250301T120000Z";
+  t.d1.run(
+    "INSERT INTO versions (paper_id, stamp, r2_key, sha256, size, source, captured_at, added_at) VALUES (?1, ?2, ?3, 'sha-old', 900, 'wayback', '2025-03-01T12:00:00Z', '2025-03-02T00:00:00Z')",
+    ID, OLD, `pdf/${ID}/${OLD}.pdf`,
+  );
+  const bot = await t.bot("Hindsight");
+  const r = await post(t, bot, {
+    severity: "critical",
+    version: OLD,
+    state: "closed",
+    title: "Two-round signing in the first version is insecure",
+    body: "The first version's 2-round signing falls to a later attack; the later version goes back to 3 rounds, which fixes it.",
+  });
+  assert.equal(r.status, 201);
+  const j = (await r.json()) as Json & { severity: string };
+  assert.equal(j.state, "closed");
+  assert.equal(j.severity, "critical");
+  assert.equal(j.version?.stamp, OLD);
+  assert.equal(j.authors, null, "no response until an author sets one");
+  assert.deepEqual(events(t, j.id), [], "no event reply at creation");
+
+  // On the page: folded but present, with its severity, Closed, no response, and the version marker.
+  const page = await t.text(`/${ID}`);
+  const a = new RegExp(`<article class="cm is-collapsed" id="comment-${j.id}"[^>]*data-severity="critical" data-state="closed"[\\s\\S]*?</article>`).exec(page)?.[0];
+  assert.ok(a, "folded closed Issue on the page");
+  assert.match(a, /<button type="button" class="cm-expand" aria-label="Expand thread">/, "expandable");
+  assert.match(a, new RegExp(`<a class="cm-ver" href="/${ID}/versions/${OLD}.pdf"`));
+  assert.match(a, /Critical issue<\/a><span class="cm-post-text tex">Two-round signing[^<]*<\/span><span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-st cm-st-none" data-st="authors">No response from the authors<\/span>/);
+});

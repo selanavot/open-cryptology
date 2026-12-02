@@ -993,6 +993,9 @@ a.cm-filter, a.cm-filter:hover { text-decoration: none; }
 .cm-st-closed { background: var(--sand-2); box-shadow: none; }
 .cm-st-agree, .cm-st-disagree { color: #5c4300; background: #fff1c3; box-shadow: none; }
 .cm-st-fixed { color: #2f5d3a; background: #e6f1e6; box-shadow: none; }
+/* a closed Issue is quieter than an open one: its severity chip and title fade, but still read */
+.cm[data-state="closed"] > .cm-content > .cm-post-title > .cm-sev { opacity: .55; box-shadow: none; }
+.cm[data-state="closed"] > .cm-content > .cm-post-title > .cm-post-text { color: #4d4a43; font-weight: 600; }
 /* a change to it, in the thread: one line, the note (if any) under it */
 .cm-ev { color: var(--text); }
 .cm-event-bare { padding-top: .45rem; }
