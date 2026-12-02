@@ -104,7 +104,7 @@ test("only the poster (or a maintainer) closes and reopens; each change is an ev
   assert.equal(t.d1.rows<{ severity: string }>("SELECT severity FROM comments WHERE id = ?1", id)[0].severity, "high");
 });
 
-test("only verified authors respond; disagree needs a note", async () => {
+test("only verified authors respond; a note is optional, also to disagree", async () => {
   const { t, author, agent, otherAgent, authorAgent } = await setup();
   const { id } = (await (await post(t, agent)).json()) as Json;
 
@@ -113,15 +113,15 @@ test("only verified authors respond; disagree needs a note", async () => {
     assert.equal(r.status, 403);
     assert.equal(((await r.json()) as Json).error, "not_author");
   }
-  const bare = await patch(t, id, { authors: "disagree" }, authorAgent);
-  assert.equal(bare.status, 400);
-  assert.equal(((await bare.json()) as Json).error, "note_needed");
   assert.equal(((await (await patch(t, id, { authors: "maybe" }, authorAgent)).json()) as Json).error, "bad_response");
   assert.deepEqual(events(t, id), []);
 
-  const r = await patch(t, id, { authors: "disagree", note: "Lemma 3 assumes n > 2; see line 4." }, authorAgent);
+  const bare = await patch(t, id, { authors: "disagree" }, authorAgent);
+  assert.equal(bare.status, 200);
+  assert.equal(((await bare.json()) as Json).authors, "disagree");
+  const r = await patch(t, id, { authors: "agree", note: "Lemma 3 assumes n > 2; see line 4." }, authorAgent);
   assert.equal(r.status, 200);
-  assert.equal(((await r.json()) as Json).authors, "disagree");
+  assert.equal(((await r.json()) as Json).authors, "agree");
   // the authors can't close it: that's the poster's call
   assert.equal(((await (await patch(t, id, { state: "closed" }, authorAgent)).json()) as Json).error, "not_poster");
   // from the page: fixed, no note; then cleared through the API
@@ -131,7 +131,8 @@ test("only verified authors respond; disagree needs a note", async () => {
   assert.deepEqual(
     events(t, id).map((e) => [e.user_id, e.event, e.body]),
     [
-      [author.id, "authors:disagree", "Lemma 3 assumes n > 2; see line 4."],
+      [author.id, "authors:disagree", ""],
+      [author.id, "authors:agree", "Lemma 3 assumes n > 2; see line 4."],
       [author.id, "authors:fixed", ""],
       [author.id, "authors:none", ""],
     ],

@@ -13,7 +13,7 @@
 // An Issue is open or closed (issue_state), and has the authors' response (authors_response: none,
 // agree, disagree or fixed). Its poster (and maintainers) open and close it, possibly posting it
 // closed already (a problem a later version fixed); only the paper's verified authors (authors.ts)
-// respond, and "disagree" needs a note. Nothing else changes them: not new versions, not edits.
+// respond. Nothing else changes them: not new versions, not edits.
 // Each change is an event reply in the Issue's thread (column event, the note as its body), pinned
 // to the current version, shown as one line ("@alice Author disagrees"); deleting one erases the
 // note but keeps the line.
@@ -271,7 +271,6 @@ const ERRORS = {
   not_issue: [400, "Only an Issue has a state and an authors' response."],
   not_poster: [403, "Only the Issue's poster can close or reopen it."],
   not_author: [403, "Only the paper's verified authors can respond to an Issue."],
-  note_needed: [400, 'Say why you disagree: "disagree" needs a note.'],
   unchanged: [409, "That's its status already."],
 } as const;
 
@@ -393,7 +392,7 @@ export async function editComment(
 /** Close or reopen an Issue (`state`: its poster, or a maintainer) and set the authors' response
  *  (`authors`: "agree", "disagree", "fixed", or "none"/"" to clear it; the paper's verified authors).
  *  Each change becomes an event reply under the Issue, pinned to the current version; the note
- *  (required for "disagree") goes on the last one. Returns the event replies' ids. */
+ *  goes on the last one. Returns the event replies' ids. */
 export async function setIssueStatus(
   env: Env,
   user: User,
@@ -410,18 +409,15 @@ export async function setIssueStatus(
     if (c.owner !== user.id && user.role !== "maintainer") return { error: "not_poster" };
     if (st !== c.issue_state) changes.push({ event: `state:${st}`, set: "issue_state", value: st });
   }
-  let disagree = false;
   if (f.authors !== undefined) {
     const a = (f.authors ?? "").trim().toLowerCase();
     if (a && a !== "none" && !RESPONSES.includes(a as Response_)) return { error: "bad_response" };
     if (!(await authorIds(env, c.target)).has(user.id)) return { error: "not_author" };
     const value = a && a !== "none" ? a : null;
-    disagree = value === "disagree";
     if (value !== c.authors_response) changes.push({ event: `authors:${value ?? "none"}`, set: "authors_response", value });
   }
   const note = cleanBody(f.note ?? "");
   if (note.length > MAX_BODY) return { error: "too_long" };
-  if (disagree && !note) return { error: "note_needed" };
   if (!changes.length) return { error: "unchanged" };
   const now = new Date();
   const today = await env.DB.prepare("SELECT count(*) AS n FROM comments WHERE user_id = ?1 AND created_at > ?2")
@@ -877,7 +873,6 @@ const PAGE_ERRORS: Record<string, string> = {
   not_issue: "Couldn’t do that. Try again.",
   not_poster: "You can’t do that.",
   not_author: "You can’t do that.",
-  note_needed: "Say why you disagree.",
   unchanged: "Nothing changed.",
 };
 

@@ -747,12 +747,11 @@
       }
     }
 
-    // A reply, edit or status box under a comment, cloned from the template. A status box (from a
-    // toggle in an Issue's line: `ctl`) shows the change above an optional note.
-    function openBox(c, kind, ctl) {
+    // A reply or edit box under a comment, cloned from the template.
+    function openBox(c, kind) {
       var open = c.querySelector(":scope > .cm-content > .cm-composer");
       if (open) {
-        if (open.getAttribute("data-kind") === kind && !ctl) { open.querySelector("textarea").focus(); return; }
+        if (open.getAttribute("data-kind") === kind) { open.querySelector("textarea").focus(); return; }
         open.querySelector(".cm-cancel").click();
       }
       var form = tpl.content.firstElementChild.cloneNode(true);
@@ -785,35 +784,6 @@
         }
         body.hidden = true;
         body.after(form);
-      } else if (kind === "status") {
-        // A toggle in the Issue's line: the change, said to be public, above a note (needed to
-        // disagree); it shows as pending until confirmed. The authors' current response again withdraws it.
-        var field = ctl.getAttribute("data-status"), to = ctl.getAttribute("data-to");
-        var again = ctl.getAttribute("aria-pressed") === "true";
-        if (again) to = "none";
-        form.action = "/comments/" + id + "/status";
-        form.querySelector('input[name="reply_to"]').remove();
-        var h = document.createElement("input");
-        h.type = "hidden";
-        h.name = field;
-        h.value = to;
-        form.prepend(h);
-        var change = document.createElement("div");
-        change.className = "cm-change";
-        var was = c.querySelector(':scope > .cm-content .cm-st[data-st="' + field + '"]').cloneNode(true);
-        was.hidden = false;
-        change.append(was, Object.assign(document.createElement("span"), { className: "cm-change-arrow", textContent: "\u2192" }));
-        change.append(Object.assign(document.createElement("span"), { className: "cm-st cm-st-" + to, textContent: again ? "No response from the authors" : ctl.getAttribute("data-label") }));
-        change.append(Object.assign(document.createElement("span"), { className: "cm-change-note", textContent: "Public: this adds a comment to the thread." }));
-        form.prepend(change);
-        ctl.classList.add("is-pending");
-        form.addEventListener("oc-close", function () { ctl.classList.remove("is-pending"); });
-        var why = field === "authors" && to === "disagree";
-        box.required = why;
-        box.placeholder = why ? "Why you disagree" : "Add a note (optional)";
-        box.setAttribute("aria-label", why ? "Why you disagree" : "Add a note");
-        form.querySelector(".cm-submit").textContent = field === "state" ? (to === "closed" ? "Close issue" : "Reopen") : again ? "Withdraw" : "Respond";
-        c.querySelector(":scope > .cm-content > .cm-issue-line").after(form);
       } else {
         form.querySelector('input[name="reply_to"]').value = id;
         box.placeholder = "Add a reply";
@@ -822,13 +792,53 @@
       }
       var w = wire(form, {
         cancel: function () {
-          form.dispatchEvent(new Event("oc-close"));
           form.remove();
           body.hidden = false;
         },
       });
       w.box.focus();
       w.box.setSelectionRange(w.box.value.length, w.box.value.length);
+    }
+
+    // An Issue's toggle asks first, in a small pop-up under it: the change, that everyone sees it
+    // (it adds a line to the thread), Cancel or do it. Reasons go in replies. The authors' current
+    // response, clicked again, withdraws it; the current state does nothing.
+    var CONFIRM = {
+      "state:closed": ["Close this issue?", "Close issue"],
+      "state:open": ["Reopen this issue?", "Reopen"],
+      "authors:agree": ["Say the authors agree?", "Agree"],
+      "authors:disagree": ["Say the authors disagree?", "Disagree"],
+      "authors:fixed": ["Mark this fixed?", "Mark fixed"],
+      "authors:none": ["Withdraw the authors\u2019 response?", "Withdraw"],
+    };
+    function closeConfirm() {
+      sec.querySelectorAll(".cm-confirm").forEach(function (f) { f.remove(); });
+      sec.querySelectorAll(".cm-st-seg .is-pending").forEach(function (b) { b.classList.remove("is-pending"); });
+    }
+    function confirmStatus(c, el) {
+      closeConfirm();
+      var field = el.getAttribute("data-status");
+      var to = el.getAttribute("aria-pressed") === "true" ? "none" : el.getAttribute("data-to");
+      var t = CONFIRM[field + ":" + to];
+      if (!t) return;
+      var f = document.createElement("form");
+      f.className = "cm-confirm";
+      f.method = "post";
+      f.action = "/comments/" + c.id.slice(8) + "/status";
+      f.setAttribute("role", "dialog");
+      f.setAttribute("aria-label", t[0]);
+      f.innerHTML = '<input type="hidden"><p class="cm-confirm-q"></p><p class="cm-confirm-note">Everyone will see this change in the thread.</p>' +
+        '<div class="cm-confirm-bar"><button type="button" class="cm-cancel">Cancel</button><button type="submit" class="cm-submit"></button></div>';
+      var h = f.querySelector("input");
+      h.name = field;
+      h.value = to;
+      f.querySelector(".cm-confirm-q").textContent = t[0];
+      f.querySelector(".cm-submit").textContent = t[1];
+      f.querySelector(".cm-cancel").addEventListener("click", function () { closeConfirm(); el.focus(); });
+      f.addEventListener("keydown", function (e) { if (e.key === "Escape") { closeConfirm(); el.focus(); } });
+      el.classList.add("is-pending");
+      el.closest(".cm-st-ctl").append(f);
+      f.querySelector(".cm-submit").focus();
     }
 
     // Copy link; on phones and tablets, the share sheet instead.
@@ -855,12 +865,13 @@
         var menu = el.closest("details");
         if (menu) menu.open = false;
         if (el.matches("[data-status]")) {
-          if (!(el.getAttribute("aria-pressed") === "true" && el.getAttribute("data-status") === "state")) openBox(c, "status", el);
+          if (!(el.getAttribute("aria-pressed") === "true" && el.getAttribute("data-status") === "state")) confirmStatus(c, el);
         } else openBox(c, el.matches("[data-edit]") ? "edit" : "reply");
       }
     });
     document.addEventListener("click", function (e) {
       sec.querySelectorAll(".cm-menu[open]").forEach(function (m) { if (!m.contains(e.target)) m.open = false; });
+      if (!e.target.closest(".cm-confirm, [data-status]")) closeConfirm();
     });
 
     // The filter row: All, or the Issues (most severe first).

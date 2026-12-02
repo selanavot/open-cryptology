@@ -1000,7 +1000,7 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .cm[data-state="closed"] > .cm-content > .cm-issue-line .cm-sev-word { opacity: .65; }
 /* who can change it gets a toggle in place of the word (app.js), the composer's segmented look;
    the current value lit in its colour, a clicked one marked until confirmed */
-.cm-st-ctl { display: inline-flex; align-items: center; gap: .35rem; align-self: center; }
+.cm-st-ctl { position: relative; display: inline-flex; align-items: center; gap: .35rem; align-self: center; }
 .cm-st-ctl[hidden] { display: none; }
 .cm-st-ctl-label { font-weight: 600; }
 .cm-st-seg button { display: block; margin: 0; padding: .16rem .55rem; border: 0; background: none; font: inherit; font-size: .72rem; font-weight: 600; line-height: 1.2; color: var(--muted); cursor: pointer; }
@@ -1018,11 +1018,15 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .cm-ev { color: var(--text); }
 .cm-event-bare { padding-top: .45rem; }
 .cm-event-bare > .cm-gutter .avatar-xs { width: 1.35rem; height: 1.35rem; font-size: .5rem; margin-top: .2rem; }
-/* the box a toggle opens: the change, that it is public, then the note */
-.cm-change { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .4rem; padding: .65rem 1rem 0; }
-.cm-change-arrow { color: #b0aea6; font-size: .8rem; }
-.cm-change-note { flex-basis: 100%; font-size: .78rem; color: var(--muted); }
-.cm-content > .cm-issue-line + .cm-composer { margin: .25rem 0 .6rem; }
+/* a toggle's pop-up (app.js): the question, that it is public, Cancel or do it */
+.cm-confirm {
+  position: absolute; z-index: 5; top: calc(100% + .4rem); left: 0; width: max-content; max-width: min(19rem, 80vw); margin: 0; padding: .75rem .9rem .7rem;
+  background: #fff; border: 1px solid #e6e4df; border-radius: .6rem; box-shadow: 0 6px 18px rgba(0, 0, 0, .1);
+  font-size: .9rem; color: var(--text); white-space: normal;
+}
+.cm-confirm-q { margin: 0; font-weight: 650; }
+.cm-confirm-note { margin: .15rem 0 .65rem; font-size: .8rem; color: var(--muted); }
+.cm-confirm-bar { display: flex; justify-content: flex-end; gap: .4rem; }
 /* an Issue's severity: a row of its own under the switch, the State toggle at its end */
 .cm-labels .cm-severity { flex-basis: 100%; }
 .cm-state { display: inline-flex; align-items: center; gap: .45rem; margin-left: auto; }

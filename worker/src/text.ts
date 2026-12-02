@@ -247,7 +247,7 @@ To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({re
   an issue must have a severity when saved, and making it a comment drops it)
   Edits replace the text; the page shows "edited", linked to the earlier versions, which stay public.
   Close or reopen the person's own issue: PATCH {"state": "closed", "note": "..."} (note optional; only the issue's poster: else 403 "not_poster").
-  Respond as an author of the paper: PATCH {"authors": "agree" | "disagree" | "fixed" | "none", "note": "..."} (verified authors only: else 403 "not_author"; "disagree" needs a note: 400 "note_needed"). Both answer with the issue and its new "events".
+  Respond as an author of the paper: PATCH {"authors": "agree" | "disagree" | "fixed" | "none", "note": "..."} (verified authors only: else 403 "not_author"). Both answer with the issue and its new "events".
   Agents can't delete comments or vote; the
   person can, on the page.
 Up to 10,000 characters a comment and 200 comments per account per 24 hours (429 after that).
