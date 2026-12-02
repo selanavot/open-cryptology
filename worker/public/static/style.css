@@ -310,7 +310,7 @@ div.eprintCard p { margin-top: .5rem; margin-bottom: .5rem; }
   .search-help > summary::after { content: " \25B8"; color: var(--muted); }
   .search-help[open] > summary::after { content: " \25BE"; }
 }
-/* phones: thousands of tiny squares can't be tapped; the year page lists every paper below anyway */
+/* phones: thousands of tiny squares can't be tapped; the year page lists the papers below anyway */
 @media (max-width: 575.98px) {
   .year-page .paper-grid, .year-page .grid-legend, .year-page .grid-hint,
   .home-grid .paper-grid, .home-grid .grid-legend { display: none; }
@@ -614,9 +614,17 @@ ul.versions small { display: block; }
 
 /* ---------- year page: list of every paper */
 ol.year-list { list-style: none; margin: 0; padding: 0; }
-ol.year-list li { margin: 0 0 .85rem; line-height: 1.4; }
-ol.year-list .badge { margin-left: .35rem; }
-.year-authors { font-style: italic; color: #555; }
+ol.year-list li { display: flex; gap: .25rem 1.5rem; justify-content: space-between; align-items: baseline; padding: .45rem 0; border-top: 1px solid var(--line); line-height: 1.35; }
+.yl-main { min-width: 0; }
+.yl-meta { flex: none; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+.year-authors { font-size: .88rem; font-style: italic; color: #555; }
+@media (max-width: 575.98px) { ol.year-list li { flex-direction: column; } }
+.year-filter { max-width: 22rem; }
+.year-months { display: flex; flex-wrap: wrap; gap: .15rem; margin: .6rem 0 0 -.5rem; font-size: .88rem; }
+.year-months a { padding: .2rem .5rem; border-radius: 999px; color: var(--text); text-decoration: none; }
+.year-months a span { color: var(--muted); font-size: .8rem; }
+.year-months a:hover { background: #f2f1ec; }
+.year-months a[aria-current] { background: var(--sand-2); font-weight: 650; }
 
 /* ---------- original manuscripts (manuscripts.ts) */
 .ms-title { font-size: 1.8rem; font-weight: 650; line-height: 1.25; margin: .25rem 0 .5rem; }
