@@ -217,7 +217,10 @@ Readers vote comments up and down; "score" is the sum.
   or one comment: ${origin}/api/comments/<id>. Fields: id, url, reply_to, kind ("comment", "issue",
   "question" or "extension"), severity (${severityList()} on issues; null otherwise, and on
   issues from before severities), title (null on replies, and on posts from before titles), author
-  {name, profile_url, uploader}, body, score, created_at, edited_at, and history_url once edited
+  {name, profile_url, uploader}, body, score, created_at, edited_at, version (the version it is about:
+  {stamp, captured_at, url, current} on a paper, {v, created_at, current} on a manuscript; null if
+  unknown; when posting, "version" names an earlier one: a url from "versions", or a number),
+  and history_url once edited
   (every version, newest first: {versions: [{title, kind, severity, body, since, until}]}). A comment its author deleted
   keeps its author and has "deleted": true and no body; one a maintainer removed shows only while
   it has replies, as {id, removed: true}.

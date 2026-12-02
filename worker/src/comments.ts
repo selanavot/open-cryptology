@@ -23,6 +23,12 @@
 // Edits keep the earlier text in comment_revisions, shown publicly at /comments/<id>/history (and
 // /api/comments/<id>/history); deleting the comment erases it too, and maintainers can delete it.
 // A comment's link is /<target>#comment-<id>; /comments/<id> redirects there.
+// Every comment is pinned to the version of the paper it is about (column version: an ePrint copy's
+// stamp, or a manuscript's version number; NULL = unknown, for some comments from before versions).
+// By default that's the version current when it was posted: on an ePrint paper, the PDF we serve,
+// unless it may be outdated (then we can't tell what the writer read, and it stays NULL); a reply
+// takes its parent's. An agent may name an earlier version. Edits keep it. Comments about another
+// version than the current one say so in their header ("on the 2025-03-01 version").
 //
 // Pages are publicly cached, so they render the public view only; the forms and buttons are in
 // the HTML but hidden, and app.js reveals them from the oc_login cookie and /api/me.
@@ -60,6 +66,7 @@ interface Row {
   kind: Kind;
   title: string | null;
   severity: Severity | null; // Issues only
+  version: string | null; // the paper version it is about (PaperVersion.key); null = unknown
   score: number; // up votes minus down votes
 }
 type Person = User & { deleted: boolean };
@@ -72,6 +79,25 @@ export interface Thread {
   people: Map<string, Person>;
   /** Accounts linked as the paper's authors (authors.ts), shown as Author. */
   authors?: Set<string>;
+  versions: Versions;
+}
+
+/** A version of a paper that comments can be about: a stored copy of an ePrint paper (key = its
+ *  stamp) or a version of a manuscript (key = its number). */
+export interface PaperVersion {
+  key: string;
+  date: string; // ISO: when the copy was captured (ePrint) or the version posted (manuscript)
+  path: string | null; // its PDF (ePrint copies; manuscripts serve only their latest file)
+}
+
+/** A page's versions, newest first. `current` is the version readers get by default (null when we
+ *  can't tell which that is); `fresh` says whether it is also ePrint's latest as far as we know, so
+ *  new comments can be pinned to it. */
+export interface Versions {
+  manuscript: boolean;
+  list: PaperVersion[];
+  current: string | null;
+  fresh: boolean;
 }
 
 const ROW_SQL = "SELECT c.*, (SELECT COALESCE(SUM(vote), 0) FROM comment_votes v WHERE v.comment_id = c.id) AS score FROM comments c";
@@ -132,7 +158,47 @@ export async function loadThread(env: Env, target: string): Promise<Thread> {
     rows: r.results,
     people: await publicUsers(env, r.results.map((x) => x.user_id)),
     authors: r.results.length ? await authorIds(env, target) : new Set(),
+    versions: await targetVersions(env, target),
   };
+}
+
+/** The versions of a paper or manuscript. On an ePrint paper the current version is the PDF we
+ *  serve (papers.pdf_key, found among the stored copies by key, else by hash); it is not "fresh"
+ *  while the paper is flagged as possibly outdated (ePrint may have a newer revision we lack). */
+export async function targetVersions(env: Env, target: string): Promise<Versions> {
+  if (MS_TARGET.test(target)) {
+    const r = await env.DB.prepare("SELECT v, created_at FROM manuscript_versions WHERE manuscript_id = ?1 ORDER BY v DESC")
+      .bind(target)
+      .all<{ v: number; created_at: string }>();
+    const list = r.results.map((x) => ({ key: String(x.v), date: x.created_at, path: null }));
+    return { manuscript: true, list, current: list[0]?.key ?? null, fresh: true };
+  }
+  const r = await env.DB.prepare(
+    `SELECT v.stamp, v.captured_at, v.r2_key = p.pdf_key AS by_key, lower(v.sha256) = lower(p.pdf_sha256) AS by_sha, p.pdf_maybe_stale AS stale
+       FROM versions v JOIN papers p ON p.id = v.paper_id WHERE v.paper_id = ?1 ORDER BY v.captured_at DESC, v.id DESC`,
+  )
+    .bind(target)
+    .all<{ stamp: string; captured_at: string; by_key: number; by_sha: number | null; stale: number }>();
+  const rows = r.results;
+  const cur = rows.find((x) => x.by_key) ?? rows.find((x) => x.by_sha);
+  return {
+    manuscript: false,
+    list: rows.map((x) => ({ key: x.stamp, date: x.captured_at, path: `/${target}/versions/${x.stamp}.pdf` })),
+    current: cur?.stamp ?? null,
+    fresh: !!cur && !cur.stale,
+  };
+}
+
+/** The version an API caller named: on an ePrint paper a copy's url (as in the paper's
+ *  "versions") or stamp; on a manuscript its number (2 or "v2"). Null if it isn't one. */
+function findVersion(vs: Versions, given: unknown): string | null {
+  const s = String(given ?? "").trim();
+  const key = vs.manuscript
+    ? /^v?(\d{1,6})$/i.exec(s)?.[1]?.replace(/^0+(?=\d)/, "")
+    : /^\d{8}T\d{6}Z$/.test(s)
+      ? s
+      : vs.list.find((v) => s.replace(/^https?:\/\/[^/]+/, "") === v.path)?.key;
+  return key && vs.list.some((v) => v.key === key) ? key : null;
 }
 
 /** Whether `target` is a page that takes comments, and who uploaded it (manuscripts). */
@@ -160,6 +226,7 @@ const ERRORS = {
   not_found: [404, "No such comment, or no such page."],
   bad_reply: [400, "reply_to must be a visible comment on the same page."],
   bad_kind: [400, 'kind is "comment" (no label), "issue", "question" or "extension"; replies are always comments.'],
+  bad_version: [400, 'version is one of the paper\'s versions: a "url" from the paper\'s "versions" (or its stamp), or a manuscript\'s version number.'],
   title: [400, `A top-level comment needs a title, up to ${MAX_TITLE} characters; replies have none.`],
   severity: [400, `An issue needs a severity: ${severityList()} (see /severity); other kinds and replies have none.`],
   bot_vote: [403, "Only people signed in through the website can vote."],
@@ -201,7 +268,7 @@ async function addComment(
   env: Env,
   user: User,
   target: string,
-  f: { body: string; replyTo: number | null; tokenId?: string; kind?: string; title?: string; severity?: string },
+  f: { body: string; replyTo: number | null; tokenId?: string; kind?: string; title?: string; severity?: string; version?: unknown },
 ): Promise<{ id: number } | Fail> {
   if (user.suspended) return { error: "suspended" };
   const body = checkBody(f.body);
@@ -209,19 +276,26 @@ async function addComment(
   const k = checkKind(f.kind ?? "", f.title ?? "", !!f.replyTo, f.severity ?? "");
   if ("error" in k) return k;
   if (!(await targetInfo(env, target))) return { error: "not_found" };
+  const vs = await targetVersions(env, target);
+  const given = f.version != null && f.version !== "";
+  let version = given ? findVersion(vs, f.version) : vs.fresh ? vs.current : null;
+  if (given && !version) return { error: "bad_version" };
   if (f.replyTo) {
-    const p = await env.DB.prepare("SELECT target, state FROM comments WHERE id = ?1").bind(f.replyTo).first<{ target: string; state: string }>();
+    const p = await env.DB.prepare("SELECT target, state, version FROM comments WHERE id = ?1")
+      .bind(f.replyTo)
+      .first<{ target: string; state: string; version: string | null }>();
     if (!p || p.target !== target || p.state !== "visible") return { error: "bad_reply" };
+    if (!given && p.version != null) version = p.version;
   }
   const now = new Date();
   // The daily limit is checked in the same statement as the insert.
   const r = await env.DB.prepare(
-    `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, title, severity)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?9, ?10, ?11
+    `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, title, severity, version)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?9, ?10, ?11, ?12
       WHERE (SELECT count(*) FROM comments WHERE user_id = ?2 AND created_at > ?7) < ?8
      RETURNING id`,
   )
-    .bind(target, user.id, f.replyTo, body, f.tokenId ?? null, now.toISOString(), new Date(now.getTime() - 86400_000).toISOString(), DAILY, k.kind, k.title, k.severity)
+    .bind(target, user.id, f.replyTo, body, f.tokenId ?? null, now.toISOString(), new Date(now.getTime() - 86400_000).toISOString(), DAILY, k.kind, k.title, k.severity, version)
     .first<{ id: number }>();
   return r ? { id: r.id } : { error: "rate" };
 }
@@ -423,6 +497,17 @@ function postTitle(kind: Kind, severity: string | null, title: string): Html {
   return html`<h3 class="cm-post-title">${kindChip(kind, severity)}<span class="cm-post-text tex">${title}</span></h3>`;
 }
 
+/** "on the 2025-03-01 version" (linked to that copy) or "on v1", when a comment is about another
+ *  version than the current one; a reply says it only where it differs from its parent. */
+function versionNote(t: Thread, c: Row, parent: Row | undefined): Html | "" {
+  const vs = t.versions;
+  if (c.version == null || vs.current == null || c.version === vs.current || (parent && parent.version === c.version)) return "";
+  const v = vs.list.find((x) => x.key === c.version);
+  if (!v) return "";
+  const label = vs.manuscript ? `on v${v.key}` : html`on the <time datetime="${v.date}">${day(v.date)}</time> version`;
+  return html`<span class="cm-dot">·</span>${v.path ? html`<a class="cm-ver" href="${v.path}" rel="nofollow">${label}</a>` : html`<span class="cm-ver">${label}</span>`}`;
+}
+
 function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<number>, depth: number): Html[] {
   const children = (kids.get(c.id) ?? []).filter((x) => keep.has(x.id));
   const nested = depth < MAX_DEPTH;
@@ -459,7 +544,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
     ${line}
   </div>
   <div class="cm-content">
-    <div class="cm-head">${post && !c.title ? kindChip(c.kind, c.severity) : ""}${live ? html`<a class="cm-name" href="/u/${live.id}">${live.displayName}</a>${flairs(t, live)}` : html`<span class="cm-name cm-name-gone">deleted user</span>`}<span class="cm-dot">·</span>${time}${c.edited_at && !deleted ? html`<span class="cm-dot">·</span><a class="cm-edited" href="/comments/${c.id}/history" rel="nofollow" title="${day(c.edited_at)}: see earlier versions">edited</a>` : ""}</div>
+    <div class="cm-head">${post && !c.title ? kindChip(c.kind, c.severity) : ""}${live ? html`<a class="cm-name" href="/u/${live.id}">${live.displayName}</a>${flairs(t, live)}` : html`<span class="cm-name cm-name-gone">deleted user</span>`}<span class="cm-dot">·</span>${time}${c.edited_at && !deleted ? html`<span class="cm-dot">·</span><a class="cm-edited" href="/comments/${c.id}/history" rel="nofollow" title="${day(c.edited_at)}: see earlier versions">edited</a>` : ""}${versionNote(t, c, c.reply_to != null ? t.rows.find((x) => x.id === c.reply_to) : undefined)}</div>
     ${deleted ? html`<div class="cm-body cm-body-gone">Comment deleted</div>` : html`${post && c.title ? postTitle(c.kind, c.severity, c.title) : ""}<div class="cm-body tex">${bodyHtml(c.body)}</div>
     <div class="cm-actions">
       <form class="cm-vote" method="post" action="/comments/${c.id}/vote">
@@ -733,11 +818,23 @@ function personJson(origin: string, p: Person | undefined) {
   return p && !p.deleted ? { name: p.displayName, profile_url: `${origin}/u/${p.id}` } : { name: "deleted user" };
 }
 
+/** The version a comment is about: {stamp, captured_at, url, current} on an ePrint paper,
+ *  {v, created_at, current} on a manuscript; null if unknown. current is null when we can't tell. */
+function versionJson(origin: string, t: Thread, c: Row) {
+  const v = c.version == null ? undefined : t.versions.list.find((x) => x.key === c.version);
+  if (!v) return null;
+  const current = t.versions.current == null ? null : v.key === t.versions.current;
+  return t.versions.manuscript
+    ? { v: Number(v.key), created_at: v.date, current }
+    : { stamp: v.key, captured_at: v.date, url: `${origin}${v.path}`, current };
+}
+
 function commentJson(origin: string, t: Thread, c: Row) {
   const base = { id: c.id, url: `${origin}/${c.target}#comment-${c.id}`, reply_to: c.reply_to, kind: c.kind, severity: c.severity ?? null };
   if (c.state === "hidden") return { ...base, removed: true };
   const p = t.people.get(c.user_id);
-  if (c.state === "deleted") return { ...base, author: { ...personJson(origin, p), uploader: !!p && p.id === t.uploader }, deleted: true, created_at: c.created_at };
+  const version = versionJson(origin, t, c);
+  if (c.state === "deleted") return { ...base, author: { ...personJson(origin, p), uploader: !!p && p.id === t.uploader }, deleted: true, created_at: c.created_at, version };
   return {
     ...base,
     author: { ...personJson(origin, p), uploader: !!p && p.id === t.uploader },
@@ -746,6 +843,7 @@ function commentJson(origin: string, t: Thread, c: Row) {
     score: c.score,
     created_at: c.created_at,
     edited_at: c.edited_at,
+    version,
     ...(c.edited_at ? { history_url: `${origin}/api/comments/${c.id}/history` } : {}),
   };
 }
@@ -799,6 +897,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
       kind: typeof f.kind === "string" ? f.kind : "",
       title: typeof f.title === "string" ? f.title : "",
       severity: typeof f.severity === "string" ? f.severity : "",
+      version: typeof f.version === "string" || typeof f.version === "number" ? f.version : f.version == null ? undefined : "?",
     });
     if ("error" in r) return fail(r);
     const t = await loadThread(env, target);

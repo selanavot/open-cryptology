@@ -445,3 +445,27 @@ CREATE TABLE IF NOT EXISTS author_log (
 CREATE INDEX IF NOT EXISTS author_log_target ON author_log(target, at);
 CREATE INDEX IF NOT EXISTS author_log_user ON author_log(user_id, at);
 CREATE INDEX IF NOT EXISTS author_log_at ON author_log(at);
+
+-- comment versions (2026-12): worker/src/comments.ts. Run on an existing database with:
+--   sed -n '/^-- comment versions/,$p' db/schema.sql
+-- (the ALTER fails with "duplicate column" if run twice; the UPDATEs only fill NULLs).
+-- The version of the paper a comment is about: versions.stamp on an ePrint paper ('20250301T120000Z'),
+-- manuscript_versions.v on a manuscript ('2'). NULL = unknown (shown without a version).
+-- New comments get the version current when posted (on an ePrint paper: the PDF we serve, unless
+-- it may be outdated); replies get their parent's; an agent may name an earlier one. Edits keep it.
+ALTER TABLE comments ADD COLUMN version TEXT;
+-- Existing comments, where it is unambiguous. ePrint: the PDF we serve now, if the paper isn't
+-- flagged outdated and no copy we hold was captured or added after the comment (so the same copy
+-- was the default then, and ePrint's own current PDF hasn't changed since).
+UPDATE comments SET version = (
+    SELECT v.stamp FROM versions v JOIN papers p ON p.id = v.paper_id
+     WHERE v.paper_id = comments.target AND (v.r2_key = p.pdf_key OR lower(v.sha256) = lower(p.pdf_sha256))
+     ORDER BY v.r2_key = p.pdf_key DESC LIMIT 1)
+ WHERE version IS NULL
+   AND target IN (SELECT id FROM papers WHERE pdf_key IS NOT NULL AND pdf_maybe_stale = 0)
+   AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.paper_id = comments.target
+                     AND (v.added_at > comments.created_at OR v.captured_at > comments.created_at));
+-- Manuscripts: the newest version posted before the comment.
+UPDATE comments SET version = (
+    SELECT max(v) FROM manuscript_versions WHERE manuscript_id = comments.target AND created_at <= comments.created_at)
+ WHERE version IS NULL AND target IN (SELECT id FROM manuscripts);
