@@ -49,8 +49,8 @@ test("the web form stores iDs (shown) and emails (never shown)", async () => {
   assert.equal(r.status, 303, await r.clone().text());
   const id = r.headers.get("location")!.slice(1);
   const page = await t.text(`/${id}`);
-  assert.match(page, new RegExp(`Ada Lovelace<a class="orcid-link" href="https://orcid.org/${ADA}"`));
-  assert.match(page, /Claude Fable 5\.2, Bob Babbage<\/div>/);
+  assert.match(page, new RegExp(`Ada Lovelace</a><a class="orcid-link" href="https://orcid.org/${ADA}"`));
+  assert.match(page, new RegExp(`<a href="/${id}/authors/2" rel="nofollow">Claude Fable 5\\.2</a>, <a href="/${id}/authors/3" rel="nofollow">Bob Babbage</a></div>`));
   const j = (await (await t.get(`/api/manuscripts/${id}`)).json()) as Record<string, unknown>;
   assert.deepEqual(j.authors, ["Ada Lovelace", "Claude Fable 5.2", "Bob Babbage"]);
   assert.deepEqual(j.orcids, [ADA, null, null]);
@@ -67,7 +67,7 @@ test("a manuscript without iDs looks as before", async () => {
   const me = await t.person();
   const r = await t.multipart("/submit", webForm([["Ada Lovelace", "", ""]]), me);
   const id = r.headers.get("location")!.slice(1);
-  assert.match(await t.text(`/${id}`), /<div class="ms-authors">Ada Lovelace<\/div>/);
+  assert.match(await t.text(`/${id}`), new RegExp(`<div class="ms-authors"><a href="/${id}/authors/1" rel="nofollow">Ada Lovelace</a></div>`));
   const j = (await (await t.get(`/api/manuscripts/${id}`)).json()) as Record<string, unknown>;
   assert.equal(j.orcids, null);
   assert.equal(t.d1.rows("SELECT * FROM manuscript_author_emails").length, 0);

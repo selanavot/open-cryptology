@@ -153,7 +153,7 @@ test("signing in with ORCID links the papers the record lists, and the page link
 
   const page = await t.text("/2025/542");
   assert.match(page, new RegExp(`<span class="authorName"><a href="/u/${ada.id}">Ada Lovelace</a></span>`));
-  assert.match(page, /<span class="authorName">Bob Babbage<\/span>/);
+  assert.match(page, /<span class="authorName"><a href="\/2025\/542\/authors\/2" rel="nofollow">Bob Babbage<\/a><\/span>/);
   assert.match(page, /href="\/2025\/542\/authors\/claim"[^>]*data-login/);
 
   // The public page says how; the profile lists the papers.
@@ -178,6 +178,36 @@ test("a record whose name isn't among the authors links nothing; ORCID being dow
   orcidDown = true;
   await orcidSignIn(t, ADA);
   assert.equal(links(t).length, 0);
+});
+
+test("every author's name links: linked ones to their profile, the others to a page offering to claim", async () => {
+  const t = await setup();
+  records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
+  const ada = await orcidSignIn(t, ADA);
+  const page = await t.text("/2025/542");
+  assert.match(page, new RegExp(`<a href="/u/${ada.id}">Ada Lovelace</a>`));
+  assert.match(page, /<a href="\/2025\/542\/authors\/2" rel="nofollow">Bob Babbage<\/a>/);
+
+  // Bob's page: not linked yet; "Is this you?" claims as Bob.
+  const bob = await t.get("/2025/542/authors/2");
+  assert.equal(bob.status, 200);
+  const html = await bob.text();
+  assert.match(html, /<h3>Bob Babbage<\/h3>/);
+  assert.match(html, /Not linked to an account on .* yet/);
+  assert.match(html, /href="\/2025\/542\/authors\/claim\?as=1"[^>]*>\s*<strong>Is this you\?<\/strong>/);
+  assert.match(html, /<meta name="robots" content="noindex">/);
+  // Ada's goes to her profile; no such author is a 404.
+  const a1 = await t.get("/2025/542/authors/1");
+  assert.equal(a1.status, 303);
+  assert.equal(a1.headers.get("location"), `/u/${ada.id}`);
+  for (const n of ["0", "3"]) assert.equal((await t.get(`/2025/542/authors/${n}`)).status, 404, n);
+
+  // Signed out, claiming keeps who; signed in, the claim page has Bob picked.
+  const out = await t.get("/2025/542/authors/claim?as=1");
+  assert.equal(out.headers.get("location"), `/account?next=${encodeURIComponent("/2025/542/authors/claim?as=1")}`);
+  const me = await t.person();
+  assert.match(await t.text("/2025/542/authors/claim?as=1", me), /<option value="1" selected>Bob Babbage<\/option>/);
+  assert.doesNotMatch(await t.text("/2025/542/authors/claim?as=7", me), /selected>/);
 });
 
 test("a maintainer re-reads the ORCID records of accounts that signed in before (never read first)", async () => {
