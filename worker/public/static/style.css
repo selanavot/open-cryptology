@@ -973,6 +973,42 @@ a.cm-filter, a.cm-filter:hover { text-decoration: none; }
 .cm-thread[data-show="issue"] > [data-severity="high"] { order: -3; }
 .cm-thread[data-show="issue"] > [data-severity="medium"] { order: -2; }
 .cm-thread[data-show="issue"] > [data-severity="low"] { order: -1; }
+/* then the closed ones, in the same order */
+.cm-thread[data-show="issue"] > [data-state="closed"] { order: 5; }
+.cm-thread[data-show="issue"] > [data-state="closed"][data-severity="critical"] { order: 1; }
+.cm-thread[data-show="issue"] > [data-state="closed"][data-severity="high"] { order: 2; }
+.cm-thread[data-show="issue"] > [data-state="closed"][data-severity="medium"] { order: 3; }
+.cm-thread[data-show="issue"] > [data-state="closed"][data-severity="low"] { order: 4; }
+
+/* an Issue's status (comments.ts): quiet chips after its title, open or closed and the authors'
+   response; the authors' statements take the Author yellow, "fixed" a green */
+.cm-st {
+  display: inline-block; margin-left: .4rem; vertical-align: .12em; padding: .12rem .5rem; border-radius: 999px;
+  font-size: .68rem; font-weight: 650; letter-spacing: .01em; line-height: 1.2; white-space: nowrap;
+  color: var(--muted); box-shadow: inset 0 0 0 1px var(--line);
+}
+.cm-post-title .cm-st + .cm-st { margin-left: .25rem; }
+.cm-head .cm-st { margin-left: 0; vertical-align: 0; }
+.cm-st-open { color: #2f5d3a; box-shadow: inset 0 0 0 1px #bcd7c1; }
+.cm-st-closed { background: var(--sand-2); box-shadow: none; }
+.cm-st-agree, .cm-st-disagree { color: #5c4300; background: #fff1c3; box-shadow: none; }
+.cm-st-fixed { color: #2f5d3a; background: #e6f1e6; box-shadow: none; }
+/* a change to it, in the thread: one line, the note (if any) under it */
+.cm-ev { color: var(--text); }
+.cm-event-bare { padding-top: .45rem; }
+.cm-event-bare > .cm-gutter .avatar-xs { width: 1.35rem; height: 1.35rem; font-size: .5rem; margin-top: .2rem; }
+/* the authors' Respond menu: a check on the current response */
+.cm-menu[open] > summary.cm-act { background: #f2f1ec; color: var(--text); }
+.cm-st-menu .cm-menu-item { display: flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.cm-st-menu .cm-menu-item::before { content: ""; width: .9rem; flex: none; }
+.cm-st-menu .cm-menu-item[aria-checked="true"]::before { content: "\2713"; font-weight: 700; }
+/* the box a change opens: the change above the note */
+.cm-change { display: flex; align-items: center; gap: .4rem; padding: .65rem 1rem 0; }
+.cm-change .cm-st { margin: 0; }
+.cm-change-arrow { color: #b0aea6; font-size: .8rem; }
+/* posting an Issue open or closed: next to the Issue switch */
+.cm-state input:checked + span { color: var(--text); background: var(--sand-2); }
+.cm-labels .cm-severity { margin-left: auto; }
 
 /* votes: up arrow, score, down arrow; the person's own vote is lit (app.js) */
 .cm-vote { display: inline-flex; align-items: center; margin: 0 .3rem 0 .2rem; }

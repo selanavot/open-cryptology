@@ -656,18 +656,23 @@
       var title = form.querySelector(".cm-title-input");
       var sw = form.querySelector('.cm-issue-switch input');
       var kindOf = function () { return sw && sw.checked ? "issue" : "comment"; };
-      // An Issue needs a severity: its row shows (and is sent) only while the Issue switch is on.
+      // An Issue needs a severity, and is posted open or closed: these show (and are sent) only
+      // while the Issue switch is on.
       var sev = form.querySelector(".cm-severity");
+      var st = form.querySelector(".cm-state");
       var syncSeverity = function () {
         if (!sev) return;
-        sev.hidden = kindOf() !== "issue";
-        sev.querySelectorAll("input").forEach(function (x) { x.disabled = sev.hidden; });
+        [sev, st].forEach(function (el) {
+          if (!el) return;
+          el.hidden = kindOf() !== "issue";
+          el.querySelectorAll("input").forEach(function (x) { x.disabled = el.hidden; });
+        });
         sw.parentNode.classList.toggle("is-on", sw.checked);
       };
       var grow = function () {
         box.style.height = "auto";
         box.style.height = box.scrollHeight + 2 + "px";
-        submit.disabled = !box.value.trim() || !!(title && title.required && !title.value.trim()) ||
+        submit.disabled = (box.required && !box.value.trim()) || !!(title && title.required && !title.value.trim()) ||
           !!(sev && !sev.hidden && !sev.querySelector("input:checked"));
       };
       if (title) title.addEventListener("input", grow);
@@ -746,11 +751,12 @@
       }
     }
 
-    // A reply or edit box under a comment, cloned from the template.
-    function openBox(c, kind) {
+    // A reply, edit or status box under a comment, cloned from the template. A status box (from
+    // Close issue, Reopen or Respond: `ctl`) shows the change above an optional note.
+    function openBox(c, kind, ctl) {
       var open = c.querySelector(":scope > .cm-content > .cm-composer");
       if (open) {
-        if (open.getAttribute("data-kind") === kind) { open.querySelector("textarea").focus(); return; }
+        if (open.getAttribute("data-kind") === kind && !ctl) { open.querySelector("textarea").focus(); return; }
         open.querySelector(".cm-cancel").click();
       }
       var form = tpl.content.firstElementChild.cloneNode(true);
@@ -769,6 +775,7 @@
         var first = sec.querySelector(".cm-section > .cm-composer");
         if (c.hasAttribute("data-kind") && first) {
           var ks = first.querySelector(".cm-labels").cloneNode(true);
+          ks.querySelector(".cm-state").remove(); // open or closed: changed with Close issue / Reopen
           ks.querySelector(".cm-issue-switch input").checked = c.getAttribute("data-kind") === "issue";
           ks.querySelectorAll('input[name="severity"]').forEach(function (x) { x.checked = x.value === c.getAttribute("data-severity"); });
           var sl = ks.querySelector(".cm-severity-label");
@@ -782,6 +789,27 @@
         }
         body.hidden = true;
         body.after(form);
+      } else if (kind === "status") {
+        var field = ctl.getAttribute("data-status"), to = ctl.getAttribute("data-to");
+        form.action = "/comments/" + id + "/status";
+        form.querySelector('input[name="reply_to"]').remove();
+        var h = document.createElement("input");
+        h.type = "hidden";
+        h.name = field;
+        h.value = to;
+        form.prepend(h);
+        var change = document.createElement("div");
+        change.className = "cm-change";
+        var was = c.querySelector(':scope > .cm-content .cm-st[data-st="' + field + '"]');
+        if (was) change.append(was.cloneNode(true), Object.assign(document.createElement("span"), { className: "cm-change-arrow", textContent: "\u2192" }));
+        change.append(Object.assign(document.createElement("span"), { className: "cm-st cm-st-" + to, textContent: ctl.getAttribute("data-label") }));
+        form.prepend(change);
+        var why = field === "authors" && to === "disagree";
+        box.required = why;
+        box.placeholder = why ? "Why you disagree" : "Add a note (optional)";
+        box.setAttribute("aria-label", why ? "Why you disagree" : "Add a note");
+        form.querySelector(".cm-submit").textContent = field === "state" ? (to === "closed" ? "Close issue" : "Reopen") : "Respond";
+        c.querySelector(":scope > .cm-content > .cm-actions").after(form);
       } else {
         form.querySelector('input[name="reply_to"]').value = id;
         box.placeholder = "Add a reply";
@@ -803,7 +831,7 @@
     if (sheet) sec.querySelectorAll("[data-share] span").forEach(function (s) { s.textContent = "Share"; });
 
     sec.addEventListener("click", function (e) {
-      var el = e.target.closest("[data-reply], [data-share], [data-edit], .cm-line, .cm-expand");
+      var el = e.target.closest("[data-reply], [data-share], [data-edit], [data-status], .cm-line, .cm-expand");
       if (!el) return;
       var c = el.closest(".cm");
       if (el.matches(".cm-line, .cm-expand")) {
@@ -821,7 +849,8 @@
         e.preventDefault();
         var menu = el.closest("details");
         if (menu) menu.open = false;
-        openBox(c, el.matches("[data-edit]") ? "edit" : "reply");
+        if (el.matches("[data-status]")) openBox(c, "status", el);
+        else openBox(c, el.matches("[data-edit]") ? "edit" : "reply");
       }
     });
     document.addEventListener("click", function (e) {
@@ -841,12 +870,13 @@
       });
     }
 
-    // A link to a comment in a folded thread or one the filter hides: unfold it, show All.
-    window.addEventListener("hashchange", function () {
+    // A link to a comment in a folded thread (closed Issues start folded) or one the filter
+    // hides: unfold it, show All.
+    function reveal(load) {
       var m = /^#(comment-\d+)$/.exec(location.hash);
       var c = m && document.getElementById(m[1]);
       // On a page of a long discussion, a comment on another page: go to its page.
-      if (m && !c && sec.querySelector(".cm-pages")) return location.assign("/comments/" + m[1].slice(8));
+      if (m && !c && !load && sec.querySelector(".cm-pages")) return location.assign("/comments/" + m[1].slice(8));
       if (!c || !sec.contains(c)) return;
       for (var p = c; p && p !== sec; p = p.parentElement) {
         if (!p.classList.contains("is-collapsed")) continue;
@@ -856,7 +886,9 @@
       var all = filters && filters.querySelector('.cm-filter[data-filter=""]');
       if (all && !c.getClientRects().length) all.click();
       c.scrollIntoView({ block: "start" });
-    });
+    }
+    window.addEventListener("hashchange", function () { reveal(false); });
+    reveal(true);
 
     // Votes. The arrows are forms, so they work without this; here they vote in place. Signed
     // out, they open the log-in pop-up.
@@ -905,9 +937,15 @@
       var me = d && d.user;
       if (!me) return;
       var mod = me.role === "maintainer";
+      var author = (sec.getAttribute("data-authors") || "").split(" ").indexOf(me.id) >= 0;
       sec.querySelectorAll(".cm[data-owner]").forEach(function (c) {
         var own = c.getAttribute("data-owner") === me.id;
-        var menu = c.querySelector(":scope > .cm-content > .cm-actions > .cm-menu");
+        // An Issue's status controls: close/reopen for its poster (and maintainers), Respond for authors.
+        c.querySelectorAll(":scope > .cm-content > .cm-actions > [data-st]").forEach(function (it) {
+          it.hidden = !(it.getAttribute("data-st") === "author" ? author : own || mod);
+        });
+        var menu = c.querySelector(":scope > .cm-content > .cm-actions > .cm-menu:not([data-st])");
+        if (!menu) return;
         var any = false;
         menu.querySelectorAll("[data-can]").forEach(function (it) {
           var can = it.getAttribute("data-can");
