@@ -11,7 +11,7 @@ import { bibtex, licenseInfo, originalUrl, versionsUrl, type LicenseInfo } from 
 import { day, json } from "./pages";
 import { ogImage, paperHead, siteOrigin } from "./seo";
 import { commentsSection, loadThread, threadHasTex } from "./comments";
-import { claimCard, linkedPositions } from "./authors";
+import { authorHref, claimCard, linkedPositions } from "./authors";
 
 export const MAX_UPLOAD = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB
 /** Above this, the upload is streamed (no in-memory copy) and sent to review instead of auto-verified. */
@@ -50,7 +50,7 @@ export async function paperPage(
       ${pdfHref ? "The last version we have is kept for reference." : ""}
     </div>`}
     <h3 class="paper-title tex"><a href="${pdfHref ?? orig}">${title}</a></h3>
-    ${authors.map((a, i) => html`<div class="author"><span class="authorName">${linked.has(i) ? html`<a href="/u/${linked.get(i)!}">${a}</a>` : a}</span>${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)}
+    ${authors.map((a, i) => html`<div class="author"><span class="authorName">${linked.has(i) ? html`<a href="${authorHref(id, i, linked)}">${a}</a>` : html`<a href="${authorHref(id, i, linked)}" rel="nofollow">${a}</a>`}</span>${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)}
     ${pdfHref && !outdated ? uploadNotice(url.searchParams.get("upload")) : ""}
     ${(!pdfHref || outdated) && uploadForm(env, p, orig, uploadNotice(url.searchParams.get("upload")))}
     <h5 class="mt-3">Abstract</h5>

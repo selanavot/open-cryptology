@@ -375,6 +375,7 @@ span.authorName { font-style: italic; }
 .author-claim:hover { background: var(--nav); color: var(--text); }
 .author-claim:hover span { color: var(--text); }
 .author-claim + .meta-report { margin-top: .75rem; }
+.authors-page .author-claim { display: inline-block; margin-top: .25rem; }
 .meta-list { list-style: none; margin: 0; padding: 0; }
 .meta-list li + li { margin-top: .2rem; }
 .meta-list small { white-space: nowrap; }

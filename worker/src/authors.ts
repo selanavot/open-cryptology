@@ -3,6 +3,8 @@
 // Which accounts are authors of which papers, how they got there, and the log of all of it.
 //
 //   /<paper>/authors           public: who is linked to the paper's authors, how, and the history
+//   /<paper>/authors/<n>       public: the n-th author (from 1), not linked to an account; "Is this
+//                              you?" (a linked author's goes to their profile)
 //   /<paper>/authors/claim     signed in: "I'm an author" (signed out: log in first). Check your
 //                              ORCID record, or ask the maintainers; remove yourself; say which author
 //   /authors/verify            signed in: your ORCID record, whether it's vouched for, and asking the
@@ -62,9 +64,15 @@ export const CLAIM_LOGIN = "Log in or create an account to claim authorship";
 /** What being an author here gets you: under the log-in heading when claiming. */
 export const CLAIM_NOTE = "As an author, your comments get an Author badge, and soon readers will be able to reach you privately about the paper.";
 
-/** The "Are you an author?" card on paper and manuscript pages (signed out: the log-in pop-up). */
-export const claimCard = (target: string): Html =>
-  html`<a class="author-claim" href="${claimHref(target)}" rel="nofollow" data-login="${CLAIM_LOGIN}" data-login-note="${CLAIM_NOTE}"><strong>Are you an author?</strong> <span>Claim this paper</span></a>`;
+/** The "Are you an author?" card on paper and manuscript pages, or "Is this you?" on an author's
+ *  page (signed out: the log-in pop-up). */
+export const claimCard = (target: string, position: number | null = null): Html =>
+  html`<a class="author-claim" href="${claimHref(target, position)}" rel="nofollow" data-login="${CLAIM_LOGIN}" data-login-note="${CLAIM_NOTE}"><strong>${position === null ? "Are you an author?" : "Is this you?"}</strong> <span>Claim this paper</span></a>`;
+
+/** Where an author's name on a paper or manuscript page goes: their profile, or a page saying
+ *  they aren't linked to an account yet (n counts from 1). */
+export const authorHref = (target: string, position: number, linked: Map<number, string>): string =>
+  linked.has(position) ? `/u/${linked.get(position)!}` : `/${target}/authors/${position + 1}`;
 
 const EPRINT = /^(\d{4})\/(\d{1,6})$/;
 const MANUSCRIPT = /^\d{4}-\d{2}-\d{2}\/\d{1,4}$/;
@@ -763,9 +771,9 @@ async function notifyRequests(env: Env, origin: string): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 // pages
 
-const PATH_RE = /^\/(\d{4}\/\d{1,6}|\d{4}-\d{2}-\d{2}\/\d{1,4})\/authors(\/claim)?\/?$/;
+const PATH_RE = /^\/(\d{4}\/\d{1,6}|\d{4}-\d{2}-\d{2}\/\d{1,4})\/authors(\/claim|\/\d{1,3})?\/?$/;
 export const isAuthorsPath = (path: string): boolean => PATH_RE.test(path) || path === "/review/authors" || path === "/review/authors/act" || path === VERIFY;
-export const claimHref = (target: string) => `/${target}/authors/claim`;
+export const claimHref = (target: string, position: number | null = null) => `/${target}/authors/claim${position === null ? "" : `?as=${position}`}`;
 
 const VIA_TEXT: Record<Via, string> = {
   "orcid-work": "through ORCID",
@@ -835,6 +843,25 @@ async function publicPage(env: Env, t: Target): Promise<Response> {
   });
 }
 
+/** /<paper>/authors/<n>: an author not linked to an account (a linked one goes to their profile). */
+async function authorPage(env: Env, t: Target, position: number): Promise<Response> {
+  const name = t.authors[position];
+  if (name === undefined) return messagePage(env, 404, "No such author", html`<p>${t.id} has ${t.authors.length} authors.</p>`);
+  const linked = await linkedPositions(env, t.id);
+  if (linked.has(position)) return redirect303(`/u/${linked.get(position)!}`);
+  return page(env, {
+    title: `${name} · ${t.id}`,
+    cache: "public, max-age=60",
+    noindex: true,
+    body: html`<div class="authors-page">
+  <h3>${name}</h3>
+  <p>Author of <a href="/${t.id}" class="tex">${t.title}</a>. Not linked to an account on ${env.SITE_NAME} yet.</p>
+  ${claimCard(t.id, position)}
+  <p class="mt-3"><a href="/search?${new URLSearchParams({ q: name }).toString()}" rel="nofollow">Papers listing ${name}</a></p>
+</div>`,
+  });
+}
+
 // --- the claim page
 
 type Notice = { ok?: string; err?: string };
@@ -866,7 +893,7 @@ const unverifiedLine = (st: OrcidStatus) =>
     ? html`Your ORCID record is waiting for the maintainers to verify it. You can comment meanwhile; the Author badge appears once it's verified.`
     : html`Your ORCID record needs verifying: no publisher or university has added any of our papers to it, so we can't tell it's yours.`;
 
-async function claimPage(env: Env, a: Actor, t: Target, notice: Notice): Promise<Response> {
+async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: number | null = null): Promise<Response> {
   const u = a.user;
   const ids = (await env.DB.prepare("SELECT id FROM users WHERE id = ?1 OR merged_into = ?1").bind(u.id).all<{ id: string }>()).results.map((x) => x.id);
   const mine = (
@@ -892,7 +919,7 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice): Promise
     <span class="acct-label">${mine.position !== null ? t.authors[mine.position] : "Which author are you?"}</span>
     <span class="acct-sub">${VIA_TEXT[mine.via]}, ${when(mine.created_at)}</span>
     ${mine.position === null &&
-    html`<form method="post" action="${action}" class="d-flex gap-2 mt-2"><input type="hidden" name="action" value="position">${authorSelect(null)}<button class="btn btn-sm btn-outline-dark">Save</button></form>`}
+    html`<form method="post" action="${action}" class="d-flex gap-2 mt-2"><input type="hidden" name="action" value="position">${authorSelect(as)}<button class="btn btn-sm btn-outline-dark">Save</button></form>`}
   </span>
   <form method="post" action="${action}"><input type="hidden" name="action" value="remove"><button class="btn btn-sm btn-outline-dark">Remove me</button></form>
   </div></div>
@@ -931,7 +958,7 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice): Promise
     ${last?.outcome === "declined" && html`<span class="acct-sub">Declined ${when(last.decided_at!)}.</span>`}
     <form method="post" action="${action}" class="authors-ask mt-2">
       <input type="hidden" name="action" value="request">
-      ${authorSelect(null)}
+      ${authorSelect(as)}
       <textarea class="form-control form-control-sm" name="note" maxlength="${MAX_NOTE}" rows="3" placeholder="Anything that helps (optional)"></textarea>
       <button class="btn btn-sm btn-outline-dark">Send</button>
     </form>`}
@@ -1359,17 +1386,24 @@ export async function handleAuthors(req: Request, env: Env, url: URL): Promise<R
   const t = await loadTarget(env, target);
   if (!t) return messagePage(env, 404, "No such paper", html`<p>There's no paper ${target}.</p>`);
 
-  if (!m[2]) {
+  if (!m[2] || m[2] !== "/claim") {
     if (isPost) return messagePage(env, 405, "Method not allowed", html`<p>Use the page.</p>`, NO_STORE);
-    return publicPage(env, t);
+    return m[2] ? authorPage(env, t, Number(m[2].slice(1)) - 1) : publicPage(env, t);
   }
   const a = await requireUser(env, req);
   if (isAuthFailure(a)) {
-    if (a.code === "signin") return redirect303(`/account?next=${encodeURIComponent(claimHref(target))}`);
+    if (a.code === "signin") return redirect303(`/account?next=${encodeURIComponent(claimHref(target, asOf(url, t)))}`);
     return messagePage(env, 403, "Rejected", html`<p>Cross-site requests aren't accepted.</p>`, NO_STORE);
   }
   if (a.user.suspended) return messagePage(env, 403, "Account suspended", html`<p>Your account is suspended.</p>`, NO_STORE);
   if (a.user.botBio !== null) return messagePage(env, 403, "Bots can't be authors", html`<p>Bot accounts can't claim authorship.</p>`, NO_STORE);
   if (isPost) return claimPost(env, req, url, a, t);
-  return claimPage(env, a, t, NOTICES[url.searchParams.get("n") ?? ""] ?? {});
+  return claimPage(env, a, t, NOTICES[url.searchParams.get("n") ?? ""] ?? {}, asOf(url, t));
+}
+
+/** The author the claim came from (?as=, from their author page), if it is one of the paper's. */
+function asOf(url: URL, t: Target): number | null {
+  const s = url.searchParams.get("as");
+  const n = s !== null && /^\d{1,3}$/.test(s) ? Number(s) : -1;
+  return n >= 0 && n < t.authors.length ? n : null;
 }

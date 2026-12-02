@@ -16,7 +16,7 @@ import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, commentsSection, loadThread } from "./comments";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
-import { claimCard, linkedPositions, papersOf, syncManuscript, type PaperOf } from "./authors";
+import { authorHref, claimCard, linkedPositions, papersOf, syncManuscript, type PaperOf } from "./authors";
 
 export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf)?\/?$/;
 const BOT_AVATAR_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
@@ -272,7 +272,7 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
     <h4>Original manuscript ${m.id}</h4>
     ${withdrawnNotice(m)}
     <h3 class="paper-title tex"><a href="${fileHref}">${v.title}</a></h3>
-    <div class="ms-authors">${authors.map((a, i) => html`${i ? ", " : ""}${linked.has(i) ? html`<a href="/u/${linked.get(i)!}">${a}</a>` : a}${orcids[i] && orcidLink(orcids[i]!)}`)}</div>
+    <div class="ms-authors">${authors.map((a, i) => html`${i ? ", " : ""}${linked.has(i) ? html`<a href="${authorHref(m.id, i, linked)}">${a}</a>` : html`<a href="${authorHref(m.id, i, linked)}" rel="nofollow">${a}</a>`}${orcids[i] && orcidLink(orcids[i]!)}`)}</div>
     ${up && !up.deleted ? html`<div class="ms-uploader">Uploaded by ${person(up)}</div>` : html`<div class="ms-uploader">Uploaded by a deleted account</div>`}
     <h5 class="mt-3">Abstract</h5>
     <p class="paper-abstract tex">${v.abstract}</p>
