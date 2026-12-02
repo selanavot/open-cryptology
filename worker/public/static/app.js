@@ -801,15 +801,10 @@
     }
 
     // An Issue's toggle asks first, in a small pop-up under it: the change, that everyone sees it
-    // (it adds a line to the thread), Cancel or do it. Reasons go in replies. The authors' current
-    // response, clicked again, withdraws it; the current state does nothing.
+    // (it adds a line to the thread), Cancel or do it. Reasons go in replies.
     var CONFIRM = {
-      "state:closed": ["Close this issue?", "Close issue"],
-      "state:open": ["Reopen this issue?", "Reopen"],
-      "authors:agree": ["Say the authors agree?", "Agree"],
-      "authors:disagree": ["Say the authors disagree?", "Disagree"],
-      "authors:fixed": ["Mark this fixed?", "Mark fixed"],
-      "authors:none": ["Withdraw the authors\u2019 response?", "Withdraw"],
+      closed: ["Close this issue?", "Close issue"],
+      open: ["Reopen this issue?", "Reopen"],
     };
     function closeConfirm() {
       sec.querySelectorAll(".cm-confirm").forEach(function (f) { f.remove(); });
@@ -817,9 +812,8 @@
     }
     function confirmStatus(c, el) {
       closeConfirm();
-      var field = el.getAttribute("data-status");
-      var to = el.getAttribute("aria-pressed") === "true" ? "none" : el.getAttribute("data-to");
-      var t = CONFIRM[field + ":" + to];
+      var to = el.getAttribute("data-to");
+      var t = CONFIRM[to];
       if (!t) return;
       var f = document.createElement("form");
       f.className = "cm-confirm";
@@ -830,7 +824,7 @@
       f.innerHTML = '<input type="hidden"><p class="cm-confirm-q"></p><p class="cm-confirm-note">Everyone will see this change in the thread.</p>' +
         '<div class="cm-confirm-bar"><button type="button" class="cm-cancel">Cancel</button><button type="submit" class="cm-submit"></button></div>';
       var h = f.querySelector("input");
-      h.name = field;
+      h.name = "state";
       h.value = to;
       f.querySelector(".cm-confirm-q").textContent = t[0];
       f.querySelector(".cm-submit").textContent = t[1];
@@ -865,7 +859,7 @@
         var menu = el.closest("details");
         if (menu) menu.open = false;
         if (el.matches("[data-status]")) {
-          if (!(el.getAttribute("aria-pressed") === "true" && el.getAttribute("data-status") === "state")) confirmStatus(c, el);
+          if (el.getAttribute("aria-pressed") !== "true") confirmStatus(c, el);
         } else openBox(c, el.matches("[data-edit]") ? "edit" : "reply");
       }
     });
@@ -954,13 +948,11 @@
       var me = d && d.user;
       if (!me) return;
       var mod = me.role === "maintainer";
-      var author = (sec.getAttribute("data-authors") || "").split(" ").indexOf(me.id) >= 0;
       sec.querySelectorAll(".cm[data-owner]").forEach(function (c) {
         var own = c.getAttribute("data-owner") === me.id;
-        // An Issue's toggles, in place of their words: the state for its poster (and maintainers),
-        // the response for the paper's authors.
+        // An Issue's toggle, in place of its state: for its poster (and maintainers).
         c.querySelectorAll(":scope > .cm-content > .cm-issue-line > [data-ctl]").forEach(function (it) {
-          var can = it.getAttribute("data-ctl") === "author" ? author : own || mod;
+          var can = own || mod;
           it.hidden = !can;
           it.previousElementSibling.hidden = can;
         });

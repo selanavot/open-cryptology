@@ -10,13 +10,11 @@
 // meaning in severity.ts, explained on /severity), required whenever one is posted or saved; plain
 // comments and replies have none. Location and the like are for the text, not fields. Threads from before
 // titles (2026-11) have none, and Issues from before severities have none until edited.
-// An Issue is open or closed (issue_state), and has the authors' response (authors_response: none,
-// agree, disagree or fixed). Its poster (and maintainers) open and close it, possibly posting it
-// closed already (a problem a later version fixed); only the paper's verified authors (authors.ts)
-// respond. Nothing else changes them: not new versions, not edits.
-// Each change is an event reply in the Issue's thread (column event, the note as its body), pinned
-// to the current version, shown as one line ("@alice Author disagrees"); deleting one erases the
-// note but keeps the line.
+// An Issue is open or closed (issue_state). Its poster (and maintainers) open and close it, possibly
+// posting it closed already (a problem a later version fixed); nothing else changes it: not new
+// versions, not edits. Each change is an event reply in the Issue's thread (column event, the note
+// as its body), pinned to the current version, shown as one line ("@alice closed this"); deleting
+// one erases the note but keeps the line. Agreeing or disagreeing is for replies.
 // Every comment has up and down votes; pages show the sum, never who voted.
 //
 // Who may do what (checked here; the page only hides controls):
@@ -27,7 +25,6 @@
 //   vote                anyone logged in; people only, not agents
 //   report a comment    anyone logged in (moderation.ts, /report)
 //   close/reopen Issue  its poster, or their agent; maintainers
-//   authors' response   the paper's verified authors, or their agents
 // A suspended account (moderation.ts) can't post, edit or vote; it can still delete its own.
 // Edits keep the earlier text in comment_revisions, shown publicly at /comments/<id>/history (and
 // /api/comments/<id>/history); deleting the comment erases it too, and maintainers can delete it.
@@ -71,8 +68,6 @@ type Kind = (typeof KINDS)[number];
 const KIND_LABEL: Record<Kind, string> = { comment: "Comment", issue: "Issue" };
 const ISSUE_STATES = ["open", "closed"] as const;
 type IssueState = (typeof ISSUE_STATES)[number];
-const RESPONSES = ["agree", "disagree", "fixed"] as const;
-type Response_ = (typeof RESPONSES)[number];
 const MS_TARGET = /^\d{4}-\d{2}-\d{2}\/\d+$/;
 
 interface Row {
@@ -90,8 +85,7 @@ interface Row {
   version: string | null; // the paper version it is about (PaperVersion.key); null = unknown
   score: number; // up votes minus down votes
   issue_state: IssueState; // Issues only
-  authors_response: Response_ | null; // Issues only; null = no response
-  event: string | null; // event replies: what changed ("state:closed", "authors:agree", ...)
+  event: string | null; // event replies: what changed ("state:closed" or "state:open")
 }
 type Person = User & { deleted: boolean };
 
@@ -267,10 +261,8 @@ const ERRORS = {
   removed: [409, "That comment was deleted or hidden."],
   suspended: [403, "This account is suspended."],
   bad_state: [400, 'state is "open" or "closed", and only Issues have one.'],
-  bad_response: [400, 'authors is "agree", "disagree", "fixed" or "none".'],
-  not_issue: [400, "Only an Issue has a state and an authors' response."],
+  not_issue: [400, "Only an Issue has a state."],
   not_poster: [403, "Only the Issue's poster can close or reopen it."],
-  not_author: [403, "Only the paper's verified authors can respond to an Issue."],
   unchanged: [409, "That's its status already."],
 } as const;
 
@@ -389,52 +381,36 @@ export async function editComment(
   return null;
 }
 
-/** Close or reopen an Issue (`state`: its poster, or a maintainer) and set the authors' response
- *  (`authors`: "agree", "disagree", "fixed", or "none"/"" to clear it; the paper's verified authors).
- *  Each change becomes an event reply under the Issue, pinned to the current version; the note
- *  goes on the last one. Returns the event replies' ids. */
-export async function setIssueStatus(
+/** Close or reopen an Issue (its poster, or a maintainer). The change becomes an event reply under
+ *  the Issue, pinned to the current version, with the note (if any) as its text. Returns its id. */
+export async function setIssueState(
   env: Env,
   user: User,
   c: Row & { owner: string },
-  f: { state?: string; authors?: string | null; note?: string; tokenId?: string },
-): Promise<{ ids: number[] } | Fail> {
+  f: { state: string; note?: string; tokenId?: string },
+): Promise<{ id: number } | Fail> {
   if (user.suspended) return { error: "suspended" };
   if (c.state !== "visible") return { error: "removed" };
   if (c.reply_to != null || c.kind !== "issue") return { error: "not_issue" };
-  const changes: { event: string; set: "issue_state" | "authors_response"; value: string | null }[] = [];
-  if (f.state !== undefined) {
-    const st = f.state.trim().toLowerCase();
-    if (!ISSUE_STATES.includes(st as IssueState)) return { error: "bad_state" };
-    if (c.owner !== user.id && user.role !== "maintainer") return { error: "not_poster" };
-    if (st !== c.issue_state) changes.push({ event: `state:${st}`, set: "issue_state", value: st });
-  }
-  if (f.authors !== undefined) {
-    const a = (f.authors ?? "").trim().toLowerCase();
-    if (a && a !== "none" && !RESPONSES.includes(a as Response_)) return { error: "bad_response" };
-    if (!(await authorIds(env, c.target)).has(user.id)) return { error: "not_author" };
-    const value = a && a !== "none" ? a : null;
-    if (value !== c.authors_response) changes.push({ event: `authors:${value ?? "none"}`, set: "authors_response", value });
-  }
+  const st = f.state.trim().toLowerCase();
+  if (!ISSUE_STATES.includes(st as IssueState)) return { error: "bad_state" };
+  if (c.owner !== user.id && user.role !== "maintainer") return { error: "not_poster" };
   const note = cleanBody(f.note ?? "");
   if (note.length > MAX_BODY) return { error: "too_long" };
-  if (!changes.length) return { error: "unchanged" };
+  if (st === c.issue_state) return { error: "unchanged" };
   const now = new Date();
   const today = await env.DB.prepare("SELECT count(*) AS n FROM comments WHERE user_id = ?1 AND created_at > ?2")
     .bind(user.id, new Date(now.getTime() - 86400_000).toISOString())
     .first<{ n: number }>();
-  if ((today?.n ?? 0) + changes.length > DAILY) return { error: "rate" };
+  if ((today?.n ?? 0) >= DAILY) return { error: "rate" };
   const vs = await targetVersions(env, c.target);
-  const version = vs.fresh ? vs.current : c.version;
   const out = await env.DB.batch([
-    ...changes.map((x) => env.DB.prepare(`UPDATE comments SET ${x.set} = ?2 WHERE id = ?1`).bind(c.id, x.value)),
-    ...changes.map((x, i) =>
-      env.DB.prepare(
-        `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, version, event) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'comment', ?7, ?8) RETURNING id`,
-      ).bind(c.target, user.id, c.id, i === changes.length - 1 ? note : "", f.tokenId ?? null, now.toISOString(), version, x.event),
-    ),
+    env.DB.prepare("UPDATE comments SET issue_state = ?2 WHERE id = ?1").bind(c.id, st),
+    env.DB.prepare(
+      `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, version, event) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'comment', ?7, ?8) RETURNING id`,
+    ).bind(c.target, user.id, c.id, note, f.tokenId ?? null, now.toISOString(), vs.fresh ? vs.current : c.version, `state:${st}`),
   ]);
-  return { ids: out.slice(changes.length).map((r) => (r.results as { id: number }[])[0].id) };
+  return { id: (out[1].results as { id: number }[])[0].id };
 }
 
 /** Set (1, -1) or clear (0) the person's vote on a comment; sending the vote they already have
@@ -624,40 +600,25 @@ function issueChip(severity: string | null): Html {
 }
 
 const STATE_LABEL: Record<IssueState, string> = { open: "Open", closed: "Closed" };
-const RESPONSE_SHORT: Record<Response_, string> = { agree: "Agree", disagree: "Disagree", fixed: "Fixed" };
-const RESPONSE_LABEL: Record<Response_ | "none", string> = {
-  none: "No response from the authors",
-  agree: "Authors agree",
-  disagree: "Authors disagree",
-  fixed: "Authors: fixed",
-};
-/** An event reply's line, after the person: "@alice Author disagrees". */
+/** An event reply's line, after the person: "@alice closed this". */
 const EVENT_TEXT: Record<string, string> = {
   "state:closed": "closed this",
   "state:open": "reopened this",
-  "authors:agree": "agrees",
-  "authors:disagree": "disagrees",
-  "authors:fixed": "marked this fixed",
-  "authors:none": "withdrew the authors’ response",
 };
 
-/** An Issue's line under its title, in words: "High issue · Open · Authors disagree". The
- *  severity links to what the level means; the history page shows it alone. Next to each word is
- *  its toggle, hidden: app.js shows it (and hides the word) to who can change it, the state to the
- *  poster and maintainers, the response to the paper's authors. A click asks first (app.js). */
-function issueLine(severity: string | null, c?: Pick<Row, "issue_state" | "authors_response">): Html {
+/** An Issue's line under its title, in words: "High issue · Open". The severity links to what the
+ *  level means; the history page shows it alone. Next to the state is its toggle, hidden: app.js
+ *  shows it (and hides the word) to the poster and maintainers. A click asks first (app.js). */
+function issueLine(severity: string | null, c?: Pick<Row, "issue_state">): Html {
   const l = severityLevel(severity);
   const sev = l
     ? html`<a class="cm-sev-word cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${l.label} issue</a>`
     : html`<span class="cm-sev-word">${KIND_LABEL.issue}</span>`;
   if (!c) return html`<div class="cm-issue-line">${sev}</div>`;
   const st = c.issue_state === "closed" ? "closed" : "open";
-  const a = c.authors_response ?? "none";
-  const seg = (field: string, label: string, opts: [string, string, string][], on: string) =>
-    html`<span class="cm-seg cm-st-seg" role="group" aria-label="${label}">${opts.map(
-      ([to, text, word]) => html`<button type="button" class="cm-st-${to}" data-status="${field}" data-to="${to}" data-label="${word}" aria-pressed="${to === on ? "true" : "false"}">${text}</button>`,
-    )}</span>`;
-  return html`<div class="cm-issue-line">${sev}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}" data-st="state">${STATE_LABEL[st]}</span><span class="cm-st-ctl" data-ctl="poster" hidden>${seg("state", "State", ISSUE_STATES.map((x) => [x, STATE_LABEL[x], STATE_LABEL[x]]), st)}</span><span class="cm-dot">·</span><span class="cm-st cm-st-${a}" data-st="authors">${RESPONSE_LABEL[a] ?? a}</span><span class="cm-st-ctl" data-ctl="author" hidden><span class="cm-st-ctl-label">Authors</span>${seg("authors", "The authors’ response", RESPONSES.map((x) => [x, RESPONSE_SHORT[x], RESPONSE_LABEL[x]]), a)}</span></div>`;
+  return html`<div class="cm-issue-line">${sev}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}" data-st="state">${STATE_LABEL[st]}</span><span class="cm-st-ctl" data-ctl="poster" hidden><span class="cm-seg cm-st-seg" role="group" aria-label="State">${ISSUE_STATES.map(
+    (x) => html`<button type="button" class="cm-st-${x}" data-status="state" data-to="${x}" aria-pressed="${x === st ? "true" : "false"}">${STATE_LABEL[x]}</button>`,
+  )}</span></span></div>`;
 }
 
 /** A post's title: the header line says who, the title what (an Issue's line under it).
@@ -869,10 +830,8 @@ const PAGE_ERRORS: Record<string, string> = {
   maintainers: "You can’t do that.",
   suspended: "Your account is suspended.",
   bad_state: "Couldn’t do that. Try again.",
-  bad_response: "Couldn’t do that. Try again.",
   not_issue: "Couldn’t do that. Try again.",
   not_poster: "You can’t do that.",
-  not_author: "You can’t do that.",
   unchanged: "Nothing changed.",
 };
 
@@ -929,8 +888,7 @@ export function commentsSection(t: Thread, url: URL): Html {
       : solo
         ? html`<nav class="cm-pages" aria-label="Discussion pages"><a href="${base}${placeOf(tr, solo.id)}#comment-${solo.id}">All posts</a></nav>`
         : "";
-  // The paper's linked authors, so app.js can show them the Respond control (who they are is public: Author badges).
-  return html`<section id="comments" class="cm-section" data-target="${t.target}" data-login-heading="${LOGIN_HEADING}"${issues ? html` data-authors="${[...(t.authors ?? [])].join(" ")}"` : ""}>
+  return html`<section id="comments" class="cm-section" data-target="${t.target}" data-login-heading="${LOGIN_HEADING}">
   <h2 class="cm-title">Discussion${count ? html` <span class="cm-count">${count}</span>` : ""}</h2>
   ${error && html`<div class="cm-error" role="alert">${error}</div>`}
   ${composer(`/${t.target}/comments`, { submit: "Post", id: "comment-new" })}
@@ -1042,12 +1000,8 @@ async function form(req: Request, env: Env, path: string): Promise<Response> {
   }
   const action = am![2];
   if (action === "status") {
-    const r = await setIssueStatus(env, a.user, c!, {
-      state: f.has("state") ? field("state") : undefined,
-      authors: f.has("authors") ? field("authors") : undefined,
-      note: field("body"),
-    });
-    return "error" in r ? back(env, target, r.error, c!.id) : back(env, target, "status", r.ids.at(-1));
+    const r = await setIssueState(env, a.user, c!, { state: field("state"), note: field("body") });
+    return "error" in r ? back(env, target, r.error, c!.id) : back(env, target, "status", r.id);
   }
   if (action === "vote") {
     const v = await voteComment(env, a.user, c!, Number(field("vote")), true);
@@ -1205,7 +1159,6 @@ function commentJson(origin: string, t: Thread, c: Row) {
     kind: c.kind,
     severity: c.severity ?? null,
     state: issue ? c.issue_state : null,
-    authors: issue ? c.authors_response : null,
     ...(c.event ? { event: c.event } : {}),
   };
   if (c.state === "hidden") return { ...base, removed: true };
@@ -1302,12 +1255,12 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   if (who instanceof Response) return who;
   const f = await readFields(req);
   const edit = f.body !== undefined || f.title !== undefined || f.kind !== undefined || f.severity !== undefined;
-  const status = f.state !== undefined || f.authors !== undefined;
+  const status = f.state !== undefined;
   if (!edit && !status)
     return err(
       400,
       "nothing_to_do",
-      'Send {"body": "..."} with the new text ("title", "kind" and "severity" retitle, relabel and rerate a top-level comment), or an Issue\'s new "state" or "authors" with an optional "note".',
+      'Send {"body": "..."} with the new text ("title", "kind" and "severity" retitle, relabel and rerate a top-level comment), or an Issue\'s new "state" with an optional "note".',
     );
   if (edit) {
     const r = await editComment(
@@ -1323,15 +1276,13 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   }
   let events: number[] = [];
   if (status) {
-    const str = (v: unknown) => (typeof v === "string" ? v : v === null ? null : "?");
-    const r = await setIssueStatus(env, who.user, edit ? ((await getComment(env, id)) ?? c) : c, {
-      state: f.state === undefined ? undefined : (str(f.state) ?? "?"),
-      authors: f.authors === undefined ? undefined : str(f.authors),
+    const r = await setIssueState(env, who.user, edit ? ((await getComment(env, id)) ?? c) : c, {
+      state: typeof f.state === "string" ? f.state : "?",
       note: typeof f.note === "string" ? f.note : "",
       tokenId: who.token.id,
     });
     if ("error" in r) return fail(r);
-    events = r.ids;
+    events = [r.id];
   }
   const t = await loadThread(env, c.target);
   const one = (x: number) => commentJson(origin, t, t.rows.find((y) => y.id === x)!);
