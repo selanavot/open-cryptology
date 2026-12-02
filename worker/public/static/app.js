@@ -951,9 +951,10 @@
       var author = (sec.getAttribute("data-authors") || "").split(" ").indexOf(me.id) >= 0;
       sec.querySelectorAll(".cm[data-owner]").forEach(function (c) {
         var own = c.getAttribute("data-owner") === me.id;
-        // An Issue's toggle, in place of its state: for its poster, the paper's authors and maintainers.
+        // An Issue's toggle, in place of its state: for its poster, the paper's authors and maintainers;
+        // not for the poster once an author closed it.
         c.querySelectorAll(":scope > .cm-content > .cm-issue-line > [data-ctl]").forEach(function (it) {
-          var can = own || author || mod;
+          var can = author || mod || (own && !it.hasAttribute("data-author-closed"));
           it.hidden = !can;
           it.previousElementSibling.hidden = can;
         });

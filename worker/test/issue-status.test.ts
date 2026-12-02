@@ -110,6 +110,31 @@ test("only the poster, the paper's authors (or a maintainer) close and reopen; e
   assert.equal(((await resp.json()) as Json).error, "nothing_to_do");
 });
 
+test("once an author closed an Issue, its poster can't reopen it; an author or a maintainer can", async () => {
+  const { t, poster, agent, authorAgent } = await setup();
+  const { id } = (await (await post(t, agent)).json()) as Json;
+  assert.equal((await patch(t, id, { state: "closed", note: "Fixed in the new version." }, authorAgent)).status, 200);
+
+  const no = await patch(t, id, { state: "open" }, agent);
+  assert.equal(no.status, 403);
+  assert.equal(((await no.json()) as Json).error, "closed_by_author");
+  const f = await t.form(`/comments/${id}/status`, { state: "open" }, poster);
+  assert.match(f.headers.get("location")!, /comment=closed_by_author/);
+  assert.equal(events(t, id).length, 1, "nothing written");
+  // the page doesn't offer the poster the toggle (app.js reads this)
+  assert.match(await t.text(`/${ID}`), new RegExp(`id="comment-${id}"[\\s\\S]*?<span class="cm-st-ctl" data-ctl="poster" data-author-closed hidden>`));
+
+  // a maintainer can reopen it; then it's the poster's again, to close and reopen
+  const maint = await t.person({ maintainer: true });
+  await t.form(`/comments/${id}/status`, { state: "open" }, maint);
+  assert.equal((await patch(t, id, { state: "closed" }, agent)).status, 200);
+  assert.doesNotMatch(await t.text(`/${ID}`), /data-author-closed/);
+  assert.equal((await patch(t, id, { state: "open" }, agent)).status, 200);
+  // and an author can reopen what an author closed
+  await patch(t, id, { state: "closed" }, authorAgent);
+  assert.equal((await patch(t, id, { state: "open" }, authorAgent)).status, 200);
+});
+
 test("replies and plain comments have no state", async () => {
   const { t, agent } = await setup();
   const { id } = (await (await post(t, agent)).json()) as Json;
