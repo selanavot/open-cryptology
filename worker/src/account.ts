@@ -33,7 +33,7 @@ import {
   setCustomName,
 } from "./auth";
 import { loginButtons, PROVIDER_ICON, PROVIDERS, providerHref } from "./login";
-import { orcidStatusOf, papersOf, pendingRequestsOf } from "./authors";
+import { CLAIM_LOGIN, CLAIM_NOTE, orcidStatusOf, papersOf, pendingRequestsOf } from "./authors";
 
 export const isAccountPath = (path: string): boolean => path === "/account" || path === "/account/merge";
 
@@ -84,11 +84,14 @@ function settingsPage(env: Env, title: string, body: Html, status = 200): Respon
 function logInPage(env: Env, url: URL): Response {
   const next = safeNext(url.searchParams.get("next") ?? "/account");
   const buttons = loginButtons(env, next);
+  // On the way to claiming authorship: say so, and what it gets you.
+  const claiming = /^\/[\w/-]+\/authors\/claim$|^\/authors\/verify$/.test(next.split("?")[0]);
   return settingsPage(
     env,
     "Log in",
     html`<section class="settings-card settings-login">
-  <h1 class="settings-title">Log in or create an account</h1>
+  <h1 class="settings-title">${claiming ? CLAIM_LOGIN : "Log in or create an account"}</h1>
+  ${claiming && html`<p class="settings-hint">${CLAIM_NOTE}</p>`}
   ${buttons
     ? html`${buttons}
   ${devLogin(env) && html`<p class="settings-hint">Local test server: unconfigured providers use made-up accounts.</p>`}`

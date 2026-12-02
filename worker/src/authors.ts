@@ -58,6 +58,12 @@ const CHECKS_HOURLY = 20; // ORCID checks per account per hour
 const EMAIL_EVERY = 15 * 60_000;
 const LAST_EMAIL_KEY = "author_requests_email_sent_at";
 export const CLAIM_LOGIN = "Log in or create an account to claim authorship";
+/** What being an author here gets you: under the log-in heading when claiming. */
+export const CLAIM_NOTE = "As an author, your comments get an Author badge, and soon readers will be able to reach you privately about the paper.";
+
+/** The "Are you an author?" card on paper and manuscript pages (signed out: the log-in pop-up). */
+export const claimCard = (target: string): Html =>
+  html`<a class="author-claim" href="${claimHref(target)}" rel="nofollow" data-login="${CLAIM_LOGIN}" data-login-note="${CLAIM_NOTE}"><strong>Are you an author?</strong> <span>Claim this paper</span></a>`;
 
 const EPRINT = /^(\d{4})\/(\d{1,6})$/;
 const MANUSCRIPT = /^\d{4}-\d{2}-\d{2}\/\d{1,4}$/;

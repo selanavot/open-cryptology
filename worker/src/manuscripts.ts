@@ -16,7 +16,7 @@ import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, commentsSection, loadThread } from "./comments";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
-import { CLAIM_LOGIN, claimHref, linkedPositions, papersOf, syncManuscript, type PaperOf } from "./authors";
+import { claimCard, linkedPositions, papersOf, syncManuscript, type PaperOf } from "./authors";
 
 export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf)?\/?$/;
 const BOT_AVATAR_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
@@ -287,7 +287,8 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
       <dt>Versions</dt>
       <dd>${metaList(versions.map((x) => html`v${x.v} <small class="text-muted">${dateLong(x.created_at)}</small>`))}</dd>
     </dl>
-    <a class="report-link" href="${claimHref(m.id)}" rel="nofollow" data-login="${CLAIM_LOGIN}">I'm an author</a> · <a class="report-link" href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>
+    ${claimCard(m.id)}
+    <a class="report-link" href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>
   </div>
 </div>
 ${commentsSection(thread, url)}`;

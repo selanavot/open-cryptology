@@ -219,6 +219,7 @@
   //   <a href="/account?next=/manuscripts/12" data-login="Log in or create an account to comment">…</a>
   //
   // - data-login is the pop-up's heading; leave it empty for "Log in or create an account".
+  //   data-login-note, if set, is a line under the heading (e.g. what claiming authorship gets you).
   // - After logging in (which creates the account the first time) the person lands back on the
   //   link's ?next=, or on the current page when there is none (or the element isn't a link).
   //   A link to another page of ours (e.g. Report, /report?comment=12) lands on that page instead.
@@ -232,13 +233,18 @@
     var dlg = document.getElementById("login-dialog");
     if (!dlg || typeof dlg.showModal !== "function") return;
     var title = document.getElementById("login-dialog-title");
+    var note = document.getElementById("login-dialog-note");
     var DEFAULT_TITLE = title.textContent;
     var here = function () { return location.pathname + location.search + location.hash; };
     var returnTo = null;
 
-    function open(heading, next) {
+    function open(heading, next, line) {
       if (dlg.open) return true;
       title.textContent = (heading || "").trim() || DEFAULT_TITLE;
+      if (note) {
+        note.textContent = (line || "").trim();
+        note.hidden = !note.textContent;
+      }
       dlg.querySelectorAll(".login-buttons a").forEach(function (a) {
         var u = new URL(a.getAttribute("href"), location.origin);
         u.searchParams.set("next", next || here());
@@ -260,7 +266,7 @@
         if (u.origin === location.origin) next = u.pathname === "/account" ? u.searchParams.get("next") : u.pathname + u.search;
       }
       ev.preventDefault();
-      open(el.getAttribute("data-login"), next);
+      open(el.getAttribute("data-login"), next, el.getAttribute("data-login-note"));
     });
 
     dlg.querySelector("[data-login-close]").addEventListener("click", function () { dlg.close(); });

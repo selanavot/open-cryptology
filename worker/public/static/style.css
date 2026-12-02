@@ -367,6 +367,14 @@ span.authorName { font-style: italic; }
 .meta-rows dt { font-weight: 600; }
 .meta-rows dd { margin: 0; }
 .meta-report { margin: 1.25rem 0 0; font-size: .875rem; }
+/* "Are you an author? Claim this paper": an invitation, in the site's yellow. */
+.author-claim { display: block; margin: 1.25rem 0 0; padding: .6rem .85rem; border: 1px solid var(--nav); border-radius: .5rem;
+  background: #fff8e0; color: var(--text); font-size: .9rem; line-height: 1.35; text-decoration: none; }
+.author-claim strong { display: block; font-weight: 600; }
+.author-claim span { color: var(--link); }
+.author-claim:hover { background: var(--nav); color: var(--text); }
+.author-claim:hover span { color: var(--text); }
+.author-claim + .meta-report { margin-top: .75rem; }
 .meta-list { list-style: none; margin: 0; padding: 0; }
 .meta-list li + li { margin-top: .2rem; }
 .meta-list small { white-space: nowrap; }

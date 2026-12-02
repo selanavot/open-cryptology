@@ -11,7 +11,7 @@ import { bibtex, licenseInfo, originalUrl, versionsUrl, type LicenseInfo } from 
 import { day, json } from "./pages";
 import { ogImage, paperHead, siteOrigin } from "./seo";
 import { commentsSection, loadThread, threadHasTex } from "./comments";
-import { CLAIM_LOGIN, claimHref, linkedPositions } from "./authors";
+import { claimCard, linkedPositions } from "./authors";
 
 export const MAX_UPLOAD = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB
 /** Above this, the upload is streamed (no in-memory copy) and sent to review instead of auto-verified. */
@@ -69,7 +69,8 @@ export async function paperPage(
       ${!withdrawn && p.updated && p.updated !== p.submitted && html`<dt>Updated</dt><dd><time datetime="${p.updated}">${day(p.updated)}</time></dd>`}
       ${versionsList(id, versions)}
     </dl>
-    <p class="meta-report"><a href="${claimHref(p.id)}" rel="nofollow" data-login="${CLAIM_LOGIN}">I'm an author</a> · <a href="/contact#paper=${p.id}" rel="nofollow">Report a problem</a></p>
+    ${claimCard(p.id)}
+    <p class="meta-report"><a href="/contact#paper=${p.id}" rel="nofollow">Report a problem</a></p>
   </div>
 </div>
 ${commentsSection(thread, url)}`;

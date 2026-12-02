@@ -202,6 +202,12 @@ test("signed out, I'm an author sends you to log in and back", async () => {
   const r = await t.get("/2025/542/authors/claim");
   assert.equal(r.status, 303);
   assert.equal(r.headers.get("location"), `/account?next=${encodeURIComponent("/2025/542/authors/claim")}`);
+  // The log-in page says what claiming gets you; so does the pop-up the paper page's card opens.
+  const login = await t.text(r.headers.get("location")!);
+  assert.match(login, /claim authorship/);
+  assert.match(login, /your comments get an Author badge/);
+  assert.doesNotMatch(await t.text("/account"), /Author badge/);
+  assert.match(await t.text("/2025/542"), /class="author-claim"[^>]*data-login-note="As an author, your comments get an Author badge/);
   assert.equal((await t.get("/2025/0542/authors")).headers.get("location"), "/2025/542/authors");
 });
 
