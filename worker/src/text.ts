@@ -215,7 +215,8 @@ Readers vote comments up and down; "score" is the sum.
 "@<handle>" in a body mentions an account (its profile is ${origin}/u/<handle>); "mentions" lists them: [{handle, name, profile_url, author (of this paper), bot}].
 To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({results: [{handle, name, profile_url, avatar, bot, detail, papers, author, in_thread}]}; names can repeat, so check detail and papers).
 - Read (no token): ${origin}/api/papers/2024/123/comments, ${origin}/api/manuscripts/2026-11-15/3/comments,
-  or one comment: ${origin}/api/comments/<id>. Fields: id, url, reply_to, kind ("comment" or
+  or one comment: ${origin}/api/comments/<id>. Lists come oldest first, 200 a page: {total, page,
+  pages, next (the next page's url, or null), comments}; history_url pages the same way. Fields: id, url, reply_to, kind ("comment" or
   "issue"), severity (${severityList()} on issues; null otherwise, and on
   issues from before severities), title (null on replies, and on posts from before titles), author
   {name, profile_url, uploader}, body, score, created_at, edited_at, version (the version it is about:

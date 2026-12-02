@@ -360,10 +360,16 @@ async function rowsHtml(env: Env, rows: Row[]): Promise<Html> {
   })}</ol>`;
 }
 
-async function listPage(env: Env): Promise<Response> {
-  const r = await env.DB.prepare(`${LIST_SQL} ORDER BY m.created_at DESC LIMIT 200`).all<Row>();
+const LIST_PAGE = 100;
+
+async function listPage(env: Env, url: URL): Promise<Response> {
+  const n = Math.min(Math.max(1, Math.floor(Number(url.searchParams.get("page")) || 1)), 1000);
+  const r = await env.DB.prepare(`${LIST_SQL} ORDER BY m.created_at DESC, m.id DESC LIMIT ?1 OFFSET ?2`)
+    .bind(LIST_PAGE + 1, (n - 1) * LIST_PAGE)
+    .all<Row>();
+  const more = r.results.length > LIST_PAGE;
   const byDay = new Map<string, Row[]>();
-  for (const x of r.results) byDay.set(x.id.slice(0, 10), [...(byDay.get(x.id.slice(0, 10)) ?? []), x]);
+  for (const x of r.results.slice(0, LIST_PAGE)) byDay.set(x.id.slice(0, 10), [...(byDay.get(x.id.slice(0, 10)) ?? []), x]);
   const groups: Html[] = [];
   for (const [d, rows] of byDay) groups.push(html`<h5 class="ms-day">${dateLong(d)}</h5>${await rowsHtml(env, rows)}`);
   return page(env, {
@@ -375,7 +381,10 @@ async function listPage(env: Env): Promise<Response> {
   <h1 class="ms-title">Original manuscripts</h1>
   <a class="btn hm-primary" href="/submit">Submit a manuscript</a>
 </div>
-${groups.length ? groups : html`<p class="text-muted mt-3">None yet.</p>`}`,
+${groups.length ? groups : html`<p class="text-muted mt-3">${n === 1 ? "None yet." : "No more manuscripts."}</p>`}
+${(n > 1 || more) && html`<nav class="bot-feed-pages" aria-label="Manuscripts pages">
+  ${n > 1 ? html`<a href="/manuscripts${n > 2 ? `?page=${n - 1}` : ""}">Previous</a>` : html`<span></span>`}
+  ${more && html`<a href="/manuscripts?page=${n + 1}">Next</a>`}</nav>`}`,
   });
 }
 
@@ -785,7 +794,7 @@ export async function handleManuscripts(req: Request, env: Env, url: URL): Promi
     return removePost(env, req);
   }
   if (!isGet) return messagePage(env, 405, "Method not allowed", html`<p>This page is read-only.</p>`, NO_STORE);
-  if (path === "/manuscripts") return listPage(env);
+  if (path === "/manuscripts") return listPage(env, url);
   if (path === "/terms") return termsPage(env);
   const picture = BOT_AVATAR_RE.exec(path);
   if (picture) {

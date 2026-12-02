@@ -36,6 +36,7 @@ function fakeEnv(): { env: Env; updated: () => Updated } {
     prepare: (sql: string) => ({
       bind: (...a: unknown[]) => ({
         sql,
+        first: async () => ({ n: 0 }), // edits today
         run: async () => {
           assert.match(sql, /^UPDATE comments SET body = \?2, title = \?3, kind = \?4, severity = \?5/);
           last = { body: a[1] as string, title: a[2] as string | null, kind: a[3] as string, severity: a[4] as string | null };
