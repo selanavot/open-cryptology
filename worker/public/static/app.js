@@ -780,3 +780,11 @@
     more.hidden = false;
   }, function () { /* the search link stays */ });
 })();
+
+// The ⋯ menus on the "Your papers" page close when you click elsewhere.
+(function () {
+  if (!document.querySelector(".find-menu")) return;
+  document.addEventListener("click", function (e) {
+    document.querySelectorAll(".find-menu[open]").forEach(function (m) { if (!m.contains(e.target)) m.open = false; });
+  });
+})();

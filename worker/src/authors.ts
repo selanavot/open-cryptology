@@ -35,7 +35,7 @@
 // Every change goes through write(), which adds its author_log row to the same D1 batch: no link,
 // removal or decision exists without its log entry. The log is append-only.
 import { canonicalId, parseAuthors, toFtsQuery, type Env } from "./db";
-import { html, type Html } from "./html";
+import { html, raw, type Html } from "./html";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
 import { bibtex } from "./license";
@@ -1171,6 +1171,9 @@ async function verifyPost(env: Env, req: Request, url: URL, a: Actor): Promise<R
 // --- link more papers (/authors/find)
 
 export const FIND = "/authors/find";
+const MORE_ICON = raw(
+  `<svg class="cm-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="4.5" cy="10" r="1.6" fill="currentColor"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/><circle cx="15.5" cy="10" r="1.6" fill="currentColor"/></svg>`,
+);
 const MAX_SUGGESTIONS = 50;
 
 const FIND_NOTICES: Record<string, Notice> = {
@@ -1261,7 +1264,9 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
   const row = (p: PaperLite) => {
     const at = names ? matchingPositions(p.authors, names) : [];
     const action = mine.linked.has(p.id)
-      ? html`<form method="post" action="${FIND}"><input type="hidden" name="action" value="remove"><input type="hidden" name="paper" value="${p.id}">${q && html`<input type="hidden" name="q" value="${q}">`}<button class="btn btn-sm find-remove">Remove</button></form>`
+      ? html`<details class="cm-menu find-menu"><summary class="cm-act" aria-label="More options">${MORE_ICON}</summary><div class="cm-menu-list">
+      <form method="post" action="${FIND}"><input type="hidden" name="action" value="remove"><input type="hidden" name="paper" value="${p.id}">${q && html`<input type="hidden" name="q" value="${q}">`}<button class="cm-menu-item" type="submit">Remove from my profile</button></form>
+    </div></details>`
       : mine.pending.has(p.id)
         ? html`<span class="find-state">Requested</span>`
         : at.length && EPRINT.test(p.id)
@@ -1288,7 +1293,7 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
   return page(env, {
     title: "Your papers",
     ...NO_STORE,
-    body: html`<div class="settings authors-claim">
+    body: html`<div class="settings authors-claim find-page">
   ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
   ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
   <h1 class="settings-title">Your papers</h1>

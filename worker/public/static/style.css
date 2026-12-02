@@ -1025,5 +1025,6 @@ a.cm-sev:hover { text-decoration: underline; }
 .find-search .form-control { flex: 1; min-width: 0; }
 .find-state { color: var(--muted); font-size: .85rem; flex: none; }
 .find-row > .btn { flex: none; }
-.find-remove { color: var(--muted); background: #fff; border-color: var(--border); }
-.find-remove:hover { color: #b42318; border-color: #d9534f; background: #fff; }
+.find-page .acct-card { overflow: visible; }
+.find-menu { flex: none; }
+.find-menu .cm-menu-list { left: auto; right: 0; min-width: 12rem; }

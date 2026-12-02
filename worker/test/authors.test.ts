@@ -635,7 +635,7 @@ test("on a verified record, papers listing the person's name are suggested and a
   // The search box: an id shows that paper (claimed through its page when the name isn't on it),
   // words search titles and authors; a paper already linked says so; adding keeps the search.
   assert.match(await t.text("/authors/find?q=2023/700", ada), /href="\/2023\/700\/authors\/claim">Claim</);
-  assert.match(await t.text("/authors/find?q=lattice+folding", ada), /value="2025\/542"><input type="hidden" name="q" value="lattice folding"><button class="btn btn-sm find-remove">Remove/);
+  assert.match(await t.text("/authors/find?q=lattice+folding", ada), /value="2025\/542"><input type="hidden" name="q" value="lattice folding"><button class="cm-menu-item" type="submit">Remove from my profile/);
   assert.match(await t.text("/authors/find?q=nothing+like+this", ada), /No papers found/);
   t.paper("2021/300", ["Ada Lovelace"]);
   t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id = '2021/300'");
@@ -671,7 +671,8 @@ test("a person unlinks a paper from their page of papers, with or without ORCID"
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
   const ada = await orcidSignIn(t, ADA);
   let page = await t.text("/authors/find", ada);
-  assert.match(page, /Linked to you[\s\S]*value="2025\/542"[\s\S]*>Remove</);
+  assert.match(page, /Linked to you[\s\S]*value="2025\/542"[\s\S]*>Remove from my profile</);
+  assert.match(await t.text("/account", ada), /href="\/2025\/542"><span class="acct-main">/);
   const r = await t.form("/authors/find", { action: "remove", paper: "2025/542" }, ada);
   assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "removed");
   assert.ok(links(t).find((l) => l.target === "2025/542")!.removed_at);
