@@ -394,6 +394,43 @@
     });
   }
 
+  // Year pages: picking another month (or a page of search results) swaps in that list
+  // (?part=papers) instead of reloading the page, so it stays where you are.
+  function setupYearPapers() {
+    if (!document.querySelector(".year-papers") || !window.fetch || !window.history.pushState) return;
+    function show(href, push) {
+      var box = document.querySelector(".year-papers");
+      var u = new URL(href, location.href);
+      u.searchParams.set("part", "papers");
+      box.classList.add("loading");
+      fetch(u.pathname + u.search).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        return r.text();
+      }).then(function (frag) {
+        var t = document.createElement("template");
+        t.innerHTML = frag.trim();
+        var next = t.content.firstElementChild;
+        box.replaceWith(next);
+        if (push) history.pushState({ yearPapers: true }, "", href);
+        var title = next.getAttribute("data-title");
+        if (title) document.title = title + document.title.slice(document.title.lastIndexOf(" · "));
+        if (next.getBoundingClientRect().top < 0) next.scrollIntoView();
+        withTex(function () { next.querySelectorAll(".tex").forEach(texIn); });
+      }, function () {
+        location.href = href;
+      });
+    }
+    document.addEventListener("click", function (ev) {
+      var a = ev.target.closest && ev.target.closest(".year-months a, .year-papers .bot-feed-pages a");
+      if (!a || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
+      ev.preventDefault();
+      show(a.href, true);
+    });
+    window.addEventListener("popstate", function () {
+      if (/^\/\d{4}$/.test(location.pathname)) show(location.href, false);
+    });
+  }
+
   // Pages without TeX skip KaTeX; a Preview tab loads it on first use (<template id="katex-assets">).
   var texLoading = null;
   function withTex(cb) {
@@ -888,6 +925,7 @@
   setupLoginDialog();
   scrollToHash();
   setupGridNav();
+  setupYearPapers();
   setupCopy();
   setupUpload();
   setupNavSearch();

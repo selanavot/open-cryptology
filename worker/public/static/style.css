@@ -619,6 +619,8 @@ ol.year-list li { display: flex; gap: .25rem 1.5rem; justify-content: space-betw
 .yl-meta { flex: none; font-size: .82rem; color: var(--muted); white-space: nowrap; }
 .year-authors { font-size: .88rem; font-style: italic; color: #555; }
 @media (max-width: 575.98px) { ol.year-list li { flex-direction: column; } }
+.year-papers { scroll-margin-top: calc(var(--nav-h) + 1rem); }
+.year-papers.loading { opacity: .5; }
 .year-filter { max-width: 22rem; }
 .year-months { display: flex; flex-wrap: wrap; gap: .15rem; margin: .6rem 0 0 -.5rem; font-size: .88rem; }
 .year-months a { padding: .2rem .5rem; border-radius: 999px; color: var(--text); text-decoration: none; }

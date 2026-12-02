@@ -327,7 +327,7 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
     const byId = new Map(rows.map((p) => [p.id, p]));
     shown = hits.map((h) => byId.get(h.id)).filter((p): p is YearRow => !!p);
     heading = `${fmtInt(total)} matching “${q}”`;
-    const link = (n: number) => `/${year}?${new URLSearchParams({ q, ...(n > 1 ? { page: String(n) } : {}) })}`;
+    const link = (n: number) => `/${year}?${new URLSearchParams({ q, ...(n > 1 ? { page: String(n) } : {}) })}#papers`;
     if (pg > 1 || pg * FOUND_PAGE < total)
       pager = html`<nav class="bot-feed-pages" aria-label="Results pages">${pg > 1 ? html`<a href="${link(pg - 1)}">Previous</a>` : html`<span></span>`}${pg * FOUND_PAGE < total ? html`<a href="${link(pg + 1)}">Next</a>` : ""}</nav>`;
   } else if (monthly) {
@@ -338,6 +338,26 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
     heading = `All ${papersWord(listed.length)}, newest first`;
   }
 
+  const title = q ? `Papers from ${year}: ${q}` : monthly && url.searchParams.has("month") ? `Papers from ${MONTHS[month - 1]} ${year}` : `Papers from ${year}`;
+  // The list part: search box, months, one month's (or the search's) papers.
+  const papers = html`<div id="papers" class="year-papers mt-4" data-title="${title}">
+  <form class="year-filter" method="get" action="/${year}#papers" role="search">
+    <input type="search" name="q" class="form-control form-control-sm" value="${q}" placeholder="Search ${year}" aria-label="Search papers from ${year}">
+  </form>
+  ${monthly && html`<nav class="year-months" aria-label="Months">${[...counts.keys()].sort((a, b) => a - b).map(
+    (m) => html`<a href="/${year}?month=${m}#papers"${!q && m === month ? html` aria-current="page"` : ""}>${MONTHS[m - 1].slice(0, 3)} <span>${fmtInt(counts.get(m)!)}</span></a>`,
+  )}</nav>`}
+  <h5 class="mt-3">${heading}</h5>
+  ${q && !shown.length ? html`<p class="text-muted">No papers from ${year} match that.</p>` : ""}
+  <ol class="year-list">${shown.map(yearRow)}</ol>
+  ${pager}
+</div>`;
+  // ?part=papers: just that part, for app.js to swap in when another month is picked.
+  if (url.searchParams.get("part") === "papers") {
+    return new Response(papers.toString(), {
+      headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", "cache-control": "public, max-age=300" },
+    });
+  }
   const body = html`<section class="year-page">
   <h3 class="mb-3">Papers from ${year}</h3>
   ${yearTiles(years, year)}
@@ -345,25 +365,17 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
   ${!!(missing || sel.outdated) && html`<p class="small mb-2 grid-hint">Click a missing or yellow square to upload, or see <a href="/missing?year=${year}">the list</a>.</p>`}
   ${paperGrid(year, rows)}
   ${legend(rows)}
-  <form class="year-filter mt-4" method="get" action="/${year}" role="search">
-    <input type="search" name="q" class="form-control form-control-sm" value="${q}" placeholder="Search ${year}" aria-label="Search papers from ${year}">
-  </form>
-  ${monthly && html`<nav class="year-months" aria-label="Months">${[...counts.keys()].sort((a, b) => a - b).map(
-    (m) => html`<a href="/${year}?month=${m}"${!q && m === month ? html` aria-current="page"` : ""}>${MONTHS[m - 1].slice(0, 3)} <span>${fmtInt(counts.get(m)!)}</span></a>`,
-  )}</nav>`}
-  <h5 class="mt-3">${heading}</h5>
-  ${q && !shown.length ? html`<p class="text-muted">No papers from ${year} match that.</p>` : ""}
-  <ol class="year-list">${shown.map(yearRow)}</ol>
-  ${pager}
+  ${papers}
 </section>`;
   return page(env, {
-    title: q ? `Papers from ${year}: ${q}` : monthly && url.searchParams.has("month") ? `Papers from ${MONTHS[month - 1]} ${year}` : `Papers from ${year}`,
+    title,
     description: `All ${fmtInt(listed.length)} papers from the Cryptology ePrint Archive in ${year}, with abstracts and PDFs, on Open Cryptology.`,
     body,
     canonical: `${origin}/${year}${monthly && url.searchParams.has("month") ? `?month=${month}` : ""}`,
     noindex: !!q,
     ogImage: ogImage(origin),
     katex: hasTex(...shown.map((p) => p.title)),
+    texPreview: true, // another month's titles may need KaTeX (app.js loads it then)
     cache: "public, max-age=300",
   });
 }

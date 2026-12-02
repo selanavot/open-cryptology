@@ -27,7 +27,7 @@ test("a big year lists its latest month; the grid still links every paper", asyn
   assert.match(p, /<h5 class="mt-3">October 2024<\/h5>/);
   assert.deepEqual(listed(p).slice(0, 2), ["2024/1000", "2024/999"]);
   assert.equal(listed(p).length, 100);
-  assert.match(p, /<a href="\/2024\?month=10" aria-current="page">Oct <span>100<\/span><\/a>/);
+  assert.match(p, /<a href="\/2024\?month=10#papers" aria-current="page">Oct <span>100<\/span><\/a>/);
   assert.doesNotMatch(p, /month=11/); // no papers in November
   assert.match(p, /<link rel="canonical" href="https:\/\/opencryptology.test\/2024">/);
 });
@@ -67,4 +67,15 @@ test("?q= searches the year", async () => {
   assert.match(p, /<meta name="robots" content="noindex">/);
   assert.doesNotMatch(p, /aria-current="page">[A-Z][a-z]{2} </);
   assert.match(await t.text("/2024?q=nothinglikethis"), /No papers from 2024 match that\./);
+});
+
+test("?part=papers is just the list part, for swapping months in place", async () => {
+  const t = await testWorker();
+  papers(t, 2024, 1000, 100);
+  const r = await t.get("/2024?month=2&part=papers");
+  const f = await r.text();
+  assert.match(f, /^<div id="papers" class="year-papers mt-4" data-title="Papers from February 2024">/);
+  assert.doesNotMatch(f, /paper-grid|<html/);
+  assert.equal(listed(f).length, 100);
+  assert.equal(r.headers.get("x-robots-tag"), "noindex");
 });
