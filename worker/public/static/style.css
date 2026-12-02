@@ -839,15 +839,9 @@ a.cm-edited:hover { color: var(--text); text-decoration: underline; }
 .cm-flair { font-size: .68rem; font-weight: 700; letter-spacing: .02em; padding: .12rem .45rem; border-radius: 999px; line-height: 1.2; }
 .cm-flair-op { color: #8a4b00; background: #fff1d0; }
 .cm-flair-bot { color: var(--muted); background: var(--sand-2); text-transform: uppercase; }
-a.cm-flair-author, a.cm-flair-author:visited { color: var(--text); background: var(--nav); text-decoration: none; }
-a.cm-flair-author:hover { text-decoration: underline; }
+.cm-flair-author { color: var(--text); background: var(--nav); }
 
 /* Authorship pages (authors.ts) */
-.authors-list { padding-left: 1.25rem; }
-.authors-list li { margin: .2rem 0; }
-.authors-log { list-style: none; padding: 0; font-size: .9rem; }
-.authors-log li { margin: .25rem 0; }
-.authors-log time { color: var(--muted); margin-right: .35rem; }
 .authors-bib, .authors-evidence { white-space: pre-wrap; font-size: .78rem; background: var(--sand); border: 1px solid var(--line); border-radius: .375rem; padding: .5rem; margin: .35rem 0 0; }
 .authors-ask { display: grid; gap: .5rem; margin-top: .35rem; max-width: 32rem; }
 .authors-ask .btn { justify-self: start; }
