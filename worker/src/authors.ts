@@ -34,7 +34,7 @@
 //
 // Every change goes through write(), which adds its author_log row to the same D1 batch: no link,
 // removal or decision exists without its log entry. The log is append-only.
-import { canonicalId, parseAuthors, type Env } from "./db";
+import { canonicalId, parseAuthors, toFtsQuery, type Env } from "./db";
 import { html, type Html } from "./html";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
@@ -1185,7 +1185,7 @@ const FIND_NOTICES: Record<string, Notice> = {
   orcid: { err: "ORCID didn't answer. Try again in a minute." },
   rate: { err: "That's a lot of checks. Try again later." },
   "request-rate": { err: "That's a lot of requests for one day. Try again tomorrow." },
-  id: { err: "That isn't a paper here. Try an ePrint id like 2024/123." },
+  id: { err: "That isn't a paper here." },
 };
 
 type Names = ReturnType<typeof parsePerson>;
@@ -1218,12 +1218,59 @@ async function suggestions(env: Env, userId: string, names: Names): Promise<{ p:
   return out;
 }
 
-async function findPage(env: Env, a: Actor, notice: Notice): Promise<Response> {
+/** Papers this account is linked to (or removed itself from), and ones it asked about. */
+async function claimedBy(env: Env, userId: string): Promise<{ linked: Set<string>; pending: Set<string> }> {
+  const [l, r] = await env.DB.batch([
+    env.DB.prepare("SELECT target, removed_at FROM paper_authors WHERE user_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1)").bind(userId),
+    env.DB.prepare("SELECT target FROM author_requests WHERE user_id = ?1 AND decided_at IS NULL").bind(userId),
+  ]);
+  const rows = l.results as { target: string; removed_at: string | null }[];
+  return { linked: new Set(rows.filter((x) => !x.removed_at).map((x) => x.target)), pending: new Set((r.results as { target: string }[]).map((x) => x.target)) };
+}
+
+/** Papers for the search box: the one paper an id names, else a full-text search. */
+async function findPapers(env: Env, q: string): Promise<PaperLite[]> {
+  const id = normTarget(q);
+  if (id) {
+    const t = await loadTarget(env, id);
+    return t ? [{ id: t.id, title: t.title, authors: t.authors }] : [];
+  }
+  const fts = toFtsQuery(q);
+  if (!fts) return [];
+  const r = await env.DB.prepare(
+    `SELECT p.id, p.title, p.authors FROM papers_fts f JOIN papers p ON p.rowid = f.rowid
+      WHERE papers_fts MATCH ?1 ORDER BY bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) LIMIT 20`,
+  )
+    .bind(fts)
+    .all<{ id: string; title: string; authors: string }>()
+    .catch(() => ({ results: [] as { id: string; title: string; authors: string }[] }));
+  return r.results.map((x) => ({ id: x.id, title: x.title, authors: parseAuthors(x.authors) }));
+}
+
+async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<Response> {
   const u = a.user;
+  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
   const st = await orcidStatusOf(env, u);
   const names = st?.voucher ? await readOrcidNames(env, st.orcid) : null;
   const sugg = names ? await suggestions(env, u.id, names) : [];
-  const authorsLine = (p: PaperLite, at: number[]) => html`${p.authors.map((n, i) => html`${i ? ", " : ""}${at.includes(i) ? html`<strong>${n}</strong>` : n}`)}`;
+  const found = q ? await findPapers(env, q) : [];
+  const mine = await claimedBy(env, u.id);
+
+  const row = (p: PaperLite) => {
+    const at = names ? matchingPositions(p.authors, names) : [];
+    const action = mine.linked.has(p.id)
+      ? html`<span class="find-state">Yours</span>`
+      : mine.pending.has(p.id)
+        ? html`<span class="find-state">Requested</span>`
+        : at.length && EPRINT.test(p.id)
+          ? html`<form method="post" action="${FIND}"><input type="hidden" name="action" value="add"><input type="hidden" name="paper" value="${p.id}">${q && html`<input type="hidden" name="q" value="${q}">`}<button class="btn btn-sm btn-outline-dark">Add</button></form>`
+          : html`<a class="btn btn-sm btn-outline-dark" href="${claimHref(p.id)}">Claim</a>`;
+    return html`<div class="acct-row find-row"><span class="acct-main">
+    <a class="acct-label tex" href="/${p.id}">${p.title}</a>
+    <span class="acct-sub">${p.id} · ${p.authors.map((n, i) => html`${i ? ", " : ""}${at.includes(i) ? html`<strong>${n}</strong>` : n}`)}</span></span>
+    ${action}
+  </div>`;
+  };
 
   const suggested = !st
     ? html`<div class="acct-row acct-row-top"><span class="acct-main"><span class="acct-sub">Sign in with ORCID to see papers that list your name.</span>
@@ -1234,13 +1281,7 @@ async function findPage(env: Env, a: Actor, notice: Notice): Promise<Response> {
         ? html`<div class="acct-row"><span class="acct-sub">ORCID didn't answer. Try again in a minute.</span></div>`
         : !sugg.length
           ? html`<div class="acct-row"><span class="acct-sub">No other papers list ${recordName(names)}.</span></div>`
-          : sugg.map(
-              ({ p, positions }) => html`<div class="acct-row find-row"><span class="acct-main">
-    <a class="acct-label tex" href="/${p.id}">${p.title}</a>
-    <span class="acct-sub">${p.id} · ${authorsLine(p, positions)}</span></span>
-    <form method="post" action="${FIND}"><input type="hidden" name="action" value="add"><input type="hidden" name="paper" value="${p.id}"><button class="btn btn-sm btn-outline-dark">Add</button></form>
-  </div>`,
-            );
+          : sugg.map(({ p }) => row(p));
 
   return page(env, {
     title: "Link your papers",
@@ -1249,6 +1290,15 @@ async function findPage(env: Env, a: Actor, notice: Notice): Promise<Response> {
   ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
   ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
   <h1 class="settings-title">Link your papers</h1>
+  <form method="get" action="${FIND}" class="find-search" role="search">
+    <input class="form-control" type="search" name="q" value="${q}" placeholder="Search by title or author, or go to 2024/123" aria-label="Search papers" autocomplete="off">
+    <button class="btn btn-outline-dark">Search</button>
+  </form>
+  ${q &&
+  html`<section class="acct-section">
+  <h2 class="acct-h">Results</h2>
+  <div class="acct-card">${found.length ? found.map(row) : html`<div class="acct-row"><span class="acct-sub">No papers found.</span></div>`}</div>
+  </section>`}
   <section class="acct-section">
   <div class="find-head"><h2 class="acct-h">Papers listing your name</h2>${sugg.length > 1 &&
     html`<form method="post" action="${FIND}"><input type="hidden" name="action" value="add-all"><button class="btn btn-sm btn-outline-dark">Add all ${sugg.length}</button></form>`}</div>
@@ -1262,13 +1312,6 @@ async function findPage(env: Env, a: Actor, notice: Notice): Promise<Response> {
     <form method="post" action="${FIND}" class="mt-2"><input type="hidden" name="action" value="check"><button class="btn btn-sm btn-outline-dark">Check my ORCID record</button></form>
   </span></div></div>
   </section>`}
-  <section class="acct-section">
-  <h2 class="acct-h">Any other paper</h2>
-  <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">
-    <span class="acct-sub">Claim it on its own; the maintainers approve it.</span>
-    <form method="get" action="${FIND}" class="find-claim mt-2"><input class="form-control form-control-sm" name="paper" placeholder="2024/123" aria-label="ePrint id" required><button class="btn btn-sm btn-outline-dark">Claim</button></form>
-  </span></div></div>
-  </section>
 </div>`,
   });
 }
@@ -1296,7 +1339,8 @@ async function addByName(env: Env, url: URL, u: User, t: Target, c: { orcid: str
 async function findPost(env: Env, req: Request, url: URL, a: Actor): Promise<Response> {
   const form = await req.formData().catch(() => new FormData());
   const field = (k: string) => String(form.get(k) ?? "").trim();
-  const back = (code: string) => redirect303(`${FIND}?n=${code}`);
+  const q = field("q").slice(0, 200);
+  const back = (code: string) => redirect303(`${FIND}?${new URLSearchParams(q ? { q, n: code } : { n: code }).toString()}`);
   const u = a.user;
   const orcid = u.identities.find((i) => i.provider === "orcid")?.providerUserId;
   if (!orcid) return back("");
@@ -1552,9 +1596,7 @@ export async function handleAuthors(req: Request, env: Env, url: URL): Promise<R
     if (a.user.botBio !== null) return messagePage(env, 403, "Bots can't be authors", html`<p>Bot accounts can't claim authorship.</p>`, NO_STORE);
     if (path === FIND) {
       if (isPost) return findPost(env, req, url, a);
-      const go = normTarget(url.searchParams.get("paper") ?? "");
-      if (go) return redirect303(claimHref(go));
-      return findPage(env, a, FIND_NOTICES[url.searchParams.get("n") ?? ""] ?? (url.searchParams.has("paper") ? FIND_NOTICES.id : {}));
+      return findPage(env, a, url, FIND_NOTICES[url.searchParams.get("n") ?? ""] ?? {});
     }
     if (isPost) return verifyPost(env, req, url, a);
     return verifyPage(env, a, VERIFY_NOTICES[url.searchParams.get("n") ?? ""] ?? {});

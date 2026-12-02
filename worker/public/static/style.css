@@ -1021,4 +1021,7 @@ a.cm-sev:hover { text-decoration: underline; }
 .find-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin: 0 0 .5rem; }
 .find-head .acct-h { margin: 0; }
 .find-head form { margin: 0; }
-.find-claim { display: flex; gap: .5rem; max-width: 20rem; }
+.find-search { display: flex; gap: .5rem; margin: .25rem 0 0; }
+.find-search .form-control { flex: 1; min-width: 0; }
+.find-state { color: var(--muted); font-size: .85rem; flex: none; }
+.find-row > .btn { flex: none; }

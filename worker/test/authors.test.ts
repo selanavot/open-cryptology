@@ -632,9 +632,15 @@ test("on a verified record, papers listing the person's name are suggested and a
   assert.equal(new URL(no.headers.get("location")!, "https://x.test").searchParams.get("n"), "no-match");
   assert.equal(links(t).length, 2);
 
-  // Claiming any other paper by id goes to its claim page.
-  assert.equal((await t.get("/authors/find?paper=2023/700", ada)).headers.get("location"), "/2023/700/authors/claim");
-  assert.match(await t.text("/authors/find?paper=nonsense", ada), /That isn(&#39;|&#x27;|')t a paper here/);
+  // The search box: an id shows that paper (claimed through its page when the name isn't on it),
+  // words search titles and authors; a paper already linked says so; adding keeps the search.
+  assert.match(await t.text("/authors/find?q=2023/700", ada), /href="\/2023\/700\/authors\/claim">Claim</);
+  assert.match(await t.text("/authors/find?q=lattice+folding", ada), /2025\/542[\s\S]*Yours/);
+  assert.match(await t.text("/authors/find?q=nothing+like+this", ada), /No papers found/);
+  t.paper("2021/300", ["Ada Lovelace"]);
+  t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id = '2021/300'");
+  const s = await t.form("/authors/find", { action: "add", paper: "2021/300", q: "2021/300" }, ada);
+  assert.equal(s.headers.get("location"), "/authors/find?q=2021%2F300&n=added");
 });
 
 test("an unverified record gets no suggestions and can't add by name", async () => {
