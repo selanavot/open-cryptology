@@ -656,7 +656,8 @@
       var title = form.querySelector(".cm-title-input");
       var sw = form.querySelector('.cm-issue-switch input');
       var kindOf = function () { return sw && sw.checked ? "issue" : "comment"; };
-      // An Issue needs a severity: its row shows (and is sent) only while the Issue switch is on.
+      // An Issue needs a severity, and may be posted already closed: these show (and are sent)
+      // only while the Issue switch is on.
       var sev = form.querySelector(".cm-severity");
       var syncSeverity = function () {
         if (!sev) return;
@@ -667,8 +668,8 @@
       var grow = function () {
         box.style.height = "auto";
         box.style.height = box.scrollHeight + 2 + "px";
-        submit.disabled = !box.value.trim() || !!(title && title.required && !title.value.trim()) ||
-          !!(sev && !sev.hidden && !sev.querySelector("input:checked"));
+        submit.disabled = (box.required && !box.value.trim()) || !!(title && title.required && !title.value.trim()) ||
+          !!(sev && !sev.hidden && !sev.querySelector('input[name="severity"]:checked'));
       };
       if (title) title.addEventListener("input", grow);
       if (sev) sev.querySelectorAll("input").forEach(function (x) { x.addEventListener("change", grow); });
@@ -769,6 +770,7 @@
         var first = sec.querySelector(".cm-section > .cm-composer");
         if (c.hasAttribute("data-kind") && first) {
           var ks = first.querySelector(".cm-labels").cloneNode(true);
+          ks.querySelector(".cm-state").remove(); // changed with the toggle in the Issue's line
           ks.querySelector(".cm-issue-switch input").checked = c.getAttribute("data-kind") === "issue";
           ks.querySelectorAll('input[name="severity"]').forEach(function (x) { x.checked = x.value === c.getAttribute("data-severity"); });
           var sl = ks.querySelector(".cm-severity-label");
@@ -798,12 +800,53 @@
       w.box.setSelectionRange(w.box.value.length, w.box.value.length);
     }
 
+    // An Issue's toggle asks first, in a small pop-up under it: the change, that everyone sees it
+    // (it adds a line to the thread), Cancel or do it. Reasons go in replies. The authors' current
+    // response, clicked again, withdraws it; the current state does nothing.
+    var CONFIRM = {
+      "state:closed": ["Close this issue?", "Close issue"],
+      "state:open": ["Reopen this issue?", "Reopen"],
+      "authors:agree": ["Say the authors agree?", "Agree"],
+      "authors:disagree": ["Say the authors disagree?", "Disagree"],
+      "authors:fixed": ["Mark this fixed?", "Mark fixed"],
+      "authors:none": ["Withdraw the authors\u2019 response?", "Withdraw"],
+    };
+    function closeConfirm() {
+      sec.querySelectorAll(".cm-confirm").forEach(function (f) { f.remove(); });
+      sec.querySelectorAll(".cm-st-seg .is-pending").forEach(function (b) { b.classList.remove("is-pending"); });
+    }
+    function confirmStatus(c, el) {
+      closeConfirm();
+      var field = el.getAttribute("data-status");
+      var to = el.getAttribute("aria-pressed") === "true" ? "none" : el.getAttribute("data-to");
+      var t = CONFIRM[field + ":" + to];
+      if (!t) return;
+      var f = document.createElement("form");
+      f.className = "cm-confirm";
+      f.method = "post";
+      f.action = "/comments/" + c.id.slice(8) + "/status";
+      f.setAttribute("role", "dialog");
+      f.setAttribute("aria-label", t[0]);
+      f.innerHTML = '<input type="hidden"><p class="cm-confirm-q"></p><p class="cm-confirm-note">Everyone will see this change in the thread.</p>' +
+        '<div class="cm-confirm-bar"><button type="button" class="cm-cancel">Cancel</button><button type="submit" class="cm-submit"></button></div>';
+      var h = f.querySelector("input");
+      h.name = field;
+      h.value = to;
+      f.querySelector(".cm-confirm-q").textContent = t[0];
+      f.querySelector(".cm-submit").textContent = t[1];
+      f.querySelector(".cm-cancel").addEventListener("click", function () { closeConfirm(); el.focus(); });
+      f.addEventListener("keydown", function (e) { if (e.key === "Escape") { closeConfirm(); el.focus(); } });
+      el.classList.add("is-pending");
+      el.closest(".cm-st-ctl").append(f);
+      f.querySelector(".cm-submit").focus();
+    }
+
     // Copy link; on phones and tablets, the share sheet instead.
     var sheet = !!navigator.share && window.matchMedia("(pointer: coarse)").matches;
     if (sheet) sec.querySelectorAll("[data-share] span").forEach(function (s) { s.textContent = "Share"; });
 
     sec.addEventListener("click", function (e) {
-      var el = e.target.closest("[data-reply], [data-share], [data-edit], .cm-line, .cm-expand");
+      var el = e.target.closest("[data-reply], [data-share], [data-edit], [data-status], .cm-line, .cm-expand");
       if (!el) return;
       var c = el.closest(".cm");
       if (el.matches(".cm-line, .cm-expand")) {
@@ -821,11 +864,14 @@
         e.preventDefault();
         var menu = el.closest("details");
         if (menu) menu.open = false;
-        openBox(c, el.matches("[data-edit]") ? "edit" : "reply");
+        if (el.matches("[data-status]")) {
+          if (!(el.getAttribute("aria-pressed") === "true" && el.getAttribute("data-status") === "state")) confirmStatus(c, el);
+        } else openBox(c, el.matches("[data-edit]") ? "edit" : "reply");
       }
     });
     document.addEventListener("click", function (e) {
       sec.querySelectorAll(".cm-menu[open]").forEach(function (m) { if (!m.contains(e.target)) m.open = false; });
+      if (!e.target.closest(".cm-confirm, [data-status]")) closeConfirm();
     });
 
     // The filter row: All, or the Issues (most severe first).
@@ -841,12 +887,13 @@
       });
     }
 
-    // A link to a comment in a folded thread or one the filter hides: unfold it, show All.
-    window.addEventListener("hashchange", function () {
+    // A link to a comment in a folded thread (closed Issues start folded) or one the filter
+    // hides: unfold it, show All.
+    function reveal(load) {
       var m = /^#(comment-\d+)$/.exec(location.hash);
       var c = m && document.getElementById(m[1]);
       // On a page of a long discussion, a comment on another page: go to its page.
-      if (m && !c && sec.querySelector(".cm-pages")) return location.assign("/comments/" + m[1].slice(8));
+      if (m && !c && !load && sec.querySelector(".cm-pages")) return location.assign("/comments/" + m[1].slice(8));
       if (!c || !sec.contains(c)) return;
       for (var p = c; p && p !== sec; p = p.parentElement) {
         if (!p.classList.contains("is-collapsed")) continue;
@@ -856,7 +903,9 @@
       var all = filters && filters.querySelector('.cm-filter[data-filter=""]');
       if (all && !c.getClientRects().length) all.click();
       c.scrollIntoView({ block: "start" });
-    });
+    }
+    window.addEventListener("hashchange", function () { reveal(false); });
+    reveal(true);
 
     // Votes. The arrows are forms, so they work without this; here they vote in place. Signed
     // out, they open the log-in pop-up.
@@ -905,9 +954,18 @@
       var me = d && d.user;
       if (!me) return;
       var mod = me.role === "maintainer";
+      var author = (sec.getAttribute("data-authors") || "").split(" ").indexOf(me.id) >= 0;
       sec.querySelectorAll(".cm[data-owner]").forEach(function (c) {
         var own = c.getAttribute("data-owner") === me.id;
-        var menu = c.querySelector(":scope > .cm-content > .cm-actions > .cm-menu");
+        // An Issue's toggles, in place of their words: the state for its poster (and maintainers),
+        // the response for the paper's authors.
+        c.querySelectorAll(":scope > .cm-content > .cm-issue-line > [data-ctl]").forEach(function (it) {
+          var can = it.getAttribute("data-ctl") === "author" ? author : own || mod;
+          it.hidden = !can;
+          it.previousElementSibling.hidden = can;
+        });
+        var menu = c.querySelector(":scope > .cm-content > .cm-actions > .cm-menu:not([data-st])");
+        if (!menu) return;
         var any = false;
         menu.querySelectorAll("[data-can]").forEach(function (it) {
           var can = it.getAttribute("data-can");

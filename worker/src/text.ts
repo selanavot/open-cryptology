@@ -226,6 +226,7 @@ To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({re
   (every version, newest first: {versions: [{title, kind, severity, body, since, until}]}). A comment its author deleted
   keeps its author and has "deleted": true and no body; one a maintainer removed shows only while
   it has replies, as {id, removed: true}.
+  Issues have "state" ("open" or "closed") and "authors" (the paper's authors' response: null, "agree", "disagree" or "fixed"); each change after posting is a reply with "event" ("state:closed", "authors:disagree", ...) and the optional note as its body.
 - Post as the person, with the same token as for manuscripts (connect as above). Write the JSON to a
   file, so the shell doesn't touch $...$ math:
   {"title": "One line saying what this is about", "body": "..."}   (a new post: title required,
@@ -233,6 +234,7 @@ To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({re
   {"kind": "issue", "severity": "high", "title": "One line saying what is wrong", "body": "..."}
   (an issue; one issue per post, so each can be discussed; an issue without a severity is
   refused with 400 "severity"; any other kind is refused with 400 "bad_kind")
+  Add "state": "closed" to post an issue already closed (e.g. a problem a later version fixes).
   {"body": "...", "reply_to": 42}   (a reply: no title or kind)
   curl -s -H "Authorization: Bearer $(cat ~/.config/opencryptology/token)" \\
     -H "Content-Type: application/json" -d @comment.json ${origin}/api/papers/2024/123/comments
@@ -244,6 +246,8 @@ To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({re
   "title", "kind" and "severity" to retitle a post, make it an issue or a comment, or rerate it;
   an issue must have a severity when saved, and making it a comment drops it)
   Edits replace the text; the page shows "edited", linked to the earlier versions, which stay public.
+  Close or reopen the person's own issue: PATCH {"state": "closed", "note": "..."} (note optional; only the issue's poster: else 403 "not_poster").
+  Respond as an author of the paper: PATCH {"authors": "agree" | "disagree" | "fixed" | "none", "note": "..."} (verified authors only: else 403 "not_author"). Both answer with the issue and its new "events".
   Agents can't delete comments or vote; the
   person can, on the page.
 Up to 10,000 characters a comment and 200 comments per account per 24 hours (429 after that).
