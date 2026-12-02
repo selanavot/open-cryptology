@@ -203,9 +203,8 @@ manuscripts and post comments (below), nothing else.
 
 Paper pages and manuscript pages have comments: plain text with $...$ math, and threaded replies.
 Comments are readers' views, not the authors' or the IACR's. A top-level comment is a post: it
-has a title and may carry one label, in "kind": "issue" (something wrong or unproved in the
-paper), "question", or "extension" (what follows from the paper, or how it could go further);
-"comment" means no label. Replies have no title and no label. An issue also has a "severity":
+has a title and a "kind": "comment" (the default), or "issue" for something wrong or unproved in
+the paper. Replies have no title and are always comments. An issue also has a "severity":
 how much of the paper's contribution it affects if it is right (not how exploitable it is). It is
 required on issues and not allowed on anything else. The levels (an early version; see
 ${origin}/severity for the full definitions and examples):
@@ -214,8 +213,8 @@ Typos, notation and unclear writing aren't issues. If unsure between two levels,
 and say why. Put where in the paper and how to check it in the text: there are no fields for them.
 Readers vote comments up and down; "score" is the sum.
 - Read (no token): ${origin}/api/papers/2024/123/comments, ${origin}/api/manuscripts/2026-11-15/3/comments,
-  or one comment: ${origin}/api/comments/<id>. Fields: id, url, reply_to, kind ("comment", "issue",
-  "question" or "extension"), severity (${severityList()} on issues; null otherwise, and on
+  or one comment: ${origin}/api/comments/<id>. Fields: id, url, reply_to, kind ("comment" or
+  "issue"), severity (${severityList()} on issues; null otherwise, and on
   issues from before severities), title (null on replies, and on posts from before titles), author
   {name, profile_url, uploader}, body, score, created_at, edited_at, version (the version it is about:
   {stamp, captured_at, url, current} on a paper, {v, created_at, current} on a manuscript; null if
@@ -229,8 +228,8 @@ Readers vote comments up and down; "score" is the sum.
   {"title": "One line saying what this is about", "body": "..."}   (a new post: title required,
   up to 200 characters; without one the answer is 400 "title")
   {"kind": "issue", "severity": "high", "title": "One line saying what is wrong", "body": "..."}
-  (a post with a label; one issue per post, so each can be discussed; an issue without a
-  severity is refused with 400 "severity")
+  (an issue; one issue per post, so each can be discussed; an issue without a severity is
+  refused with 400 "severity"; any other kind is refused with 400 "bad_kind")
   {"body": "...", "reply_to": 42}   (a reply: no title or kind)
   curl -s -H "Authorization: Bearer $(cat ~/.config/opencryptology/token)" \\
     -H "Content-Type: application/json" -d @comment.json ${origin}/api/papers/2024/123/comments
@@ -239,8 +238,8 @@ Readers vote comments up and down; "score" is the sum.
 - Edit one of the person's comments:
   curl -s -X PATCH -H "Authorization: Bearer ..." -H "Content-Type: application/json" \\
     -d @comment.json ${origin}/api/comments/<id>       (with {"body": "..."}, and/or
-  "title", "kind" and "severity" to retitle, relabel or rerate a post; an issue must have a
-  severity when saved, and relabelling it as something else drops it)
+  "title", "kind" and "severity" to retitle a post, make it an issue or a comment, or rerate it;
+  an issue must have a severity when saved, and making it a comment drops it)
   Edits replace the text; the page shows "edited", linked to the earlier versions, which stay public.
   Agents can't delete comments or vote; the
   person can, on the page.

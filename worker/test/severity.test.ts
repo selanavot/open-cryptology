@@ -9,14 +9,19 @@ import type { User } from "../src/auth";
 
 const fail = (code: string) => ({ error: code });
 
+test("a post is a comment or an Issue; the dropped kinds are refused", () => {
+  for (const k of ["question", "extension", "Issue", "bug"]) assert.deepEqual(checkKind(k, "t", false), fail("bad_kind"));
+  assert.deepEqual(checkKind("comment", "t", false), { kind: "comment", title: "t", severity: null });
+});
+
 test("an Issue needs a severity, nothing else may have one", () => {
   assert.deepEqual(checkKind("issue", "Lemma 3 is false", false, "high"), { kind: "issue", title: "Lemma 3 is false", severity: "high" });
   assert.deepEqual(checkKind("issue", "t", false, " Critical "), { kind: "issue", title: "t", severity: "critical" });
   assert.deepEqual(checkKind("issue", "t", false), fail("severity"));
   assert.deepEqual(checkKind("issue", "t", false, "severe"), fail("severity"));
-  assert.deepEqual(checkKind("question", "t", false, "low"), fail("severity"));
+  assert.deepEqual(checkKind("comment", "t", false, "low"), fail("severity"));
   assert.deepEqual(checkKind("", "t", false, "low"), fail("severity"));
-  assert.deepEqual(checkKind("question", "t", false), { kind: "question", title: "t", severity: null });
+  assert.deepEqual(checkKind("", "t", false), { kind: "comment", title: "t", severity: null });
   assert.deepEqual(checkKind("comment", "", true), { kind: "comment", title: null, severity: null });
   assert.deepEqual(checkKind("comment", "", true, "low"), fail("severity"));
   assert.deepEqual(checkKind("issue", "", true, "low"), fail("bad_kind"));
@@ -58,13 +63,13 @@ test("editing keeps, changes or drops an Issue's severity", async () => {
   assert.equal(await editComment(f.env, me, post({}), "text", undefined, undefined, "low"), null);
   assert.deepEqual(f.updated(), { body: "text", title: "T", kind: "issue", severity: "low" });
 
-  f = fakeEnv(); // relabelled as a question: the severity goes
-  assert.equal(await editComment(f.env, me, post({}), "text", undefined, "question"), null);
-  assert.deepEqual(f.updated(), { body: "text", title: "T", kind: "question", severity: null });
+  f = fakeEnv(); // switched to a comment: the severity goes
+  assert.equal(await editComment(f.env, me, post({}), "text", undefined, "comment"), null);
+  assert.deepEqual(f.updated(), { body: "text", title: "T", kind: "comment", severity: null });
 
-  f = fakeEnv(); // relabelled as an Issue: needs one
-  assert.deepEqual(await editComment(f.env, me, post({ kind: "question", severity: null }), "text", undefined, "issue"), fail("severity"));
-  assert.equal(await editComment(f.env, me, post({ kind: "question", severity: null }), "text", undefined, "issue", "medium"), null);
+  f = fakeEnv(); // switched to an Issue: needs one
+  assert.deepEqual(await editComment(f.env, me, post({ kind: "comment", severity: null }), "text", undefined, "issue"), fail("severity"));
+  assert.equal(await editComment(f.env, me, post({ kind: "comment", severity: null }), "text", undefined, "issue", "medium"), null);
   assert.equal(f.updated()?.severity, "medium");
 
   f = fakeEnv(); // an Issue from before severities gets one when it is saved
@@ -86,7 +91,7 @@ test("a posted Issue's chip shows its severity and links to the levels", () => {
   const t = {
     target: "2024/123",
     uploader: null,
-    rows: [row({ id: 1, kind: "issue", severity: "critical", title: "Broken" }), row({ id: 2, kind: "issue", title: "Old" }), row({ id: 3, kind: "question", title: "Q" })],
+    rows: [row({ id: 1, kind: "issue", severity: "critical", title: "Broken" }), row({ id: 2, kind: "issue", title: "Old" }), row({ id: 3, kind: "comment", title: "Q" })],
     people: new Map([["u1", person("u1")]]),
   } as unknown as Thread;
   const h = String(commentsSection(t, new URL("https://x.test/2024/123")));
@@ -95,7 +100,14 @@ test("a posted Issue's chip shows its severity and links to the levels", () => {
   assert.match(h, /id="comment-2" data-kind="issue" data-owner/); // from before severities: no attribute
   assert.match(h, /<span class="cm-flair cm-flair-issue">Issue<\/span>/);
   assert.doesNotMatch(h, /id="comment-3"[^>]*data-severity/);
-  // the composer's picker: one radio per level, sent only once Issue is picked, and a link to /severity
+  assert.doesNotMatch(h, /id="comment-3"[^>]*data-kind="issue"/);
+  // the composer: the Issue switch after a hidden "comment" (the route reads the last kind sent)
+  assert.match(h, /<input type="hidden" name="kind" value="comment"><label class="cm-issue-switch"><input type="checkbox" name="kind" value="issue">/);
+  assert.doesNotMatch(h, /question|extension|Question|Extension/);
+  // the filter row: All and Issues only
+  assert.match(h, /data-filter="issue"[^>]*>Issues <span class="cm-count">2<\/span>/);
+  assert.equal(h.match(/class="cm-filter"/g)?.length, 2);
+  // the severity: one radio per level, sent only once the switch is on, and a link to /severity
   assert.equal(h.match(/name="severity" value="[a-z]+" required disabled/g)?.length, SEVERITY.length); // the top box only
   assert.match(h, /<a class="cm-severity-help" href="\/severity"/);
 });
