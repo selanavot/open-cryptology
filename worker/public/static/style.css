@@ -834,8 +834,8 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .cm-dot { color: #b0aea6; }
 .cm-time, .cm-time:visited { color: var(--muted); }
 .cm-time:hover { color: var(--text); text-decoration: underline; }
-a.cm-edited, a.cm-edited:visited { color: var(--muted); text-decoration: none; }
-a.cm-edited:hover { color: var(--text); text-decoration: underline; }
+a.cm-edited, a.cm-edited:visited, a.cm-ver, a.cm-ver:visited { color: var(--muted); text-decoration: none; }
+a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underline; }
 .cm-flair { font-size: .68rem; font-weight: 700; letter-spacing: .02em; padding: .12rem .45rem; border-radius: 999px; line-height: 1.2; }
 .cm-flair-op { color: #8a4b00; background: #fff1d0; }
 .cm-flair-bot { color: var(--muted); background: var(--sand-2); text-transform: uppercase; }

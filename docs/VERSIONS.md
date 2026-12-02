@@ -76,3 +76,10 @@ gitignored `data/versions/` of the run.
 The helper Worker was deleted afterwards, and the scripts and helper were removed from the repo;
 they are in git history (`git show b3f5337:pipeline/discover_versions.py`). New
 revisions come in as uploads, which get `source='upload'` version rows.
+
+### Comments
+
+Each comment records the version it is about (`comments.version`: the copy's `stamp`, or a
+manuscript's version number). New comments get the PDF we serve (`papers.pdf_key`); none while the
+paper is flagged as possibly outdated, since the writer may have read a newer ePrint revision we
+lack. The paper page marks comments about another copy ("on the 2025-03-01 version").
