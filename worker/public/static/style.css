@@ -873,8 +873,10 @@ a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underli
   position: absolute; z-index: 6; left: .6rem; right: .6rem; max-width: 26rem; margin: 0; padding: .3rem 0; list-style: none; background: #fff;
   border: 1px solid #e6e4df; border-radius: .6rem; box-shadow: 0 6px 18px rgba(0, 0, 0, .1);
 }
-.cm-suggest-item { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .45rem .9rem; font-size: .88rem; cursor: pointer; }
+.cm-suggest-item { display: flex; align-items: center; gap: .6rem; padding: .4rem .9rem; font-size: .88rem; cursor: pointer; }
 .cm-suggest-item[aria-selected="true"] { background: #f6f5f1; }
+.cm-suggest .avatar { width: 1.9rem; height: 1.9rem; font-size: .68rem; box-shadow: none; }
+.cm-suggest-who { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .35rem; min-width: 0; }
 .cm-suggest-name { font-weight: 600; }
 .cm-suggest-detail { flex-basis: 100%; font-size: .78rem; }
 .cm-menu-item { display: block; width: 100%; padding: .5rem .9rem; border: 0; background: none; font: inherit; font-size: .88rem; text-align: left; color: var(--text); cursor: pointer; }
