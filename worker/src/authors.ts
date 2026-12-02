@@ -35,7 +35,7 @@
 // Every change goes through write(), which adds its author_log row to the same D1 batch: no link,
 // removal or decision exists without its log entry. The log is append-only.
 import { canonicalId, parseAuthors, toFtsQuery, type Env } from "./db";
-import { html, type Html } from "./html";
+import { html, raw, type Html } from "./html";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
 import { bibtex } from "./license";
@@ -1171,10 +1171,14 @@ async function verifyPost(env: Env, req: Request, url: URL, a: Actor): Promise<R
 // --- link more papers (/authors/find)
 
 export const FIND = "/authors/find";
+const MORE_ICON = raw(
+  `<svg class="cm-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="4.5" cy="10" r="1.6" fill="currentColor"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/><circle cx="15.5" cy="10" r="1.6" fill="currentColor"/></svg>`,
+);
 const MAX_SUGGESTIONS = 50;
 
 const FIND_NOTICES: Record<string, Notice> = {
   added: { ok: "Added." },
+  removed: { ok: "Removed." },
   "added-all": { ok: "Added." },
   checked: { ok: "Checked." },
   taken: { ok: "Another account is linked as this author. Sent to the maintainers." },
@@ -1255,11 +1259,14 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
   const sugg = names ? await suggestions(env, u.id, names) : [];
   const found = q ? await findPapers(env, q) : [];
   const mine = await claimedBy(env, u.id);
+  const own = await papersOf(env, u.id);
 
   const row = (p: PaperLite) => {
     const at = names ? matchingPositions(p.authors, names) : [];
     const action = mine.linked.has(p.id)
-      ? html`<span class="find-state">Yours</span>`
+      ? html`<details class="cm-menu find-menu"><summary class="cm-act" aria-label="More options">${MORE_ICON}</summary><div class="cm-menu-list">
+      <form method="post" action="${FIND}"><input type="hidden" name="action" value="remove"><input type="hidden" name="paper" value="${p.id}">${q && html`<input type="hidden" name="q" value="${q}">`}<button class="cm-menu-item" type="submit">Remove from my profile</button></form>
+    </div></details>`
       : mine.pending.has(p.id)
         ? html`<span class="find-state">Requested</span>`
         : at.length && EPRINT.test(p.id)
@@ -1284,12 +1291,12 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
           : sugg.map(({ p }) => row(p));
 
   return page(env, {
-    title: "Link your papers",
+    title: "Your papers",
     ...NO_STORE,
-    body: html`<div class="settings authors-claim">
+    body: html`<div class="settings authors-claim find-page">
   ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
   ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
-  <h1 class="settings-title">Link your papers</h1>
+  <h1 class="settings-title">Your papers</h1>
   <form method="get" action="${FIND}" class="find-search" role="search">
     <input class="form-control" type="search" name="q" value="${q}" placeholder="Search by title or author, or go to 2024/123" aria-label="Search papers" autocomplete="off">
     <button class="btn btn-outline-dark">Search</button>
@@ -1298,6 +1305,11 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
   html`<section class="acct-section">
   <h2 class="acct-h">Results</h2>
   <div class="acct-card">${found.length ? found.map(row) : html`<div class="acct-row"><span class="acct-sub">No papers found.</span></div>`}</div>
+  </section>`}
+  ${own.length > 0 &&
+  html`<section class="acct-section">
+  <h2 class="acct-h">Linked to you</h2>
+  <div class="acct-card">${own.map((p) => row({ id: p.target, title: p.title, authors: p.authors }))}</div>
   </section>`}
   <section class="acct-section">
   <div class="find-head"><h2 class="acct-h">Papers listing your name</h2>${sugg.length > 1 &&
@@ -1342,6 +1354,14 @@ async function findPost(env: Env, req: Request, url: URL, a: Actor): Promise<Res
   const q = field("q").slice(0, 200);
   const back = (code: string) => redirect303(`${FIND}?${new URLSearchParams(q ? { q, n: code } : { n: code }).toString()}`);
   const u = a.user;
+  if (field("action") === "remove") {
+    // Unlinking needs no ORCID: a link a maintainer approved can go too.
+    const id = normTarget(field("paper"));
+    if (!id) return back("");
+    const ids = (await env.DB.prepare("SELECT id FROM users WHERE id = ?1 OR merged_into = ?1").bind(u.id).all<{ id: string }>()).results.map((x) => x.id);
+    for (const x of ids) await unlink(env, id, x, u.id, "removed_self");
+    return back("removed");
+  }
   const orcid = u.identities.find((i) => i.provider === "orcid")?.providerUserId;
   if (!orcid) return back("");
   switch (field("action")) {

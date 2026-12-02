@@ -194,9 +194,9 @@ html`<section class="acct-section">
   <h2 class="acct-h">Your papers</h2>
   <div class="acct-card">
     ${unverified && html`<a class="acct-row acct-link" href="/authors/verify"><span class="acct-main"><span class="acct-label">Your ORCID record needs verifying</span><span class="acct-sub">${orcidSt!.pending ? "requested, pending" : "until then, its papers don't link to you"}</span></span>${chevron}</a>`}
-    ${papers.map((p) => html`<a class="acct-row acct-link" href="/${p.target}/authors/claim"><span class="acct-main"><span class="acct-label tex">${p.title}</span><span class="acct-sub">${p.target}${p.position === null ? " · which author are you?" : ""}</span></span>${chevron}</a>`)}
-    ${requests.map((r) => html`<a class="acct-row acct-link" href="/${r.target}/authors/claim"><span class="acct-main"><span class="acct-label tex">${r.title}</span><span class="acct-sub">${r.target} · requested, pending</span></span>${chevron}</a>`)}
-    <a class="acct-row acct-link" href="${FIND}"><span class="acct-main"><span class="acct-label">Link more papers</span></span>${chevron}</a>
+    ${papers.map((p) => html`<a class="acct-row acct-link" href="${p.position === null ? `/${p.target}/authors/claim` : `/${p.target}`}"><span class="acct-main"><span class="acct-label tex">${p.title}</span><span class="acct-sub">${p.target}${p.position === null ? " · which author are you?" : ""}</span></span>${chevron}</a>`)}
+    ${requests.map((r) => html`<a class="acct-row acct-link" href="/${r.target}"><span class="acct-main"><span class="acct-label tex">${r.title}</span><span class="acct-sub">${r.target} · requested, pending</span></span>${chevron}</a>`)}
+    <a class="acct-row acct-link" href="${FIND}"><span class="acct-main"><span class="acct-label">Add or remove papers</span></span>${chevron}</a>
   </div>
 </section>`}
 

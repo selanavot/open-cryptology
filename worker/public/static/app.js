@@ -765,7 +765,7 @@
   if (topic && topic.querySelector('option[value="paper"]')) topic.value = "paper";
 })();
 
-// A profile's "Papers listing <name>" line: its owner gets "Link more papers" instead (the page
+// A profile's "Papers listing <name>" line: its owner gets "Add or remove papers" instead (the page
 // is cached for everyone, so who's looking is asked here).
 (function () {
   var more = document.querySelector(".profile-more[data-owner]");
@@ -776,7 +776,15 @@
     var a = more.querySelector("a");
     a.href = "/authors/find";
     a.removeAttribute("rel");
-    a.textContent = "More papers on ePrint? Link them";
+    a.textContent = "Add or remove papers";
     more.hidden = false;
   }, function () { /* the search link stays */ });
+})();
+
+// The ⋯ menus on the "Your papers" page close when you click elsewhere.
+(function () {
+  if (!document.querySelector(".find-menu")) return;
+  document.addEventListener("click", function (e) {
+    document.querySelectorAll(".find-menu[open]").forEach(function (m) { if (!m.contains(e.target)) m.open = false; });
+  });
 })();
