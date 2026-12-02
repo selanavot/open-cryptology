@@ -764,3 +764,19 @@
   var topic = document.getElementById("c-topic");
   if (topic && topic.querySelector('option[value="paper"]')) topic.value = "paper";
 })();
+
+// A profile's "Papers listing <name>" line: its owner gets "Link more papers" instead (the page
+// is cached for everyone, so who's looking is asked here).
+(function () {
+  var more = document.querySelector(".profile-more[data-owner]");
+  if (!more || !/(^|; )oc_login=/.test(document.cookie)) return;
+  fetch("/api/me", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    var me = d && d.user;
+    if (!me || me.id !== more.getAttribute("data-owner")) return;
+    var a = more.querySelector("a");
+    a.href = "/authors/find";
+    a.removeAttribute("rel");
+    a.textContent = "More papers on ePrint? Link them";
+    more.hidden = false;
+  }, function () { /* the search link stays */ });
+})();

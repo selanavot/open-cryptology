@@ -7,6 +7,8 @@
 //                              you?" (a linked author's goes to their profile)
 //   /<paper>/authors/claim     signed in: "I'm an author" (signed out: log in first). Check your
 //                              ORCID record, or ask the maintainers; remove yourself; say which author
+//   /authors/find              signed in: link more papers: suggestions by name (verified ORCID
+//                              record), re-check the record, or claim a paper by its id
 //   /authors/verify            signed in: your ORCID record, whether it's vouched for, and asking the
 //                              maintainers to verify it
 //   /review/authors            maintainers: open requests with their evidence, recent events, any paper
@@ -23,20 +25,23 @@
 //                     checks on the claim page, and when a maintainer verifies the record.
 //   manuscript-orcid  the manuscript's uploader gave that ORCID iD for an author, and the iD's
 //                     record goes by that author's name.
+//   orcid-name        the person added it themselves (/authors/find): their ORCID record is vouched
+//                     for and its name matches an author in the paper's metadata. Grants nothing new:
+//                     they could add the paper to that record by hand and it would link.
 //   maintainer        a maintainer approved the person's request for a paper not on their ORCID record.
 // Only a maintainer links a second account to an author someone is already linked as.
 // Nothing comes from PDFs: they can be uploaded by anyone.
 //
 // Every change goes through write(), which adds its author_log row to the same D1 batch: no link,
 // removal or decision exists without its log entry. The log is append-only.
-import { canonicalId, parseAuthors, type Env } from "./db";
+import { canonicalId, parseAuthors, toFtsQuery, type Env } from "./db";
 import { html, type Html } from "./html";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
 import { bibtex } from "./license";
-import { isMiss, matchingPositions, matchWork, parsePerson, parseWorks, recordName, titleKeywords, eprintIdOf, vouched, workEvidence, type Miss, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
+import { isMiss, matchingPositions, matchWork, parsePerson, parseWorks, recordName, recordNames, titleKeywords, eprintIdOf, vouched, workEvidence, type Miss, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
 
-export type Via = "orcid-work" | "manuscript-orcid" | "maintainer";
+export type Via = "orcid-work" | "orcid-name" | "manuscript-orcid" | "maintainer";
 type Event =
   | "linked"
   | "removed"
@@ -300,6 +305,7 @@ export async function authorIds(env: Env, target: string): Promise<Set<string>> 
 export interface PaperOf {
   target: string;
   title: string;
+  authors: string[];
   position: number | null;
   via: Via;
   createdAt: string;
@@ -309,14 +315,15 @@ export interface PaperOf {
 export async function papersOf(env: Env, userId: string): Promise<PaperOf[]> {
   const r = await env.DB.prepare(
     `SELECT a.target, a.position, a.via, a.created_at,
-            COALESCE(p.title, (SELECT v.title FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS title
+            COALESCE(p.title, (SELECT v.title FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS title,
+            COALESCE(p.authors, (SELECT v.authors FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS authors
        FROM paper_authors a LEFT JOIN papers p ON p.id = a.target
       WHERE a.user_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1) AND a.removed_at IS NULL
         AND (p.id IS NOT NULL OR a.target IN (SELECT id FROM manuscripts WHERE removed_at IS NULL))
       LIMIT 500`,
   )
     .bind(userId)
-    .all<{ target: string; position: number | null; via: Via; created_at: string; title: string }>();
+    .all<{ target: string; position: number | null; via: Via; created_at: string; title: string; authors: string | null }>();
   // Newest paper first: by year, then ePrint number (manuscripts by date, after that year's papers).
   const key = (t: string) => {
     const m = EPRINT.exec(t);
@@ -330,7 +337,7 @@ export async function papersOf(env: Env, userId: string): Promise<PaperOf[]> {
   return r.results
     .filter((x) => !seen.has(x.target) && seen.add(x.target))
     .sort((a, b) => order(a.target, b.target))
-    .map((x) => ({ target: x.target, title: x.title, position: x.position, via: x.via, createdAt: x.created_at }));
+    .map((x) => ({ target: x.target, title: x.title, authors: parseAuthors(x.authors), position: x.position, via: x.via, createdAt: x.created_at }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -772,11 +779,12 @@ async function notifyRequests(env: Env, origin: string): Promise<void> {
 // pages
 
 const PATH_RE = /^\/(\d{4}\/\d{1,6}|\d{4}-\d{2}-\d{2}\/\d{1,4})\/authors(\/claim|\/\d{1,3})?\/?$/;
-export const isAuthorsPath = (path: string): boolean => PATH_RE.test(path) || path === "/review/authors" || path === "/review/authors/act" || path === VERIFY;
+export const isAuthorsPath = (path: string): boolean => PATH_RE.test(path) || path === "/review/authors" || path === "/review/authors/act" || path === VERIFY || path === FIND;
 export const claimHref = (target: string, position: number | null = null) => `/${target}/authors/claim${position === null ? "" : `?as=${position}`}`;
 
 const VIA_TEXT: Record<Via, string> = {
   "orcid-work": "through ORCID",
+  "orcid-name": "by name, on a verified ORCID record",
   "manuscript-orcid": "through the uploader's ORCID iDs",
   maintainer: "approved by the maintainers",
 };
@@ -789,6 +797,8 @@ function publicEvent(t: Target, e: { at: string; event: Event; via: Via | null; 
   const how =
     e.via === "orcid-work"
       ? html` · ORCID <a href="https://orcid.org/${String(ev.orcid ?? "")}" rel="nofollow noopener">${String(ev.orcid ?? "")}</a> lists it${ev.added_by === "self" ? " (added by them)" : ev.added_by ? html` (added by ${String(ev.added_by)})` : ""}${ev.rule === "title" ? ", matched by title" : ""}${(ev.vouched_by as { maintainers?: boolean } | undefined)?.maintainers ? "; the maintainers verified the record" : ""}`
+      : e.via === "orcid-name"
+        ? html` · added by them; their verified ORCID record <a href="https://orcid.org/${String(ev.orcid ?? "")}" rel="nofollow noopener">${String(ev.orcid ?? "")}</a> goes by that name`
       : e.via === "manuscript-orcid"
         ? html` · the uploader gave their ORCID iD`
         : e.via === "maintainer"
@@ -1117,6 +1127,21 @@ async function verifyPage(env: Env, a: Actor, notice: Notice): Promise<Response>
   });
 }
 
+/** Re-read an account's ORCID record and link what it lists (rate-limited, logged). A notice code. */
+async function checkRecord(env: Env, userId: string, orcid: string): Promise<string> {
+  const since = new Date(Date.now() - 3600_000).toISOString();
+  const n = (
+    await env.DB.prepare("SELECT count(*) AS n FROM author_log WHERE by = ?1 AND event IN ('checked', 'check_no_match') AND at > ?2")
+      .bind(userId, since)
+      .first<{ n: number }>()
+  )?.n ?? 0;
+  if (n >= CHECKS_HOURLY) return "rate";
+  const s = await syncOrcid(env, userId, orcid);
+  if (!s.record) return "orcid";
+  await write(env, { target: recordTarget(orcid), userId, by: userId, event: "checked", evidence: { orcid, works: s.record.works.length, matched: s.matches.size, vouched_by: s.voucher } }, () => []);
+  return "checked";
+}
+
 async function verifyPost(env: Env, req: Request, url: URL, a: Actor): Promise<Response> {
   const form = await req.formData().catch(() => new FormData());
   const field = (k: string) => String(form.get(k) ?? "").trim();
@@ -1126,19 +1151,8 @@ async function verifyPost(env: Env, req: Request, url: URL, a: Actor): Promise<R
   if (!orcid) return back("");
   const target = recordTarget(orcid);
   switch (field("action")) {
-    case "check": {
-      const since = new Date(Date.now() - 3600_000).toISOString();
-      const n = (
-        await env.DB.prepare("SELECT count(*) AS n FROM author_log WHERE by = ?1 AND event IN ('checked', 'check_no_match') AND at > ?2")
-          .bind(u.id, since)
-          .first<{ n: number }>()
-      )?.n ?? 0;
-      if (n >= CHECKS_HOURLY) return back("rate");
-      const s = await syncOrcid(env, u.id, orcid);
-      if (!s.record) return back("orcid");
-      await write(env, { target, userId: u.id, by: u.id, event: "checked", evidence: { orcid, works: s.record.works.length, matched: s.matches.size, vouched_by: s.voucher } }, () => []);
-      return back("checked");
-    }
+    case "check":
+      return back(await checkRecord(env, u.id, orcid));
     case "request":
       return back(await requestVerification(env, url, u, orcid, field("note").replace(/\r\n?/g, "\n").slice(0, MAX_NOTE)));
     case "withdraw": {
@@ -1149,6 +1163,208 @@ async function verifyPost(env: Env, req: Request, url: URL, a: Actor): Promise<R
         ]);
       }
       return back("withdrawn");
+    }
+  }
+  return back("");
+}
+
+// --- link more papers (/authors/find)
+
+export const FIND = "/authors/find";
+const MAX_SUGGESTIONS = 50;
+
+const FIND_NOTICES: Record<string, Notice> = {
+  added: { ok: "Added." },
+  "added-all": { ok: "Added." },
+  checked: { ok: "Checked." },
+  taken: { ok: "Another account is linked as this author. Sent to the maintainers." },
+  pending: { err: "Your request is already with the maintainers." },
+  "no-match": { err: "Your ORCID record's name doesn't match an author of that paper." },
+  unvouched: { err: "Your ORCID record needs verifying first." },
+  blocked: { err: "A maintainer removed this link. Ask the maintainers." },
+  orcid: { err: "ORCID didn't answer. Try again in a minute." },
+  rate: { err: "That's a lot of checks. Try again later." },
+  "request-rate": { err: "That's a lot of requests for one day. Try again tomorrow." },
+  id: { err: "That isn't a paper here." },
+};
+
+type Names = ReturnType<typeof parsePerson>;
+
+/** ePrint papers listing one of the record's names that this account isn't linked to, hasn't
+ *  removed itself from and hasn't asked about, newest first. */
+async function suggestions(env: Env, userId: string, names: Names): Promise<{ p: PaperLite; positions: number[] }[]> {
+  const fams = [...new Set(recordNames(names).map(([, f]) => [...f].sort((a, b) => b.length - a.length)[0]).filter((f) => f && f.length >= 2))];
+  if (!fams.length) return [];
+  const q = fams.map((f) => `authors : ${ftsWord(f)}`).join(" OR ");
+  const [rows, mine] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT p.id, p.title, p.authors FROM papers_fts f JOIN papers p ON p.rowid = f.rowid
+        WHERE papers_fts MATCH ?1 AND p.withdrawn = 0 ORDER BY p.year DESC, p.num DESC LIMIT 500`,
+    ).bind(q),
+    env.DB.prepare(
+      `SELECT target FROM paper_authors WHERE user_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1)
+       UNION SELECT target FROM author_requests WHERE user_id = ?1 AND decided_at IS NULL`,
+    ).bind(userId),
+  ]);
+  const skip = new Set((mine.results as { target: string }[]).map((x) => x.target));
+  const out: { p: PaperLite; positions: number[] }[] = [];
+  for (const r of rows.results as { id: string; title: string; authors: string }[]) {
+    if (skip.has(r.id)) continue;
+    const p = { id: r.id, title: r.title, authors: parseAuthors(r.authors) };
+    const positions = matchingPositions(p.authors, names);
+    if (positions.length) out.push({ p, positions });
+    if (out.length >= MAX_SUGGESTIONS) break;
+  }
+  return out;
+}
+
+/** Papers this account is linked to (or removed itself from), and ones it asked about. */
+async function claimedBy(env: Env, userId: string): Promise<{ linked: Set<string>; pending: Set<string> }> {
+  const [l, r] = await env.DB.batch([
+    env.DB.prepare("SELECT target, removed_at FROM paper_authors WHERE user_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1)").bind(userId),
+    env.DB.prepare("SELECT target FROM author_requests WHERE user_id = ?1 AND decided_at IS NULL").bind(userId),
+  ]);
+  const rows = l.results as { target: string; removed_at: string | null }[];
+  return { linked: new Set(rows.filter((x) => !x.removed_at).map((x) => x.target)), pending: new Set((r.results as { target: string }[]).map((x) => x.target)) };
+}
+
+/** Papers for the search box: the one paper an id names, else a full-text search. */
+async function findPapers(env: Env, q: string): Promise<PaperLite[]> {
+  const id = normTarget(q);
+  if (id) {
+    const t = await loadTarget(env, id);
+    return t ? [{ id: t.id, title: t.title, authors: t.authors }] : [];
+  }
+  const fts = toFtsQuery(q);
+  if (!fts) return [];
+  const r = await env.DB.prepare(
+    `SELECT p.id, p.title, p.authors FROM papers_fts f JOIN papers p ON p.rowid = f.rowid
+      WHERE papers_fts MATCH ?1 ORDER BY bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) LIMIT 20`,
+  )
+    .bind(fts)
+    .all<{ id: string; title: string; authors: string }>()
+    .catch(() => ({ results: [] as { id: string; title: string; authors: string }[] }));
+  return r.results.map((x) => ({ id: x.id, title: x.title, authors: parseAuthors(x.authors) }));
+}
+
+async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<Response> {
+  const u = a.user;
+  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
+  const st = await orcidStatusOf(env, u);
+  const names = st?.voucher ? await readOrcidNames(env, st.orcid) : null;
+  const sugg = names ? await suggestions(env, u.id, names) : [];
+  const found = q ? await findPapers(env, q) : [];
+  const mine = await claimedBy(env, u.id);
+
+  const row = (p: PaperLite) => {
+    const at = names ? matchingPositions(p.authors, names) : [];
+    const action = mine.linked.has(p.id)
+      ? html`<span class="find-state">Yours</span>`
+      : mine.pending.has(p.id)
+        ? html`<span class="find-state">Requested</span>`
+        : at.length && EPRINT.test(p.id)
+          ? html`<form method="post" action="${FIND}"><input type="hidden" name="action" value="add"><input type="hidden" name="paper" value="${p.id}">${q && html`<input type="hidden" name="q" value="${q}">`}<button class="btn btn-sm btn-outline-dark">Add</button></form>`
+          : html`<a class="btn btn-sm btn-outline-dark" href="${claimHref(p.id)}">Claim</a>`;
+    return html`<div class="acct-row find-row"><span class="acct-main">
+    <a class="acct-label tex" href="/${p.id}">${p.title}</a>
+    <span class="acct-sub">${p.id} · ${p.authors.map((n, i) => html`${i ? ", " : ""}${at.includes(i) ? html`<strong>${n}</strong>` : n}`)}</span></span>
+    ${action}
+  </div>`;
+  };
+
+  const suggested = !st
+    ? html`<div class="acct-row acct-row-top"><span class="acct-main"><span class="acct-sub">Sign in with ORCID to see papers that list your name.</span>
+    <a class="btn btn-sm btn-outline-dark mt-2" href="/account">Connect ORCID</a></span></div>`
+    : !st.voucher
+      ? html`<a class="acct-row acct-link" href="${VERIFY}"><span class="acct-main"><span class="acct-label">Verify your ORCID record</span><span class="acct-sub">to see papers that list your name</span></span></a>`
+      : !names
+        ? html`<div class="acct-row"><span class="acct-sub">ORCID didn't answer. Try again in a minute.</span></div>`
+        : !sugg.length
+          ? html`<div class="acct-row"><span class="acct-sub">No other papers list ${recordName(names)}.</span></div>`
+          : sugg.map(({ p }) => row(p));
+
+  return page(env, {
+    title: "Link your papers",
+    ...NO_STORE,
+    body: html`<div class="settings authors-claim">
+  ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
+  ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
+  <h1 class="settings-title">Link your papers</h1>
+  <form method="get" action="${FIND}" class="find-search" role="search">
+    <input class="form-control" type="search" name="q" value="${q}" placeholder="Search by title or author, or go to 2024/123" aria-label="Search papers" autocomplete="off">
+    <button class="btn btn-outline-dark">Search</button>
+  </form>
+  ${q &&
+  html`<section class="acct-section">
+  <h2 class="acct-h">Results</h2>
+  <div class="acct-card">${found.length ? found.map(row) : html`<div class="acct-row"><span class="acct-sub">No papers found.</span></div>`}</div>
+  </section>`}
+  <section class="acct-section">
+  <div class="find-head"><h2 class="acct-h">Papers listing your name</h2>${sugg.length > 1 &&
+    html`<form method="post" action="${FIND}"><input type="hidden" name="action" value="add-all"><button class="btn btn-sm btn-outline-dark">Add all ${sugg.length}</button></form>`}</div>
+  <div class="acct-card">${suggested}</div>
+  </section>
+  ${st &&
+  html`<section class="acct-section">
+  <h2 class="acct-h">From your ORCID record</h2>
+  <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">
+    <span class="acct-sub">Add papers to your <a href="https://orcid.org/${st.orcid}" rel="noopener">ORCID record</a> (visible to Everyone), then check.</span>
+    <form method="post" action="${FIND}" class="mt-2"><input type="hidden" name="action" value="check"><button class="btn btn-sm btn-outline-dark">Check my ORCID record</button></form>
+  </span></div></div>
+  </section>`}
+</div>`,
+  });
+}
+
+/** What adding by name needs: a vouched-for record, and its names as ORCID has them now. */
+async function nameContext(env: Env, orcid: string): Promise<{ orcid: string; names: Names; voucher: Voucher } | string> {
+  const voucher = voucherOf(await recordRow(env, orcid));
+  if (!voucher) return "unvouched";
+  const names = await readOrcidNames(env, orcid);
+  return names ? { orcid, names, voucher } : "orcid";
+}
+
+/** Link one paper whose author list has the record's name (a slot someone else holds goes to the
+ *  maintainers instead). A notice code. */
+async function addByName(env: Env, url: URL, u: User, t: Target, c: { orcid: string; names: Names; voucher: Voucher }): Promise<string> {
+  const positions = matchingPositions(t.authors, c.names);
+  if (!positions.length) return "no-match";
+  const position = positions.length === 1 ? positions[0] : null;
+  const evidence = { orcid: c.orcid, orcid_name: recordName(c.names), author: position !== null ? t.authors[position] : null, rule: "name", vouched_by: c.voucher };
+  const res = await link(env, { target: t.id, userId: u.id, position, via: "orcid-name", by: u.id, orcid: c.orcid, evidence, explicit: true });
+  if (res === "taken") return makeRequest(env, url, u, t, position, "", { orcid_name: evidence }, "taken");
+  return res === "blocked" ? "blocked" : "added";
+}
+
+async function findPost(env: Env, req: Request, url: URL, a: Actor): Promise<Response> {
+  const form = await req.formData().catch(() => new FormData());
+  const field = (k: string) => String(form.get(k) ?? "").trim();
+  const q = field("q").slice(0, 200);
+  const back = (code: string) => redirect303(`${FIND}?${new URLSearchParams(q ? { q, n: code } : { n: code }).toString()}`);
+  const u = a.user;
+  const orcid = u.identities.find((i) => i.provider === "orcid")?.providerUserId;
+  if (!orcid) return back("");
+  switch (field("action")) {
+    case "check": {
+      const code = await checkRecord(env, u.id, orcid);
+      return back(code);
+    }
+    case "add": {
+      const id = normTarget(field("paper"));
+      const t = id ? await loadTarget(env, id) : null;
+      if (!t || t.kind !== "eprint") return back("id");
+      const ctx = await nameContext(env, orcid);
+      if (typeof ctx === "string") return back(ctx);
+      return back(await addByName(env, url, u, t, ctx));
+    }
+    case "add-all": {
+      const ctx = await nameContext(env, orcid);
+      if (typeof ctx === "string") return back(ctx);
+      for (const { p } of await suggestions(env, u.id, ctx.names)) {
+        const t = await loadTarget(env, p.id);
+        if (t) await addByName(env, url, u, t, ctx);
+      }
+      return back("added-all");
     }
   }
   return back("");
@@ -1370,14 +1586,18 @@ export async function handleAuthors(req: Request, env: Env, url: URL): Promise<R
     return reviewPage(env, url);
   }
 
-  if (path === VERIFY) {
+  if (path === VERIFY || path === FIND) {
     const a = await requireUser(env, req);
     if (isAuthFailure(a)) {
-      if (a.code === "signin") return redirect303(`/account?next=${encodeURIComponent(VERIFY)}`);
+      if (a.code === "signin") return redirect303(`/account?next=${encodeURIComponent(path)}`);
       return messagePage(env, 403, "Rejected", html`<p>Cross-site requests aren't accepted.</p>`, NO_STORE);
     }
     if (a.user.suspended) return messagePage(env, 403, "Account suspended", html`<p>Your account is suspended.</p>`, NO_STORE);
     if (a.user.botBio !== null) return messagePage(env, 403, "Bots can't be authors", html`<p>Bot accounts can't claim authorship.</p>`, NO_STORE);
+    if (path === FIND) {
+      if (isPost) return findPost(env, req, url, a);
+      return findPage(env, a, url, FIND_NOTICES[url.searchParams.get("n") ?? ""] ?? {});
+    }
     if (isPost) return verifyPost(env, req, url, a);
     return verifyPage(env, a, VERIFY_NOTICES[url.searchParams.get("n") ?? ""] ?? {});
   }

@@ -160,7 +160,7 @@ const nameTokens = (s: string) =>
     .filter(Boolean);
 
 /** The names an ORCID record goes by, each as [given tokens, family tokens]. */
-function recordNames(r: Pick<OrcidRecord, "given" | "family" | "credit" | "others">): [string[], string[]][] {
+export function recordNames(r: Pick<OrcidRecord, "given" | "family" | "credit" | "others">): [string[], string[]][] {
   const out: [string[], string[]][] = [];
   if (r.family) out.push([nameTokens(r.given), nameTokens(r.family)]);
   for (const n of [r.credit, ...r.others]) {

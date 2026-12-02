@@ -9,14 +9,14 @@
 import type { Env } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
 import { citeControl, icons, messagePage, metaList, page } from "./layout";
-import { avatar, identityDetail, providerTag } from "./account";
+import { avatar, identityChip } from "./account";
 import { currentUser, isAuthFailure, publicUsers, redirect303, requireUser, type User } from "./auth";
 import { siteOrigin } from "./seo";
 import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, commentsSection, loadThread } from "./comments";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
-import { authorHref, claimCard, linkedPositions, papersOf, syncManuscript, type PaperOf } from "./authors";
+import { authorHref, authorSearchHref, claimCard, linkedPositions, papersOf, syncManuscript } from "./authors";
 
 export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf)?\/?$/;
 const BOT_AVATAR_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
@@ -427,9 +427,15 @@ const reportUser = (id: string) =>
   html`<a class="report-link profile-report" href="${reportHref("user", id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`;
 
 /** A person's public profile: their log-in methods and the manuscripts they uploaded. */
-/** A profile's papers: each links to the paper, and to how the account was linked to it. */
-const authoredList = (ps: PaperOf[]): Html =>
-  html`<ul class="authors-papers">${ps.map((p) => html`<li><a href="/${p.target}">${p.target}</a> <span class="tex">${p.title}</span> <a class="text-muted small" href="/${p.target}/authors">how</a></li>`)}</ul>`;
+/** A profile's papers, as rows: title, then id and authors. */
+const paperList = (ps: { id: string; title: string; authors: string[]; withdrawn?: boolean }[]): Html =>
+  html`<ol class="profile-papers">${ps.map(
+    (p) =>
+      html`<li><a class="profile-paper" href="/${p.id}"><span class="profile-paper-title tex">${p.title}</span><span class="profile-paper-meta"><span class="profile-paper-id">${p.id}</span>${p.withdrawn && " · withdrawn"}${p.authors.length > 0 && html` · ${p.authors.join(", ")}`}</span></a></li>`,
+  )}</ol>`;
+
+const profileSection = (title: string, n: number, body: Html): Html =>
+  html`<section class="profile-section"><h2 class="profile-h">${title} <span class="profile-count">${n}</span></h2>${body}</section>`;
 
 async function profilePage(env: Env, userId: string, url: URL): Promise<Response> {
   const u = (await publicUsers(env, [userId])).get(userId);
@@ -460,17 +466,17 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     katex: true,
     cache: "public, max-age=300",
     body: html`<div class="ms-profile">
-  <header class="ms-profile-head">
+  <header class="profile-head">
     ${avatar(u, "avatar-lg")}
-    <div>
-      <h1 class="ms-title">${u.displayName}</h1>
-      <ul class="ms-idents">${u.identities.map((i) => html`<li>${providerTag(i.provider)} ${identityDetail(i)}</li>`)}</ul>
+    <div class="profile-who">
+      <h1 class="profile-name">${u.displayName}</h1>
+      ${u.identities.length > 0 && html`<ul class="profile-idents">${u.identities.map((i) => html`<li>${identityChip(i)}</li>`)}</ul>`}
     </div>
     ${reportUser(u.id)}
   </header>
-  ${authored.length > 0 && html`<h5 class="ms-day">Author of</h5>${authoredList(authored)}`}
-  <h5 class="ms-day">Original manuscripts uploaded</h5>
-  ${r.results.length ? await rowsHtml(env, r.results) : html`<p class="text-muted">None yet.</p>`}
+  ${authored.length > 0 && profileSection("Author of", authored.length, paperList(authored.map((p) => ({ id: p.target, title: p.title, authors: p.authors }))))}
+  <p class="profile-more" data-owner="${u.id}"${authored.length ? "" : raw(" hidden")}><a href="${authorSearchHref(u.displayName)}" rel="nofollow">Papers listing ${u.displayName}</a></p>
+  ${r.results.length > 0 && profileSection("Original manuscripts uploaded", r.results.length, paperList(r.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at }))))}
 </div>`,
   });
 }
