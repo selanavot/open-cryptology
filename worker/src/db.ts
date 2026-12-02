@@ -247,11 +247,15 @@ export async function search(
   page: number,
   perPage: number,
   sort: "relevance" | "new",
+  year?: number,
 ): Promise<{ total: number; hits: SearchHit[] }> {
   const order = sort === "new" ? "p.year DESC, p.num DESC" : "score";
   const offset = (page - 1) * perPage;
+  const y = year ?? null;
   const [count, rows] = await env.DB.batch([
-    env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(ftsQuery),
+    year
+      ? env.DB.prepare("SELECT count(*) AS n FROM papers_fts JOIN papers p ON p.rowid = papers_fts.rowid WHERE papers_fts MATCH ?1 AND p.year = ?2").bind(ftsQuery, year)
+      : env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(ftsQuery),
     env.DB.prepare(
       `SELECT p.id, p.year, p.num, p.title, p.authors, p.category, p.license_code, p.submitted,
               p.withdrawn, p.withdrawn_on, (p.pdf_key IS NOT NULL) AS has_pdf,
@@ -260,10 +264,10 @@ export async function search(
               snippet(papers_fts, 3, ?4, ?5, '…', 36) AS snip,
               bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS score
          FROM papers_fts JOIN papers p ON p.rowid = papers_fts.rowid
-        WHERE papers_fts MATCH ?1
+        WHERE papers_fts MATCH ?1 AND (?6 IS NULL OR p.year = ?6)
         ORDER BY ${order}
         LIMIT ?2 OFFSET ?3`,
-    ).bind(ftsQuery, perPage, offset, HL_OPEN, HL_CLOSE),
+    ).bind(ftsQuery, perPage, offset, HL_OPEN, HL_CLOSE, y),
   ]);
   const total = Number((count.results?.[0] as { n?: number } | undefined)?.n ?? 0);
   return { total, hits: (rows.results ?? []) as unknown as SearchHit[] };

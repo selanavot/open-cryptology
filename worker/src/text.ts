@@ -34,7 +34,7 @@ licenses), then original manuscripts, posting them, and comments.
   you get a 404 with a plain-text explanation, or JSON if you send Accept: application/json)
   This is the latest copy we hold. Other stored copies: ${origin}/YYYY/NNN/versions/YYYYMMDDThhmmssZ.pdf
   (listed in the JSON "versions"; the stamp is when the public copy was captured).
-- All papers of a year, with which ones have a PDF (HTML): ${origin}/YYYY   e.g. ${origin}/2024
+- All papers of a year, with which ones have a PDF (HTML): ${origin}/YYYY   e.g. ${origin}/2024 (lists a month at a time: ?month=1-12; ?q= searches the year)
 - Papers that need a PDF (missing, or ours may be outdated), newest first:
   ${origin}/api/missing (JSON)   ${origin}/missing (HTML)
   Filters: ?status=all|missing|outdated&year=YYYY&page=N (2,000 per page; follow "next").

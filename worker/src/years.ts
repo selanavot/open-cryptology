@@ -10,7 +10,7 @@
 // ones only; and one small square per paper of a year (green = PDF here, grey = missing, yellow =
 // may be outdated (ePrint changed the paper after our copy was captured), blue = upload in review;
 // grey and yellow ones link to the upload box).
-import { canonicalId, parseAuthors, type Env } from "./db";
+import { canonicalId, parseAuthors, search, toFtsQuery, type Env } from "./db";
 import { esc, html, raw, type Html } from "./html";
 import { card, hasTex, messagePage, page } from "./layout";
 import { fmtInt } from "./pages";
@@ -243,18 +243,51 @@ export async function gridFragment(env: Env, origin: string, year: number): Prom
   return new Response(homeGrid(years, shown, cells).toString(), { headers: { ...headers, "cache-control": "public, max-age=300" } });
 }
 
-/** A year's papers, newest first, with what the grid needs. */
+/** A year's papers, with what the grid needs. */
 interface YearRow extends Cell {
   id: string;
   authors: string;
+  submitted: string | null;
 }
 
-/** /YYYY: coverage of the year (tiles, squares), then every paper of the year. */
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** Years up to this many papers list them all; bigger ones list a month at a time. */
+const LIST_ALL = 300;
+const FOUND_PAGE = 100;
+
+/** Each paper's month (1-12). ePrint numbers papers in order of submission, so a paper whose date
+ *  is missing or from another year takes the month of the papers before it. */
+function monthsOf(year: number, rows: YearRow[]): Map<number, number> {
+  const out = new Map<number, number>();
+  let m = 1;
+  for (const r of rows) {
+    if (r.submitted?.startsWith(`${year}-`)) m = Math.max(m, Number(r.submitted.slice(5, 7)) || m);
+    out.set(r.num, m);
+  }
+  return out;
+}
+
+/** One paper of the list: title, a few authors, and its id and PDF on the side. */
+function yearRow(p: YearRow): Html {
+  const authors = parseAuthors(p.authors);
+  const status = p.pending
+    ? html`<span>in review</span>`
+    : p.outdated
+      ? html`<a href="/${p.id}#upload">may be outdated</a>`
+      : p.have
+        ? html`<a href="/${p.id}.pdf">PDF</a>`
+        : html`<a href="/${p.id}#upload">upload a PDF</a>`;
+  return html`<li><div class="yl-main"><a class="result-title tex" href="/${p.id}">${p.title || "Withdrawn paper"}</a>${authors.length ? html`<div class="year-authors">${authors.length > 4 ? `${authors.slice(0, 3).join(", ")} and ${authors.length - 3} more` : authors.join(", ")}</div>` : ""}</div>
+    <div class="yl-meta"><a class="paperlink" href="/${p.id}">${p.id}</a> · ${status}${p.withdrawn ? html` · withdrawn` : ""}</div></li>\n`;
+}
+
+/** /YYYY: coverage of the year (tiles, squares, each a link to its paper), then its papers: all of
+ *  them in a small year, a month at a time (?month=) in a big one, or those matching ?q=. */
 export async function yearPage(env: Env, url: URL, year: number): Promise<Response> {
   const [cachedYears, r] = await Promise.all([
     yearStats(env, url.origin),
     env.DB.prepare(
-      `SELECT id, num, title, authors, pdf_key IS NOT NULL AS have, withdrawn,
+      `SELECT id, num, title, authors, submitted, pdf_key IS NOT NULL AS have, withdrawn,
          ((pdf_key IS NULL OR ${STALE}) AND ${PENDING}) AS pending,
          (${STALE} AND NOT ${PENDING}) AS outdated
        FROM papers WHERE year = ?1 ORDER BY num`,
@@ -272,8 +305,59 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
   const years = cachedYears.map((y) => (y.year === year ? sel : y));
   const missing = missingOf(sel);
   // Withdrawn papers we know nothing about have no page worth listing (still a square in the grid).
-  const listed = rows.filter((p) => !p.withdrawn || p.title).reverse();
+  const listed = rows.filter((p) => !p.withdrawn || p.title);
   const origin = siteOrigin(env, url);
+
+  // Which papers to list.
+  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
+  const fts = q ? toFtsQuery(q) : "";
+  const byMonth = monthsOf(year, rows);
+  const counts = new Map<number, number>();
+  for (const p of listed) counts.set(byMonth.get(p.num)!, (counts.get(byMonth.get(p.num)!) ?? 0) + 1);
+  const monthly = listed.length > LIST_ALL;
+  const asked = Number(url.searchParams.get("month"));
+  const month = monthly ? (counts.has(asked) ? asked : Math.max(...counts.keys())) : 0;
+
+  let shown: YearRow[];
+  let heading: Html | string;
+  let pager: Html | "" = "";
+  if (q) {
+    const pg = Math.max(1, Math.floor(Number(url.searchParams.get("page")) || 1));
+    const { total, hits } = fts ? await search(env, fts, pg, FOUND_PAGE, "new", year) : { total: 0, hits: [] };
+    const byId = new Map(rows.map((p) => [p.id, p]));
+    shown = hits.map((h) => byId.get(h.id)).filter((p): p is YearRow => !!p);
+    heading = `${fmtInt(total)} matching “${q}”`;
+    const link = (n: number) => `/${year}?${new URLSearchParams({ q, ...(n > 1 ? { page: String(n) } : {}) })}#papers`;
+    if (pg > 1 || pg * FOUND_PAGE < total)
+      pager = html`<nav class="bot-feed-pages" aria-label="Results pages">${pg > 1 ? html`<a href="${link(pg - 1)}">Previous</a>` : html`<span></span>`}${pg * FOUND_PAGE < total ? html`<a href="${link(pg + 1)}">Next</a>` : ""}</nav>`;
+  } else if (monthly) {
+    shown = listed.filter((p) => byMonth.get(p.num) === month).reverse();
+    heading = `${MONTHS[month - 1]} ${year}`;
+  } else {
+    shown = [...listed].reverse();
+    heading = `All ${papersWord(listed.length)}, newest first`;
+  }
+
+  const title = q ? `Papers from ${year}: ${q}` : monthly && url.searchParams.has("month") ? `Papers from ${MONTHS[month - 1]} ${year}` : `Papers from ${year}`;
+  // The list part: search box, months, one month's (or the search's) papers.
+  const papers = html`<div id="papers" class="year-papers mt-4" data-title="${title}">
+  <form class="year-filter" method="get" action="/${year}#papers" role="search">
+    <input type="search" name="q" class="form-control form-control-sm" value="${q}" placeholder="Search ${year}" aria-label="Search papers from ${year}">
+  </form>
+  ${monthly && html`<nav class="year-months" aria-label="Months">${[...counts.keys()].sort((a, b) => a - b).map(
+    (m) => html`<a href="/${year}?month=${m}#papers"${!q && m === month ? html` aria-current="page"` : ""}>${MONTHS[m - 1].slice(0, 3)} <span>${fmtInt(counts.get(m)!)}</span></a>`,
+  )}</nav>`}
+  <h5 class="mt-3">${heading}</h5>
+  ${q && !shown.length ? html`<p class="text-muted">No papers from ${year} match that.</p>` : ""}
+  <ol class="year-list">${shown.map(yearRow)}</ol>
+  ${pager}
+</div>`;
+  // ?part=papers: just that part, for app.js to swap in when another month is picked.
+  if (url.searchParams.get("part") === "papers") {
+    return new Response(papers.toString(), {
+      headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", "cache-control": "public, max-age=300" },
+    });
+  }
   const body = html`<section class="year-page">
   <h3 class="mb-3">Papers from ${year}</h3>
   ${yearTiles(years, year)}
@@ -281,29 +365,17 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
   ${!!(missing || sel.outdated) && html`<p class="small mb-2 grid-hint">Click a missing or yellow square to upload, or see <a href="/missing?year=${year}">the list</a>.</p>`}
   ${paperGrid(year, rows)}
   ${legend(rows)}
-  <h5 class="mt-4">All ${papersWord(listed.length)}, newest first</h5>
-  <ol class="year-list">
-    ${listed.map((p) => {
-      const authors = parseAuthors(p.authors);
-      const status = p.pending
-        ? html` <span class="text-muted small">upload in review</span>`
-        : p.outdated
-        ? html` <a class="small" href="/${p.id}#upload">may be outdated: upload the latest</a>`
-        : p.have
-        ? html` <a href="/${p.id}.pdf">(PDF)</a>`
-        : html` <a class="small" href="/${p.id}#upload">no PDF yet: upload it</a>`;
-      return html`<li><a class="paperlink" href="/${p.id}">${p.id}</a>${status}${p.withdrawn ? html` <span class="badge bg-secondary">withdrawn</span>` : ""}
-      <div><a class="result-title tex" href="/${p.id}">${p.title || "Withdrawn paper"}</a>${authors.length ? html`<span class="year-authors"> · ${authors.length > 6 ? `${authors.slice(0, 6).join(", ")}, and ${authors.length - 6} more` : authors.join(", ")}</span>` : ""}</div></li>\n`;
-    })}
-  </ol>
+  ${papers}
 </section>`;
   return page(env, {
-    title: `Papers from ${year}`,
+    title,
     description: `All ${fmtInt(listed.length)} papers from the Cryptology ePrint Archive in ${year}, with abstracts and PDFs, on Open Cryptology.`,
     body,
-    canonical: `${origin}/${year}`,
+    canonical: `${origin}/${year}${monthly && url.searchParams.has("month") ? `?month=${month}` : ""}`,
+    noindex: !!q,
     ogImage: ogImage(origin),
-    katex: hasTex(...listed.map((p) => p.title)),
+    katex: hasTex(...shown.map((p) => p.title)),
+    texPreview: true, // another month's titles may need KaTeX (app.js loads it then)
     cache: "public, max-age=300",
   });
 }
