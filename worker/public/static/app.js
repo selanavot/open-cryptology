@@ -747,8 +747,8 @@
       }
     }
 
-    // A reply, edit or status box under a comment, cloned from the template. A status box (from
-    // Close issue, Reopen or Respond: `ctl`) shows the change above an optional note.
+    // A reply, edit or status box under a comment, cloned from the template. A status box (from a
+    // toggle in an Issue's line: `ctl`) shows the change above an optional note.
     function openBox(c, kind, ctl) {
       var open = c.querySelector(":scope > .cm-content > .cm-composer");
       if (open) {
@@ -771,7 +771,7 @@
         var first = sec.querySelector(".cm-section > .cm-composer");
         if (c.hasAttribute("data-kind") && first) {
           var ks = first.querySelector(".cm-labels").cloneNode(true);
-          ks.querySelector(".cm-closed-check").remove(); // changed with Close issue / Reopen
+          ks.querySelector(".cm-state").remove(); // changed with the toggle in the Issue's line
           ks.querySelector(".cm-issue-switch input").checked = c.getAttribute("data-kind") === "issue";
           ks.querySelectorAll('input[name="severity"]').forEach(function (x) { x.checked = x.value === c.getAttribute("data-severity"); });
           var sl = ks.querySelector(".cm-severity-label");
@@ -786,7 +786,11 @@
         body.hidden = true;
         body.after(form);
       } else if (kind === "status") {
+        // A toggle in the Issue's line: the change, said to be public, above a note (needed to
+        // disagree); it shows as pending until confirmed. The authors' current response again withdraws it.
         var field = ctl.getAttribute("data-status"), to = ctl.getAttribute("data-to");
+        var again = ctl.getAttribute("aria-pressed") === "true";
+        if (again) to = "none";
         form.action = "/comments/" + id + "/status";
         form.querySelector('input[name="reply_to"]').remove();
         var h = document.createElement("input");
@@ -796,16 +800,20 @@
         form.prepend(h);
         var change = document.createElement("div");
         change.className = "cm-change";
-        var was = c.querySelector(':scope > .cm-content .cm-st[data-st="' + field + '"]');
-        if (was) change.append(was.cloneNode(true), Object.assign(document.createElement("span"), { className: "cm-change-arrow", textContent: "\u2192" }));
-        change.append(Object.assign(document.createElement("span"), { className: "cm-st cm-st-" + to, textContent: ctl.getAttribute("data-label") }));
+        var was = c.querySelector(':scope > .cm-content .cm-st[data-st="' + field + '"]').cloneNode(true);
+        was.hidden = false;
+        change.append(was, Object.assign(document.createElement("span"), { className: "cm-change-arrow", textContent: "\u2192" }));
+        change.append(Object.assign(document.createElement("span"), { className: "cm-st cm-st-" + to, textContent: again ? "No response from the authors" : ctl.getAttribute("data-label") }));
+        change.append(Object.assign(document.createElement("span"), { className: "cm-change-note", textContent: "Public: this adds a comment to the thread." }));
         form.prepend(change);
+        ctl.classList.add("is-pending");
+        form.addEventListener("oc-close", function () { ctl.classList.remove("is-pending"); });
         var why = field === "authors" && to === "disagree";
         box.required = why;
         box.placeholder = why ? "Why you disagree" : "Add a note (optional)";
         box.setAttribute("aria-label", why ? "Why you disagree" : "Add a note");
-        form.querySelector(".cm-submit").textContent = field === "state" ? (to === "closed" ? "Close issue" : "Reopen") : "Respond";
-        c.querySelector(":scope > .cm-content > .cm-actions").after(form);
+        form.querySelector(".cm-submit").textContent = field === "state" ? (to === "closed" ? "Close issue" : "Reopen") : again ? "Withdraw" : "Respond";
+        c.querySelector(":scope > .cm-content > .cm-issue-line").after(form);
       } else {
         form.querySelector('input[name="reply_to"]').value = id;
         box.placeholder = "Add a reply";
@@ -814,6 +822,7 @@
       }
       var w = wire(form, {
         cancel: function () {
+          form.dispatchEvent(new Event("oc-close"));
           form.remove();
           body.hidden = false;
         },
@@ -845,8 +854,9 @@
         e.preventDefault();
         var menu = el.closest("details");
         if (menu) menu.open = false;
-        if (el.matches("[data-status]")) openBox(c, "status", el);
-        else openBox(c, el.matches("[data-edit]") ? "edit" : "reply");
+        if (el.matches("[data-status]")) {
+          if (!(el.getAttribute("aria-pressed") === "true" && el.getAttribute("data-status") === "state")) openBox(c, "status", el);
+        } else openBox(c, el.matches("[data-edit]") ? "edit" : "reply");
       }
     });
     document.addEventListener("click", function (e) {
@@ -936,9 +946,12 @@
       var author = (sec.getAttribute("data-authors") || "").split(" ").indexOf(me.id) >= 0;
       sec.querySelectorAll(".cm[data-owner]").forEach(function (c) {
         var own = c.getAttribute("data-owner") === me.id;
-        // An Issue's status controls: close/reopen for its poster (and maintainers), Respond for authors.
-        c.querySelectorAll(":scope > .cm-content > .cm-actions > [data-st]").forEach(function (it) {
-          it.hidden = !(it.getAttribute("data-st") === "author" ? author : own || mod);
+        // An Issue's toggles, in place of their words: the state for its poster (and maintainers),
+        // the response for the paper's authors.
+        c.querySelectorAll(":scope > .cm-content > .cm-issue-line > [data-ctl]").forEach(function (it) {
+          var can = it.getAttribute("data-ctl") === "author" ? author : own || mod;
+          it.hidden = !can;
+          it.previousElementSibling.hidden = can;
         });
         var menu = c.querySelector(":scope > .cm-content > .cm-actions > .cm-menu:not([data-st])");
         if (!menu) return;

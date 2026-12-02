@@ -586,7 +586,7 @@ function composer(action: string, o: { submit: string; replyTo?: number; value?:
   // a row of its own under the switch (app.js enables it; disabled, it isn't sent). The hidden
   // "comment" comes first so an edit can switch a post back (the route reads the last kind sent).
   // app.js copies the title and the switch into the edit box of a post. An Issue can be posted
-  // already closed (the box at the end of the severity row); edits don't change it.
+  // closed (the State toggle at the end of the severity row); edits don't change it.
   const top = o.replyTo === undefined;
   const title = top
     ? html`<input class="cm-title-input" type="text" name="title" maxlength="${MAX_TITLE}" required placeholder="Title" aria-label="Title" autocomplete="off">`
@@ -595,7 +595,9 @@ function composer(action: string, o: { submit: string; replyTo?: number; value?:
     ? html`<div class="cm-labels"><input type="hidden" name="kind" value="comment"><label class="cm-issue-switch"><input type="checkbox" name="kind" value="issue"><span>${KIND_LABEL.issue}</span></label>
     <div class="cm-severity" hidden><span class="cm-severity-label" id="${o.id}-sev">Severity</span><span class="cm-seg" role="radiogroup" aria-labelledby="${o.id}-sev">${SEVERITY.map(
         (l) => html`<label class="cm-sev-${l.key}" title="${l.short}"><input type="radio" name="severity" value="${l.key}" required disabled><span>${l.label}</span></label>`,
-      )}</span><a class="cm-severity-help" href="/severity" target="_blank" rel="noopener" title="What the levels mean" aria-label="What the levels mean">?</a><label class="cm-closed-check"><input type="checkbox" name="state" value="closed" disabled>Already closed</label></div></div>`
+      )}</span><a class="cm-severity-help" href="/severity" target="_blank" rel="noopener" title="What the levels mean" aria-label="What the levels mean">?</a><span class="cm-state"><span class="cm-severity-label" id="${o.id}-state">State</span><span class="cm-seg" role="radiogroup" aria-labelledby="${o.id}-state">${ISSUE_STATES.map(
+        (st) => html`<label class="cm-st-${st}"><input type="radio" name="state" value="${st}"${st === "open" ? " checked" : ""} disabled><span>${STATE_LABEL[st]}</span></label>`,
+      )}</span></span></div></div>`
     : "";
   return html`<form class="cm-composer" method="post" action="${action}">
   ${o.replyTo !== undefined ? html`<input type="hidden" name="reply_to" value="${o.replyTo || ""}">` : ""}
@@ -626,6 +628,7 @@ function issueChip(severity: string | null): Html {
 }
 
 const STATE_LABEL: Record<IssueState, string> = { open: "Open", closed: "Closed" };
+const RESPONSE_SHORT: Record<Response_, string> = { agree: "Agree", disagree: "Disagree", fixed: "Fixed" };
 const RESPONSE_LABEL: Record<Response_ | "none", string> = {
   none: "No response from the authors",
   agree: "Authors agree",
@@ -643,7 +646,9 @@ const EVENT_TEXT: Record<string, string> = {
 };
 
 /** An Issue's line under its title, in words: "High issue · Open · Authors disagree". The
- *  severity links to what the level means; the history page shows it alone. */
+ *  severity links to what the level means; the history page shows it alone. Next to each word is
+ *  its toggle, hidden: app.js shows it (and hides the word) to who can change it, the state to the
+ *  poster and maintainers, the response to the paper's authors. A click asks first (app.js). */
 function issueLine(severity: string | null, c?: Pick<Row, "issue_state" | "authors_response">): Html {
   const l = severityLevel(severity);
   const sev = l
@@ -652,22 +657,11 @@ function issueLine(severity: string | null, c?: Pick<Row, "issue_state" | "autho
   if (!c) return html`<div class="cm-issue-line">${sev}</div>`;
   const st = c.issue_state === "closed" ? "closed" : "open";
   const a = c.authors_response ?? "none";
-  return html`<div class="cm-issue-line">${sev}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}" data-st="state">${STATE_LABEL[st]}</span><span class="cm-dot">·</span><span class="cm-st cm-st-${a}" data-st="authors">${RESPONSE_LABEL[a] ?? a}</span></div>`;
-}
-
-/** The controls under an Issue (app.js shows them): close or reopen for its poster and
- *  maintainers, the response for the paper's authors. Each opens the reply box for a note. */
-function statusControls(c: Row): Html {
-  const closed = c.issue_state === "closed";
-  const to = closed ? "open" : "closed";
-  return html`<button type="button" class="cm-act" data-status="state" data-to="${to}" data-label="${STATE_LABEL[to]}" data-st="poster" hidden><span>${closed ? "Reopen" : "Close issue"}</span></button>
-      <details class="cm-menu" data-st="author" hidden>
-        <summary class="cm-act">Respond</summary>
-        <div class="cm-menu-list cm-st-menu" role="menu">${RESPONSES.map(
-          (r) =>
-            html`<button type="button" class="cm-menu-item" role="menuitemradio" aria-checked="${c.authors_response === r ? "true" : "false"}" data-status="authors" data-to="${r}" data-label="${RESPONSE_LABEL[r]}">${{ agree: "Agree", disagree: "Disagree", fixed: "Fixed" }[r]}</button>`,
-        )}</div>
-      </details>`;
+  const seg = (field: string, label: string, opts: [string, string, string][], on: string) =>
+    html`<span class="cm-seg cm-st-seg" role="group" aria-label="${label}">${opts.map(
+      ([to, text, word]) => html`<button type="button" class="cm-st-${to}" data-status="${field}" data-to="${to}" data-label="${word}" aria-pressed="${to === on ? "true" : "false"}">${text}</button>`,
+    )}</span>`;
+  return html`<div class="cm-issue-line">${sev}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}" data-st="state">${STATE_LABEL[st]}</span><span class="cm-st-ctl" data-ctl="poster" hidden>${seg("state", "State", ISSUE_STATES.map((x) => [x, STATE_LABEL[x], STATE_LABEL[x]]), st)}</span><span class="cm-dot">·</span><span class="cm-st cm-st-${a}" data-st="authors">${RESPONSE_LABEL[a] ?? a}</span><span class="cm-st-ctl" data-ctl="author" hidden><span class="cm-st-ctl-label">Authors</span>${seg("authors", "The authors’ response", RESPONSES.map((x) => [x, RESPONSE_SHORT[x], RESPONSE_LABEL[x]]), a)}</span></div>`;
 }
 
 /** A post's title: the header line says who, the title what (an Issue's line under it).
@@ -806,7 +800,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
     <button type="button" class="cm-expand" aria-label="Expand thread"${fold ? "" : " hidden"}>${ICON.plus}</button>
     ${line}
   </div>`;
-  const actions = (extra: Html | "" = "") => html`<div class="cm-actions">
+  const actions = () => html`<div class="cm-actions">
       <form class="cm-vote" method="post" action="/comments/${c.id}/vote">
         <button class="cm-act cm-up" name="vote" value="1" aria-label="Upvote" aria-pressed="false">${ICON.up}</button>
         <span class="cm-score" aria-label="Score">${c.score}</span>
@@ -814,7 +808,6 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
       </form>
       <a class="cm-act" href="${login}" rel="nofollow" data-reply="${c.id}" data-login="${LOGIN_HEADING}">${ICON.reply}<span>Reply</span></a>
       <button type="button" class="cm-act" data-share>${ICON.link}<span>Copy link</span></button>
-      ${extra}
       <details class="cm-menu">
         <summary class="cm-act" aria-label="More options">${ICON.more}</summary>
         <div class="cm-menu-list">
@@ -852,7 +845,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
   <div class="cm-content">
     <div class="cm-head">${live ? html`<a class="cm-name" href="/u/${live.id}">${live.displayName}</a>${flairs(t, live)}` : html`<span class="cm-name cm-name-gone">deleted user</span>`}<span class="cm-dot">·</span>${time}${c.edited_at && !deleted ? html`<span class="cm-dot">·</span><a class="cm-edited" href="/comments/${c.id}/history" rel="nofollow" title="${day(c.edited_at)}: see earlier versions">edited</a>` : ""}${versionNote(t, c, parent)}</div>
     ${deleted ? html`<div class="cm-body cm-body-gone">Comment deleted</div>` : html`${post && c.title ? postTitle(c.title) : ""}${issue ? issueLine(c.severity, c) : ""}<div class="cm-body tex">${bodyHtml(c.body, t)}</div>
-    ${actions(issue ? statusControls(c) : "")}`}
+    ${actions()}`}
     ${inner}${more?.get(c.id) ? html`<a class="cm-more" href="/${t.target}?thread=${c.id}#comment-${c.id}">${more.get(c.id)} more ${more.get(c.id) === 1 ? "reply" : "replies"}</a>` : ""}
   </div>
 </article>`,

@@ -991,29 +991,41 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .cm-sev-word.cm-sev-medium { color: #8f2a1c; }
 .cm-sev-word.cm-sev-low { color: #4d4538; }
 .cm-st { white-space: nowrap; }
-.cm-st-none { color: var(--muted); }
-.cm-st-open, .cm-st-fixed { color: #2f5d3a; font-weight: 600; }
-.cm-st-closed { font-weight: 600; }
-.cm-st-agree, .cm-st-disagree { color: #7a5a00; font-weight: 600; }
+.cm-st.cm-st-none { color: var(--muted); }
+.cm-st.cm-st-open, .cm-st.cm-st-fixed { color: #2f5d3a; font-weight: 600; }
+.cm-st.cm-st-closed { font-weight: 600; }
+.cm-st.cm-st-agree, .cm-st.cm-st-disagree { color: #7a5a00; font-weight: 600; }
 /* a closed Issue is quieter than an open one: its title and severity fade, but still read */
 .cm[data-state="closed"] > .cm-content > .cm-post-title > .cm-post-text { color: #4d4a43; font-weight: 600; }
 .cm[data-state="closed"] > .cm-content > .cm-issue-line .cm-sev-word { opacity: .65; }
+/* who can change it gets a toggle in place of the word (app.js), the composer's segmented look;
+   the current value lit in its colour, a clicked one marked until confirmed */
+.cm-st-ctl { display: inline-flex; align-items: center; gap: .35rem; align-self: center; }
+.cm-st-ctl[hidden] { display: none; }
+.cm-st-ctl-label { font-weight: 600; }
+.cm-st-seg button { display: block; margin: 0; padding: .16rem .55rem; border: 0; background: none; font: inherit; font-size: .72rem; font-weight: 600; line-height: 1.2; color: var(--muted); cursor: pointer; }
+.cm-st-seg button + button { border-left: 1px solid var(--border); }
+.cm-st-seg button:hover { background: var(--sand); color: var(--text); }
+.cm-st-seg button:focus-visible { outline: 0; box-shadow: inset 0 0 0 .15rem var(--focus); }
+.cm-st-seg button[aria-pressed="true"] { font-weight: 750; cursor: default; }
+.cm-st-seg [data-status="authors"][aria-pressed="true"] { cursor: pointer; }
+.cm-st-seg button.is-pending { box-shadow: inset 0 0 0 1px var(--text); color: var(--text); }
+.cm-st-seg .cm-st-open[aria-pressed="true"], .cm-st-seg .cm-st-fixed[aria-pressed="true"],
+.cm-state .cm-st-open input:checked + span { color: #2f5d3a; background: #e6f1e6; }
+.cm-st-seg .cm-st-closed[aria-pressed="true"], .cm-state .cm-st-closed input:checked + span { color: var(--text); background: var(--sand-2); }
+.cm-st-seg .cm-st-agree[aria-pressed="true"], .cm-st-seg .cm-st-disagree[aria-pressed="true"] { color: #5c4300; background: #fff1c3; }
 /* a change to it, in the thread: one line, the note (if any) under it */
 .cm-ev { color: var(--text); }
 .cm-event-bare { padding-top: .45rem; }
 .cm-event-bare > .cm-gutter .avatar-xs { width: 1.35rem; height: 1.35rem; font-size: .5rem; margin-top: .2rem; }
-/* the authors' Respond menu: a check on the current response */
-.cm-menu[open] > summary.cm-act { background: #f2f1ec; color: var(--text); }
-.cm-st-menu .cm-menu-item { display: flex; align-items: center; gap: .5rem; white-space: nowrap; }
-.cm-st-menu .cm-menu-item::before { content: ""; width: .9rem; flex: none; }
-.cm-st-menu .cm-menu-item[aria-checked="true"]::before { content: "\2713"; font-weight: 700; }
-/* the box a change opens: the change above the note */
-.cm-change { display: flex; align-items: center; gap: .4rem; padding: .65rem 1rem 0; }
+/* the box a toggle opens: the change, that it is public, then the note */
+.cm-change { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .4rem; padding: .65rem 1rem 0; }
 .cm-change-arrow { color: #b0aea6; font-size: .8rem; }
-/* an Issue's severity: a row of its own under the switch, "Already closed" at its end */
+.cm-change-note { flex-basis: 100%; font-size: .78rem; color: var(--muted); }
+.cm-content > .cm-issue-line + .cm-composer { margin: .25rem 0 .6rem; }
+/* an Issue's severity: a row of its own under the switch, the State toggle at its end */
 .cm-labels .cm-severity { flex-basis: 100%; }
-.cm-closed-check { display: inline-flex; align-items: center; gap: .35rem; margin-left: auto; font-size: .78rem; font-weight: 600; color: var(--muted); cursor: pointer; }
-.cm-closed-check input { margin: 0; width: .8rem; height: .8rem; accent-color: var(--muted); cursor: pointer; }
+.cm-state { display: inline-flex; align-items: center; gap: .45rem; margin-left: auto; }
 
 /* votes: up arrow, score, down arrow; the person's own vote is lit (app.js) */
 .cm-vote { display: inline-flex; align-items: center; margin: 0 .3rem 0 .2rem; }

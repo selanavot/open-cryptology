@@ -168,8 +168,8 @@ test("the page shows the Issue line, event lines, and folds closed Issues", asyn
   const page = await t.text(`/${ID}`);
   const article = (id: number) => new RegExp(`<article[^>]*id="comment-${id}"[\\s\\S]*?</article>`).exec(page)![0];
   // chips after the title
-  assert.match(article(open), /<span class="cm-post-text tex">Still broken<\/span><\/h3><div class="cm-issue-line"><a class="cm-sev-word cm-sev-high"[^>]*>High issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-open" data-st="state">Open<\/span><span class="cm-dot">·<\/span><span class="cm-st cm-st-disagree" data-st="authors">Authors disagree<\/span><\/div>/);
-  assert.match(page, /<span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-dot">·<\/span><span class="cm-st cm-st-none" data-st="authors">No response from the authors<\/span>/);
+  assert.match(article(open), /<span class="cm-post-text tex">Still broken<\/span><\/h3><div class="cm-issue-line"><a class="cm-sev-word cm-sev-high"[^>]*>High issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-open" data-st="state">Open<\/span><span class="cm-st-ctl" data-ctl="poster" hidden>[\s\S]*?<\/span><\/span><span class="cm-dot">·<\/span><span class="cm-st cm-st-disagree" data-st="authors">Authors disagree<\/span><span class="cm-st-ctl" data-ctl="author" hidden>/);
+  assert.match(page, /<span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-st-ctl" data-ctl="poster" hidden>[\s\S]*?<\/span><\/span><span class="cm-dot">·<\/span><span class="cm-st cm-st-none" data-st="authors">No response from the authors<\/span>/);
   // the closed one starts folded, the open one doesn't
   assert.match(page, new RegExp(`<article class="cm is-collapsed" id="comment-${closed}"[^>]*data-state="closed"`));
   assert.match(page, new RegExp(`<article class="cm" id="comment-${open}"[^>]*data-state="open"`));
@@ -177,9 +177,9 @@ test("the page shows the Issue line, event lines, and folds closed Issues", asyn
   assert.match(page, /<span class="cm-ev"><span class="cm-mention"><a class="cm-name" href="\/u\/[a-z2-7]+">@Ada Author<\/a><span class="cm-flair cm-flair-author"[^>]*>Author<\/span><\/span> disagrees<\/span>/);
   assert.match(page, /disagrees<\/span>[\s\S]*?<div class="cm-body tex">It holds; see Lemma 2.<\/div>/);
   assert.match(page, /<article class="cm cm-event cm-event-bare"[^>]*>[\s\S]*?@Pat Poster<\/a><\/span> closed this<\/span>/);
-  // controls for the poster and authors, hidden until app.js knows who is looking
-  assert.match(page, /data-status="state" data-to="closed"[^>]*data-st="poster" hidden/);
-  assert.match(page, /<details class="cm-menu" data-st="author" hidden>/);
+  // toggles for the poster and authors next to the words, hidden until app.js knows who is looking
+  assert.match(article(open), /data-st="state">Open<\/span><span class="cm-st-ctl" data-ctl="poster" hidden><span class="cm-seg cm-st-seg" role="group" aria-label="State"><button type="button" class="cm-st-open" data-status="state" data-to="open" data-label="Open" aria-pressed="true">Open<\/button><button type="button" class="cm-st-closed" data-status="state" data-to="closed" data-label="Closed" aria-pressed="false">Closed<\/button>/);
+  assert.match(article(open), /data-st="authors">Authors disagree<\/span><span class="cm-st-ctl" data-ctl="author" hidden>[\s\S]*?data-to="disagree" data-label="Authors disagree" aria-pressed="true">Disagree<\/button>/);
   assert.match(page, /data-authors="[a-z2-7]{12}"/);
   // the count leaves out events without a note: 2 posts and 1 note
   assert.match(page, /Discussion <span class="cm-count">3<\/span>/);
@@ -217,5 +217,5 @@ test("a bot posts an Issue already closed, critical, about an earlier version, i
   assert.ok(a, "folded closed Issue on the page");
   assert.match(a, /<button type="button" class="cm-expand" aria-label="Expand thread">/, "expandable");
   assert.match(a, new RegExp(`<a class="cm-ver" href="/${ID}/versions/${OLD}.pdf"`));
-  assert.match(a, /<span class="cm-post-text tex">Two-round signing[^<]*<\/span><\/h3><div class="cm-issue-line"><a class="cm-sev-word cm-sev-critical"[^>]*>Critical issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-dot">·<\/span><span class="cm-st cm-st-none" data-st="authors">No response from the authors<\/span>/);
+  assert.match(a, /<span class="cm-post-text tex">Two-round signing[^<]*<\/span><\/h3><div class="cm-issue-line"><a class="cm-sev-word cm-sev-critical"[^>]*>Critical issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-st-ctl" data-ctl="poster" hidden>[\s\S]*?<\/span><\/span><span class="cm-dot">·<\/span><span class="cm-st cm-st-none" data-st="authors">No response from the authors<\/span>/);
 });
