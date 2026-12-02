@@ -88,7 +88,7 @@ test("editing keeps, changes or drops an Issue's severity", async () => {
 const person = (id: string) => ({ id, displayName: "Ada", customName: null, botBio: null, avatar: "", role: "user", identities: [], deleted: false });
 const row = (o: object) => ({ target: "2024/123", user_id: "u1", reply_to: null, body: "b", state: "visible", created_at: "2026-11-25T00:00:00Z", edited_at: null, kind: "comment", title: "T", severity: null, score: 0, ...o });
 
-test("a posted Issue's chip shows its severity and links to the levels", () => {
+test("a posted Issue's line shows its severity and links to the levels", () => {
   const t = {
     target: "2024/123",
     uploader: null,
@@ -97,9 +97,9 @@ test("a posted Issue's chip shows its severity and links to the levels", () => {
   } as unknown as Thread;
   const h = String(commentsSection(t, new URL("https://x.test/2024/123")));
   assert.match(h, /id="comment-1" data-kind="issue" data-severity="critical"/);
-  assert.match(h, /<a class="cm-flair cm-flair-issue cm-sev cm-sev-critical" href="\/severity#critical"[^>]*>Critical issue<\/a><span class="cm-post-text tex">Broken<\/span><span class="cm-st cm-st-open"/);
+  assert.match(h, /<span class="cm-post-text tex">Broken<\/span><\/h3><div class="cm-issue-line"><a class="cm-sev-word cm-sev-critical" href="\/severity#critical"[^>]*>Critical issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-open"/);
   assert.match(h, /id="comment-2" data-kind="issue" data-state="open" data-owner/); // from before severities: no attribute
-  assert.match(h, /<span class="cm-flair cm-flair-issue">Issue<\/span>/);
+  assert.match(h, /<div class="cm-issue-line"><span class="cm-sev-word">Issue<\/span>/);
   assert.doesNotMatch(h, /id="comment-3"[^>]*data-severity/);
   assert.doesNotMatch(h, /id="comment-3"[^>]*data-kind="issue"/);
   // the composer: the Issue switch after a hidden "comment" (the route reads the last kind sent)

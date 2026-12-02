@@ -656,24 +656,20 @@
       var title = form.querySelector(".cm-title-input");
       var sw = form.querySelector('.cm-issue-switch input');
       var kindOf = function () { return sw && sw.checked ? "issue" : "comment"; };
-      // An Issue needs a severity, and is posted open or closed: these show (and are sent) only
-      // while the Issue switch is on.
+      // An Issue needs a severity, and may be posted already closed: these show (and are sent)
+      // only while the Issue switch is on.
       var sev = form.querySelector(".cm-severity");
-      var st = form.querySelector(".cm-state");
       var syncSeverity = function () {
         if (!sev) return;
-        [sev, st].forEach(function (el) {
-          if (!el) return;
-          el.hidden = kindOf() !== "issue";
-          el.querySelectorAll("input").forEach(function (x) { x.disabled = el.hidden; });
-        });
+        sev.hidden = kindOf() !== "issue";
+        sev.querySelectorAll("input").forEach(function (x) { x.disabled = sev.hidden; });
         sw.parentNode.classList.toggle("is-on", sw.checked);
       };
       var grow = function () {
         box.style.height = "auto";
         box.style.height = box.scrollHeight + 2 + "px";
         submit.disabled = (box.required && !box.value.trim()) || !!(title && title.required && !title.value.trim()) ||
-          !!(sev && !sev.hidden && !sev.querySelector("input:checked"));
+          !!(sev && !sev.hidden && !sev.querySelector('input[name="severity"]:checked'));
       };
       if (title) title.addEventListener("input", grow);
       if (sev) sev.querySelectorAll("input").forEach(function (x) { x.addEventListener("change", grow); });
@@ -775,7 +771,7 @@
         var first = sec.querySelector(".cm-section > .cm-composer");
         if (c.hasAttribute("data-kind") && first) {
           var ks = first.querySelector(".cm-labels").cloneNode(true);
-          ks.querySelector(".cm-state").remove(); // open or closed: changed with Close issue / Reopen
+          ks.querySelector(".cm-closed-check").remove(); // changed with Close issue / Reopen
           ks.querySelector(".cm-issue-switch input").checked = c.getAttribute("data-kind") === "issue";
           ks.querySelectorAll('input[name="severity"]').forEach(function (x) { x.checked = x.value === c.getAttribute("data-severity"); });
           var sl = ks.querySelector(".cm-severity-label");

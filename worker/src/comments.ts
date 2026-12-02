@@ -583,22 +583,19 @@ const ICON = {
 function composer(action: string, o: { submit: string; replyTo?: number; value?: string; id: string }): Html {
   // Only the box at the top starts a post, so only it has the title (above the text) and the
   // Issue switch (under it). A post is a comment unless the switch is on; then the severity shows,
-  // a segmented control at the right (app.js enables it; disabled, it isn't sent). The hidden
+  // a row of its own under the switch (app.js enables it; disabled, it isn't sent). The hidden
   // "comment" comes first so an edit can switch a post back (the route reads the last kind sent).
   // app.js copies the title and the switch into the edit box of a post. An Issue can be posted
-  // open or closed (the control next to the switch, also enabled by app.js); edits don't change it.
+  // already closed (the box at the end of the severity row); edits don't change it.
   const top = o.replyTo === undefined;
   const title = top
     ? html`<input class="cm-title-input" type="text" name="title" maxlength="${MAX_TITLE}" required placeholder="Title" aria-label="Title" autocomplete="off">`
     : "";
   const labels = top
     ? html`<div class="cm-labels"><input type="hidden" name="kind" value="comment"><label class="cm-issue-switch"><input type="checkbox" name="kind" value="issue"><span>${KIND_LABEL.issue}</span></label>
-    <span class="cm-seg cm-state" role="radiogroup" aria-label="State" hidden>${ISSUE_STATES.map(
-        (st) => html`<label><input type="radio" name="state" value="${st}"${st === "open" ? " checked" : ""} disabled><span>${STATE_LABEL[st]}</span></label>`,
-      )}</span>
     <div class="cm-severity" hidden><span class="cm-severity-label" id="${o.id}-sev">Severity</span><span class="cm-seg" role="radiogroup" aria-labelledby="${o.id}-sev">${SEVERITY.map(
         (l) => html`<label class="cm-sev-${l.key}" title="${l.short}"><input type="radio" name="severity" value="${l.key}" required disabled><span>${l.label}</span></label>`,
-      )}</span><a class="cm-severity-help" href="/severity" target="_blank" rel="noopener" title="What the levels mean" aria-label="What the levels mean">?</a></div></div>`
+      )}</span><a class="cm-severity-help" href="/severity" target="_blank" rel="noopener" title="What the levels mean" aria-label="What the levels mean">?</a><label class="cm-closed-check"><input type="checkbox" name="state" value="closed" disabled>Already closed</label></div></div>`
     : "";
   return html`<form class="cm-composer" method="post" action="${action}">
   ${o.replyTo !== undefined ? html`<input type="hidden" name="reply_to" value="${o.replyTo || ""}">` : ""}
@@ -645,11 +642,17 @@ const EVENT_TEXT: Record<string, string> = {
   "authors:none": "withdrew the authors’ response",
 };
 
-/** An Issue's state and the authors' response, as quiet chips after its title. */
-function statusChips(c: Pick<Row, "issue_state" | "authors_response">): Html {
+/** An Issue's line under its title, in words: "High issue · Open · Authors disagree". The
+ *  severity links to what the level means; the history page shows it alone. */
+function issueLine(severity: string | null, c?: Pick<Row, "issue_state" | "authors_response">): Html {
+  const l = severityLevel(severity);
+  const sev = l
+    ? html`<a class="cm-sev-word cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${l.label} issue</a>`
+    : html`<span class="cm-sev-word">${KIND_LABEL.issue}</span>`;
+  if (!c) return html`<div class="cm-issue-line">${sev}</div>`;
   const st = c.issue_state === "closed" ? "closed" : "open";
   const a = c.authors_response ?? "none";
-  return html`<span class="cm-st cm-st-${st}" data-st="state">${STATE_LABEL[st]}</span><span class="cm-st cm-st-${a}" data-st="authors">${RESPONSE_LABEL[a] ?? a}</span>`;
+  return html`<div class="cm-issue-line">${sev}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}" data-st="state">${STATE_LABEL[st]}</span><span class="cm-dot">·</span><span class="cm-st cm-st-${a}" data-st="authors">${RESPONSE_LABEL[a] ?? a}</span></div>`;
 }
 
 /** The controls under an Issue (app.js shows them): close or reopen for its poster and
@@ -667,15 +670,10 @@ function statusControls(c: Row): Html {
       </details>`;
 }
 
-/** A post's chip: an Issue's (nothing for a comment). */
-function kindChip(kind: Kind, severity: string | null): Html | "" {
-  return kind === "issue" ? issueChip(severity) : "";
-}
-
-/** A post's title, its label in front: the header line then says who, the title line what.
+/** A post's title: the header line says who, the title what (an Issue's line under it).
  *  app.js reads the title's text from .cm-post-text. */
-function postTitle(kind: Kind, severity: string | null, title: string, after: Html | "" = ""): Html {
-  return html`<h3 class="cm-post-title">${kindChip(kind, severity)}<span class="cm-post-text tex">${title}</span>${after}</h3>`;
+function postTitle(title: string): Html {
+  return html`<h3 class="cm-post-title"><span class="cm-post-text tex">${title}</span></h3>`;
 }
 
 /** "on the 2025-03-01 version" (linked to that copy) or "on v1", when a comment is about another
@@ -852,8 +850,8 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
     html`<article class="cm${deleted ? " cm-deleted" : ""}${fold ? " is-collapsed" : ""}" id="comment-${c.id}"${c.reply_to == null ? html` data-kind="${c.kind}"` : ""}${c.reply_to == null && c.severity ? html` data-severity="${c.severity}"` : ""}${issue ? html` data-state="${c.issue_state === "closed" ? "closed" : "open"}"` : ""}${deleted ? "" : html` data-owner="${owner}"`}>
   ${gutter}
   <div class="cm-content">
-    <div class="cm-head">${post && !c.title ? html`${kindChip(c.kind, c.severity)}${issue ? statusChips(c) : ""}` : ""}${live ? html`<a class="cm-name" href="/u/${live.id}">${live.displayName}</a>${flairs(t, live)}` : html`<span class="cm-name cm-name-gone">deleted user</span>`}<span class="cm-dot">·</span>${time}${c.edited_at && !deleted ? html`<span class="cm-dot">·</span><a class="cm-edited" href="/comments/${c.id}/history" rel="nofollow" title="${day(c.edited_at)}: see earlier versions">edited</a>` : ""}${versionNote(t, c, parent)}</div>
-    ${deleted ? html`<div class="cm-body cm-body-gone">Comment deleted</div>` : html`${post && c.title ? postTitle(c.kind, c.severity, c.title, issue ? statusChips(c) : "") : ""}<div class="cm-body tex">${bodyHtml(c.body, t)}</div>
+    <div class="cm-head">${live ? html`<a class="cm-name" href="/u/${live.id}">${live.displayName}</a>${flairs(t, live)}` : html`<span class="cm-name cm-name-gone">deleted user</span>`}<span class="cm-dot">·</span>${time}${c.edited_at && !deleted ? html`<span class="cm-dot">·</span><a class="cm-edited" href="/comments/${c.id}/history" rel="nofollow" title="${day(c.edited_at)}: see earlier versions">edited</a>` : ""}${versionNote(t, c, parent)}</div>
+    ${deleted ? html`<div class="cm-body cm-body-gone">Comment deleted</div>` : html`${post && c.title ? postTitle(c.title) : ""}${issue ? issueLine(c.severity, c) : ""}<div class="cm-body tex">${bodyHtml(c.body, t)}</div>
     ${actions(issue ? statusControls(c) : "")}`}
     ${inner}${more?.get(c.id) ? html`<a class="cm-more" href="/${t.target}?thread=${c.id}#comment-${c.id}">${more.get(c.id)} more ${more.get(c.id) === 1 ? "reply" : "replies"}</a>` : ""}
   </div>
@@ -1164,8 +1162,8 @@ async function historyPage(env: Env, url: URL, id: number): Promise<Response> {
   ${versions.map((v, k) => {
     const i = h.first + k;
     return html`<article class="cm-version">
-    <div class="cm-head">${top && !v.title ? kindChip(v.kind, v.severity) : ""}<span class="cm-version-when">${i === 0 ? "Current" : i === h.total - 1 && !h.lost ? "Original" : "Earlier"} · <time datetime="${v.since}">${day(v.since)}</time></span></div>
-    ${top && v.title ? postTitle(v.kind, v.severity, v.title) : ""}<div class="cm-body tex">${bodyHtml(v.body, { people, authors })}</div>
+    <div class="cm-head"><span class="cm-version-when">${i === 0 ? "Current" : i === h.total - 1 && !h.lost ? "Original" : "Earlier"} · <time datetime="${v.since}">${day(v.since)}</time></span></div>
+    ${top && v.title ? postTitle(v.title) : ""}${top && v.kind === "issue" ? issueLine(v.severity) : ""}<div class="cm-body tex">${bodyHtml(v.body, { people, authors })}</div>
   </article>`;
   })}
   ${h.lost && html`<p class="text-muted small">Earlier versions weren’t kept.</p>`}

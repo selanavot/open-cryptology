@@ -158,7 +158,7 @@ test("a poster who is also an author sets both; replies and comments have no sta
   assert.ok(author);
 });
 
-test("the page shows chips, event lines, and folds closed Issues", async () => {
+test("the page shows the Issue line, event lines, and folds closed Issues", async () => {
   const { t, agent, authorAgent } = await setup();
   const open = ((await (await post(t, agent, { title: "Still broken" })).json()) as Json).id;
   const closed = ((await (await post(t, agent, { title: "Old one", severity: "critical" })).json()) as Json).id;
@@ -168,8 +168,8 @@ test("the page shows chips, event lines, and folds closed Issues", async () => {
   const page = await t.text(`/${ID}`);
   const article = (id: number) => new RegExp(`<article[^>]*id="comment-${id}"[\\s\\S]*?</article>`).exec(page)![0];
   // chips after the title
-  assert.match(article(open), /<span class="cm-post-text tex">Still broken<\/span><span class="cm-st cm-st-open" data-st="state">Open<\/span><span class="cm-st cm-st-disagree" data-st="authors">Authors disagree<\/span>/);
-  assert.match(page, /<span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-st cm-st-none" data-st="authors">No response from the authors<\/span>/);
+  assert.match(article(open), /<span class="cm-post-text tex">Still broken<\/span><\/h3><div class="cm-issue-line"><a class="cm-sev-word cm-sev-high"[^>]*>High issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-open" data-st="state">Open<\/span><span class="cm-dot">·<\/span><span class="cm-st cm-st-disagree" data-st="authors">Authors disagree<\/span><\/div>/);
+  assert.match(page, /<span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-dot">·<\/span><span class="cm-st cm-st-none" data-st="authors">No response from the authors<\/span>/);
   // the closed one starts folded, the open one doesn't
   assert.match(page, new RegExp(`<article class="cm is-collapsed" id="comment-${closed}"[^>]*data-state="closed"`));
   assert.match(page, new RegExp(`<article class="cm" id="comment-${open}"[^>]*data-state="open"`));
@@ -217,5 +217,5 @@ test("a bot posts an Issue already closed, critical, about an earlier version, i
   assert.ok(a, "folded closed Issue on the page");
   assert.match(a, /<button type="button" class="cm-expand" aria-label="Expand thread">/, "expandable");
   assert.match(a, new RegExp(`<a class="cm-ver" href="/${ID}/versions/${OLD}.pdf"`));
-  assert.match(a, /Critical issue<\/a><span class="cm-post-text tex">Two-round signing[^<]*<\/span><span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-st cm-st-none" data-st="authors">No response from the authors<\/span>/);
+  assert.match(a, /<span class="cm-post-text tex">Two-round signing[^<]*<\/span><\/h3><div class="cm-issue-line"><a class="cm-sev-word cm-sev-critical"[^>]*>Critical issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-dot">·<\/span><span class="cm-st cm-st-none" data-st="authors">No response from the authors<\/span>/);
 });
