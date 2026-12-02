@@ -385,19 +385,26 @@ export async function latestManuscripts(env: Env, limit: number): Promise<{ rows
   return { rows: r.results.length ? await rowsHtml(env, r.results) : null, count: r.results.length };
 }
 
-/** Manuscripts whose title, authors or abstract contain every word of `q` (search page). There are
- *  few enough manuscripts that a scan is fine; ePrint papers use the full-text index instead. */
+/** Manuscripts matching every term of `q` (search page), read like the ePrint search: a word or
+ *  "a phrase", optionally limited to one field by `title:`, `author:` or `abstract:`. There are few
+ *  enough manuscripts that a scan is fine; ePrint papers use the full-text index instead. */
 export async function searchManuscripts(env: Env, q: string, limit: number): Promise<{ rows: Html | null; count: number }> {
-  const words = q
-    .toLowerCase()
-    .replace(/\b(author|title|abstract):/g, " ")
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((w) => w.length > 1)
-    .slice(0, 8);
-  if (!words.length) return { rows: null, count: 0 };
-  const where = words.map((_, i) => `AND lower(v.title || ' ' || v.authors || ' ' || v.abstract) LIKE ?${i + 1}`).join(" ");
+  const cols: Record<string, string> = { title: "v.title", author: "v.authors", authors: "v.authors", abstract: "v.abstract" };
+  const terms: { col: string; like: string }[] = [];
+  const re = /(?:(title|authors?|abstract):)?(?:"([^"]*)"|(\S+))/gi;
+  for (let m: RegExpExecArray | null; (m = re.exec(q.toLowerCase())) && terms.length < 8; ) {
+    const col = m[1] ? cols[m[1]]! : "v.title || ' ' || v.authors || ' ' || v.abstract";
+    const words = (m[2] ?? m[3] ?? "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    // A phrase stays together (any one separator between its words); loose words each must appear.
+    if (m[2] !== undefined) {
+      if (words.length) terms.push({ col, like: `%${words.join("_")}%` });
+    } else for (const w of words) if (w.length > 1) terms.push({ col, like: `%${w}%` });
+  }
+  terms.splice(8);
+  if (!terms.length) return { rows: null, count: 0 };
+  const where = terms.map((t, i) => `AND lower(${t.col}) LIKE ?${i + 1}`).join(" ");
   const r = await env.DB.prepare(`${LIST_SQL} ${where} ORDER BY m.created_at DESC LIMIT ${Math.floor(limit)}`)
-    .bind(...words.map((w) => `%${w}%`))
+    .bind(...terms.map((t) => t.like))
     .all<Row>();
   return { rows: r.results.length ? await rowsHtml(env, r.results) : null, count: r.results.length };
 }

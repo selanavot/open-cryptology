@@ -843,6 +843,10 @@ async function publicPage(env: Env, t: Target): Promise<Response> {
   });
 }
 
+/** Papers listing this name as an author (the whole name, as a phrase), newest first. */
+export const authorSearchHref = (name: string): string =>
+  `/search?${new URLSearchParams({ q: `author:"${name.replace(/"/g, " ").trim()}"`, sort: "new" })}`;
+
 /** /<paper>/authors/<n>: an author not linked to an account (a linked one goes to their profile). */
 async function authorPage(env: Env, t: Target, position: number): Promise<Response> {
   const name = t.authors[position];
@@ -857,7 +861,7 @@ async function authorPage(env: Env, t: Target, position: number): Promise<Respon
   <h3>${name}</h3>
   <p>Author of <a href="/${t.id}" class="tex">${t.title}</a>. Not linked to an account on ${env.SITE_NAME} yet.</p>
   ${claimCard(t.id, position)}
-  <p class="mt-3"><a href="/search?${new URLSearchParams({ q: name }).toString()}" rel="nofollow">Papers listing ${name}</a></p>
+  <p class="mt-3"><a href="${authorSearchHref(name)}" rel="nofollow">Papers listing ${name}</a></p>
 </div>`,
   });
 }
