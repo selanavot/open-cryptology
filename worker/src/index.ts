@@ -26,6 +26,7 @@ import { handleComments, isCommentsPath } from "./comments";
 import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
 import { handleAuthors, isAuthorsPath } from "./authors";
+import { apiEvents } from "./events";
 
 // /YYYY/NNNN, optional trailing slash, .pdf, /upload, or /versions/<stamp>.pdf (one stored
 // version, stamp = capture time YYYYMMDDThhmmssZ). Numbers may be zero-padded.
@@ -186,6 +187,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return missingPage(env, url);
     case "/api/missing":
       return apiMissing(env, url);
+    case "/api/events":
+      return apiEvents(env, req, url);
     case "/api":
     case "/api/":
       return redirect(url, "/llms.txt", 302);

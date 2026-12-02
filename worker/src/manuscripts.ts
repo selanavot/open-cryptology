@@ -6,6 +6,7 @@
 // always shown as "uploaded by", separately from the free-text authors. The uploader may give each
 // author an ORCID iD (shown) and an email (never shown or served), so that people who sign in with
 // them can be recognized as authors later; neither is verified when posted.
+import { EVENT_COLS } from "./events";
 import type { Env } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
 import { citeControl, icons, messagePage, metaList, page } from "./layout";
@@ -148,6 +149,7 @@ async function createManuscript(
        SELECT id, 1, ?3, ?4, ?5, 'pdf', ?6, ?7, ?8, ?2, ?9 FROM manuscripts
         WHERE rowid = last_insert_rowid() AND uploader_id = ?1 AND created_at = ?2`,
     ).bind(uploaderId, now, f.title, JSON.stringify(f.authors), f.abstract, key, sha, f.pdf.byteLength, f.orcids ? JSON.stringify(f.orcids) : null),
+    env.DB.prepare(`${EVENT_COLS} SELECT created_at, 'manuscript.new', manuscript_id, NULL, json_object('version', v) FROM manuscript_versions WHERE file_key = ?1`).bind(key),
     // Emails attach to the version just inserted (found by its file).
     ...f.emails.map((e) =>
       env.DB.prepare(

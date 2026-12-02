@@ -478,3 +478,20 @@ UPDATE comments SET version = (
 -- 'state:open'), the body is the optional note. Unused on comments and replies.
 ALTER TABLE comments ADD COLUMN issue_state TEXT NOT NULL DEFAULT 'open'; -- 'open' | 'closed'
 ALTER TABLE comments ADD COLUMN event TEXT;                              -- event replies: 'state:open' | 'state:closed'
+
+-- events (2026-12): worker/src/events.ts, docs/EVENTS.md. Run on an existing database with:
+--   sed -n '/^-- events (2026-12)/,$p' db/schema.sql
+-- (idempotent). The public event stream (GET /api/events): one row per public change, appended in
+-- the same batch as the change by the code that makes it (the Worker, and the metadata harvest in
+-- GitHub Actions). Never updated or deleted. Pointers only: what changed and where, never content.
+-- id is the cursor; AUTOINCREMENT so an id is never handed out twice.
+CREATE TABLE IF NOT EXISTS events (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  at       TEXT NOT NULL,                    -- ISO, when it happened
+  type     TEXT NOT NULL,                    -- paper.new | paper.version | paper.withdrawn | manuscript.new | manuscript.version
+                                             -- | manuscript.removed | comment.new | comment.edited | comment.deleted
+                                             -- | issue.state
+  target   TEXT,                             -- the paper ('2024/123') or manuscript ('2026-11-15/3')
+  comment  INTEGER,                          -- comments.id, for comment.* and issue.*
+  data     TEXT                              -- JSON object of further pointers: version, reply_to, kind, state, ...
+);

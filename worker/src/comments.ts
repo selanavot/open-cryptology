@@ -57,6 +57,7 @@ import { day } from "./pages";
 import { messagePage, page } from "./layout";
 import { authorIds } from "./authors";
 import { hideComment, REPORT_LOGIN, reportHref } from "./moderation";
+import { EVENT_COLS, eventStmt, newCommentEvent } from "./events";
 import { SEVERITY, SEVERITY_KEYS, severityLevel, severityList, type Severity } from "./severity";
 
 export const MAX_BODY = 10_000;
@@ -321,15 +322,17 @@ async function addComment(
     if (!given && p.version != null) version = p.version;
   }
   const now = new Date();
-  // The daily limit is checked in the same statement as the insert.
-  const r = await env.DB.prepare(
-    `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, title, severity, version, issue_state)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?9, ?10, ?11, ?12, ?13
-      WHERE (SELECT count(*) FROM comments WHERE user_id = ?2 AND created_at > ?7) < ?8
-     RETURNING id`,
-  )
-    .bind(target, user.id, f.replyTo, body, f.tokenId ?? null, now.toISOString(), new Date(now.getTime() - 86400_000).toISOString(), DAILY, k.kind, k.title, k.severity, version, st)
-    .first<{ id: number }>();
+  // The daily limit is checked in the same statement as the insert; the event only follows an insert.
+  const [ins] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, title, severity, version, issue_state)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?9, ?10, ?11, ?12, ?13
+        WHERE (SELECT count(*) FROM comments WHERE user_id = ?2 AND created_at > ?7) < ?8
+       RETURNING id`,
+    ).bind(target, user.id, f.replyTo, body, f.tokenId ?? null, now.toISOString(), new Date(now.getTime() - 86400_000).toISOString(), DAILY, k.kind, k.title, k.severity, version, st),
+    newCommentEvent(env, user.id, now.toISOString()),
+  ]);
+  const r = (ins.results as { id: number }[])[0];
   return r ? { id: r.id } : { error: "rate" };
 }
 
@@ -378,6 +381,7 @@ export async function editComment(
         "INSERT INTO comment_revisions (comment_id, replaced_at, kind, title, severity, body) SELECT id, ?2, kind, title, severity, body FROM comments WHERE id = ?1 AND state = 'visible'",
       ).bind(c.id, now),
       env.DB.prepare("UPDATE comments SET body = ?2, title = ?3, kind = ?4, severity = ?5, edited_at = ?6 WHERE id = ?1").bind(c.id, body, k.title, k.kind, k.severity, now),
+      eventStmt(env, "comment.edited", now, c.target, c.id),
     ]);
   }
   return null;
@@ -414,11 +418,13 @@ export async function setIssueState(
     .first<{ n: number }>();
   if ((today?.n ?? 0) >= DAILY) return { error: "rate" };
   const vs = await targetVersions(env, c.target);
+  // The event reply, then its stream event (issue.state), which points at it.
   const out = await env.DB.batch([
     env.DB.prepare("UPDATE comments SET issue_state = ?2 WHERE id = ?1").bind(c.id, st),
     env.DB.prepare(
       `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, version, event) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'comment', ?7, ?8) RETURNING id`,
     ).bind(c.target, user.id, c.id, note, f.tokenId ?? null, now.toISOString(), vs.fresh ? vs.current : c.version, `state:${st}`),
+    env.DB.prepare(`${EVENT_COLS} VALUES (?1, 'issue.state', ?2, ?3, json_object('state', ?4, 'reply', last_insert_rowid()))`).bind(now.toISOString(), c.target, c.id, st),
   ]);
   return { id: (out[1].results as { id: number }[])[0].id };
 }
@@ -477,6 +483,7 @@ async function removeComment(env: Env, user: User, c: Row & { owner: string }, h
   }
   await env.DB.batch([
     env.DB.prepare("UPDATE comments SET state = 'deleted', moderated_by = ?2, body = '' WHERE id = ?1 AND state = 'visible'").bind(c.id, user.id),
+    env.DB.prepare(`${EVENT_COLS} SELECT ?2, 'comment.deleted', target, id, NULL FROM comments WHERE changes() > 0 AND id = ?1`).bind(c.id, new Date().toISOString()),
     env.DB.prepare("DELETE FROM comment_revisions WHERE comment_id = ?1").bind(c.id),
   ]);
   return null;

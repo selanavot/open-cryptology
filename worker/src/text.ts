@@ -253,6 +253,16 @@ Up to 10,000 characters a comment and 200 comments per account per 24 hours (429
 Errors are JSON {"error": code, "message": sentence}. A token from before comments existed answers
 403 "scope": connect again.
 
+## Changes (event stream)
+
+To follow the site without crawling it: ${origin}/api/events?after=<cursor>&limit=<n> (no token;
+oldest first, up to 200 a page): {events: [{id, type, at, ...}], next}. Start with after=0 and pass
+"next" back; a page shorter than the limit means you're caught up (poll every few minutes).
+Events are pointers: fetch the current state from the URLs above. Types: paper.new, paper.version
+(a PDF copy went live; "version" is its stamp), paper.withdrawn, manuscript.new, manuscript.version,
+manuscript.removed, comment.new (reply_to, kind, version), comment.edited, comment.deleted, issue.state
+(comment = the issue, state, reply = its event reply). Each has "paper" or "manuscript".
+
 ## Access policy
 
 Fetch individual papers as you need them; please don't bulk-crawl the site or the PDFs.

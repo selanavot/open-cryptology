@@ -1,4 +1,5 @@
 import { getPaper, parseAuthors, STALE_AFTER_UPLOAD, type Env } from "./db";
+import { paperVersionEvent } from "./events";
 import { resavedBy } from "./verify";
 import { coverageChanged } from "./years";
 import { html } from "./html";
@@ -153,6 +154,7 @@ export async function handleReview(req: Request, env: Env, url: URL): Promise<Re
           `INSERT OR IGNORE INTO versions (paper_id, stamp, r2_key, sha256, size, source, source_url, captured_at, added_at)
            VALUES (?1, ?2, ?3, ?4, ?5, 'upload', NULL, ?6, ?6)`,
         ).bind(p.id, stamp, key, up.sha256, up.size, now),
+        paperVersionEvent(env, p.id, stamp, now),
         env.DB.prepare("UPDATE uploads SET status = 'accepted', r2_key = ?2 WHERE id = ?1").bind(up.id, key),
       ]);
       await env.PDFS.delete(up.r2_key);

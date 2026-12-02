@@ -28,7 +28,8 @@ test("an Issue needs a severity, nothing else may have one", () => {
 });
 
 // ---- editing, against a D1 stand-in that records the UPDATE (the earlier text's INSERT into
-// comment_revisions, batched with it, is ignored here; moderation.test.ts covers it)
+// comment_revisions and the stream event, batched with it, are ignored here; moderation.test.ts
+// and events.test.ts cover them)
 type Updated = { body: string; title: string | null; kind: string; severity: string | null } | null;
 function fakeEnv(): { env: Env; updated: () => Updated } {
   let last: Updated = null;
@@ -45,7 +46,7 @@ function fakeEnv(): { env: Env; updated: () => Updated } {
       }),
     }),
     batch: async (stmts: { sql: string; run: () => Promise<unknown> }[]) => {
-      for (const st of stmts) if (!st.sql.startsWith("INSERT INTO comment_revisions")) await st.run();
+      for (const st of stmts) if (!/^INSERT INTO (comment_revisions|events)/.test(st.sql)) await st.run();
       return [];
     },
   };
