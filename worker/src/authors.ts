@@ -19,7 +19,8 @@
 //                     a maintainer verified it (/authors/verify). Anyone can make an ORCID record with
 //                     any name and add any work to it. Checked at ORCID sign-in, when the person
 //                     checks on the claim page, and when a maintainer verifies the record.
-//   manuscript-orcid  the manuscript's uploader gave that ORCID iD for an author.
+//   manuscript-orcid  the manuscript's uploader gave that ORCID iD for an author, and the iD's
+//                     record goes by that author's name.
 //   maintainer        a maintainer approved the person's request for a paper not on their ORCID record.
 // Only a maintainer links a second account to an author someone is already linked as.
 // Nothing comes from PDFs: they can be uploaded by anyone.
@@ -31,7 +32,7 @@ import { html, type Html } from "./html";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
 import { bibtex } from "./license";
-import { isMiss, matchWork, parsePerson, parseWorks, recordName, titleKeywords, eprintIdOf, vouched, workEvidence, type Miss, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
+import { isMiss, matchingPositions, matchWork, parsePerson, parseWorks, recordName, titleKeywords, eprintIdOf, vouched, workEvidence, type Miss, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
 
 export type Via = "orcid-work" | "manuscript-orcid" | "maintainer";
 type Event =
@@ -327,14 +328,25 @@ export async function papersOf(env: Env, userId: string): Promise<PaperOf[]> {
 // ---------------------------------------------------------------------------------------------
 // ORCID
 
+const orcidGet = async (env: Env, orcid: string, part: "person" | "works") => {
+  const r = await fetch(`${orcidPub(env)}/v3.0/${orcid}/${part}`, { headers: { accept: "application/json", "user-agent": UA }, signal: AbortSignal.timeout(8000) });
+  return r.ok ? r.json() : null;
+};
+
+/** A record's names only, or null if ORCID can't be reached or has no such iD. */
+async function readOrcidNames(env: Env, orcid: string): Promise<ReturnType<typeof parsePerson> | null> {
+  try {
+    const person = await orcidGet(env, orcid, "person");
+    return person ? parsePerson(person) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A record's name and public works, or null if ORCID can't be reached or has no such iD. */
 export async function readOrcid(env: Env, orcid: string): Promise<OrcidRecord | null> {
-  const get = async (part: string) => {
-    const r = await fetch(`${orcidPub(env)}/v3.0/${orcid}/${part}`, { headers: { accept: "application/json", "user-agent": UA }, signal: AbortSignal.timeout(8000) });
-    return r.ok ? r.json() : null;
-  };
   try {
-    const [person, works] = await Promise.all([get("person"), get("works")]);
+    const [person, works] = await Promise.all([orcidGet(env, orcid, "person"), orcidGet(env, orcid, "works")]);
     if (!person || !works) return null;
     return { orcid, ...parsePerson(person), works: parseWorks(works) };
   } catch {
@@ -516,6 +528,13 @@ export async function syncManuscript(env: Env, id: string): Promise<void> {
     : { results: [] as { orcid: string; uid: string }[] };
   for (const o of owners.results) {
     const pos = given.get(o.orcid)!;
+    const cur = await getLinkAny(env, id, o.uid);
+    if (!cur || cur.removed_at || cur.position !== pos) {
+      // Only if the iD's record goes by the name the uploader gave: an uploader can't put their own
+      // iD on someone else's name. No match, or ORCID unreachable: no link (a maintainer still can).
+      const names = await readOrcidNames(env, o.orcid);
+      if (!names || !matchingPositions([t.authors[pos]], names).length) continue;
+    }
     await link(env, {
       target: id,
       userId: o.uid,

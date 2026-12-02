@@ -35,7 +35,9 @@ fooled. Mistakes are fixed after the fact (Report, removal), and every step is l
    Metadata Search, Web of Science, The Lens…, listed in `authormatch.ts`), are their own claim and
    never vouch. Read at ORCID sign-in, when the person checks, and when a maintainer verifies.
 2. **Manuscript iDs** (`via = 'manuscript-orcid'`). The uploader of an original manuscript gave an
-   author's ORCID iD; whoever signs in with that iD is linked to that author, as on ePrint.
+   author's ORCID iD; whoever signs in with that iD is linked to that author, as on ePrint, if the
+   iD's ORCID record goes by that author's name (so an uploader can't put their own iD on someone
+   else's name).
 3. **A maintainer** (`via = 'maintainer'`) approved a request for one paper, for papers that can't
    go on an ORCID record.
 

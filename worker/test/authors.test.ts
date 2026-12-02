@@ -378,13 +378,14 @@ test("cross-site posts are refused", async () => {
 // ---------------------------------------------------------------------------------------------
 // manuscripts
 
-function msForm(orcid: string, title = "On Lattices") {
+/** A manuscript by Ada Lovelace and Bob Babbage, with `orcid` given for the author at `at`. */
+function msForm(orcid: string, title = "On Lattices", at = 0) {
   const fd = new FormData();
   fd.set("file", new File([makePdf({ pages: [[title, "Ada Lovelace"]] })], "paper.pdf", { type: "application/pdf" }));
   fd.set("title", title);
-  for (const [n, o] of [["Ada Lovelace", orcid], ["Bob Babbage", ""]]) {
+  for (const [i, n] of ["Ada Lovelace", "Bob Babbage"].entries()) {
     fd.append("author", n);
-    fd.append("author_orcid", o);
+    fd.append("author_orcid", i === at ? orcid : "");
     fd.append("author_email", "");
   }
   fd.set("abstract", "We study lattices.");
@@ -404,13 +405,27 @@ test("a manuscript links the accounts behind the iDs its uploader gave, before o
   assert.deepEqual(links(t).map((l) => [l.target, l.user_id, l.position, l.via]), [[id1, ada.id, 0, "manuscript-orcid"]]);
   assert.match(await t.text(`/${id1}`), new RegExp(`<a href="/u/${ada.id}">Ada Lovelace</a>`));
 
-  r = await t.multipart("/submit", msForm(BOB, "On Lattices II"), up);
+  r = await t.multipart("/submit", msForm(BOB, "On Lattices II", 1), up);
   assert.equal(r.status, 303, await r.clone().text());
   const id2 = r.headers.get("location")!.slice(1);
   assert.equal(links(t).filter((l) => l.target === id2).length, 0);
   const bob = await orcidSignIn(t, BOB, "Bob Babbage");
-  assert.deepEqual(links(t).filter((l) => l.target === id2).map((l) => [l.user_id, l.position]), [[bob.id, 0]]);
+  assert.deepEqual(links(t).filter((l) => l.target === id2).map((l) => [l.user_id, l.position]), [[bob.id, 1]]);
   assertLogged(t);
+});
+
+test("an uploader's own iD on someone else's name links nothing", async () => {
+  const t = await setup();
+  records.set(BOB, { given: "Bob", family: "Babbage", works: [] });
+  const bob = await orcidSignIn(t, BOB, "Bob Babbage");
+  // Bob lists "Ada Lovelace" as the first author, with his own iD.
+  const r = await t.multipart("/submit", msForm(BOB), bob);
+  assert.equal(r.status, 303, await r.clone().text());
+  const id = r.headers.get("location")!.slice(1);
+  assert.equal(links(t).filter((l) => l.target === id).length, 0);
+  await orcidSignIn(t, BOB, "Bob Babbage");
+  assert.equal(links(t).filter((l) => l.target === id).length, 0);
+  assert.doesNotMatch(await t.text(`/${id}`), /<a href="\/u\//);
 });
 
 // ---------------------------------------------------------------------------------------------
