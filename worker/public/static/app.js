@@ -954,7 +954,7 @@
         // An Issue's toggle, in place of its state: for its poster, the paper's authors and maintainers;
         // not for the poster once an author closed it.
         c.querySelectorAll(":scope > .cm-content > .cm-issue-line > [data-ctl]").forEach(function (it) {
-          var can = author || mod || (own && !it.hasAttribute("data-author-closed"));
+          var can = author || mod || (own && !it.hasAttribute("data-locked"));
           it.hidden = !can;
           it.previousElementSibling.hidden = can;
         });
