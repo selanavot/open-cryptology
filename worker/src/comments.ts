@@ -4,11 +4,11 @@
 //
 // Bodies are plain text, like abstracts: paragraphs and line breaks are kept, URLs become links,
 // and $TeX$ is typeset by KaTeX in the browser. Replies nest (shown up to MAX_DEPTH levels).
-// A top-level comment is a post: it has a title and may carry one label, Issue, Question or
-// Extension (kind; 'comment' is a post with no label), shown as a chip and used by the filter row.
-// An Issue also has a severity (Critical, High, Medium or Low; levels and their meaning in
-// severity.ts, explained on /severity), required whenever one is posted or saved; other kinds and
-// replies have none. Location and the like are for the text, not fields. Threads from before
+// A top-level comment is a post: it has a title and is either a comment or an Issue (kind), which
+// its author marks with a switch in the comment box; an Issue is shown with a chip and picked out
+// by the filter row. An Issue also has a severity (Critical, High, Medium or Low; levels and their
+// meaning in severity.ts, explained on /severity), required whenever one is posted or saved; plain
+// comments and replies have none. Location and the like are for the text, not fields. Threads from before
 // titles (2026-11) have none, and Issues from before severities have none until edited.
 // Every comment has up and down votes; pages show the sum, never who voted.
 //
@@ -53,9 +53,9 @@ export const MAX_BODY = 10_000;
 export const MAX_TITLE = 200;
 const DAILY = 200; // comments per account per 24 hours; lower it if there is abuse
 const VOTES_DAILY = 2000; // votes (and changes of vote) per account per 24 hours
-const KINDS = ["comment", "issue", "question", "extension"] as const;
+const KINDS = ["comment", "issue"] as const;
 type Kind = (typeof KINDS)[number];
-const KIND_LABEL: Record<Kind, string> = { comment: "Comment", issue: "Issue", question: "Question", extension: "Extension" };
+const KIND_LABEL: Record<Kind, string> = { comment: "Comment", issue: "Issue" };
 const MS_TARGET = /^\d{4}-\d{2}-\d{2}\/\d+$/;
 
 interface Row {
@@ -234,10 +234,10 @@ const ERRORS = {
   rate: [429, `That's ${DAILY} comments in 24 hours, the most one account can post. Try again tomorrow.`],
   not_found: [404, "No such comment, or no such page."],
   bad_reply: [400, "reply_to must be a visible comment on the same page."],
-  bad_kind: [400, 'kind is "comment" (no label), "issue", "question" or "extension"; replies are always comments.'],
+  bad_kind: [400, 'kind is "comment" or "issue"; replies are always comments.'],
   bad_version: [400, 'version is one of the paper\'s versions: a "url" from the paper\'s "versions" (or its stamp), or a manuscript\'s version number.'],
   title: [400, `A top-level comment needs a title, up to ${MAX_TITLE} characters; replies have none.`],
-  severity: [400, `An issue needs a severity: ${severityList()} (see /severity); other kinds and replies have none.`],
+  severity: [400, `An issue needs a severity: ${severityList()} (see /severity); comments and replies have none.`],
   bot_vote: [403, "Only people signed in through the website can vote."],
   bad_vote: [400, "vote is 1, -1 or 0."],
   vote_rate: [429, "That's a lot of votes for one day. Try again tomorrow."],
@@ -494,18 +494,16 @@ const ICON = {
 /** The comment box: top of the section, and (cloned by app.js) for replies and edits. */
 function composer(action: string, o: { submit: string; replyTo?: number; value?: string; id: string }): Html {
   // Only the box at the top starts a post, so only it has the title (above the text) and the
-  // labels (under it, drawn like the chip a post will carry). A post is a
-  // plain comment unless another label is picked. Picking Issue shows the severity, a segmented
-  // control at the right of the labels (app.js enables it; disabled, it isn't sent). app.js copies
-  // the title and the row of labels into the edit box of a post.
+  // Issue switch (under it). A post is a comment unless the switch is on; then the severity shows,
+  // a segmented control at the right (app.js enables it; disabled, it isn't sent). The hidden
+  // "comment" comes first so an edit can switch a post back (the route reads the last kind sent).
+  // app.js copies the title and the switch into the edit box of a post.
   const top = o.replyTo === undefined;
   const title = top
     ? html`<input class="cm-title-input" type="text" name="title" maxlength="${MAX_TITLE}" required placeholder="Title" aria-label="Title" autocomplete="off">`
     : "";
   const labels = top
-    ? html`<div class="cm-labels"><div class="cm-kinds" role="radiogroup" aria-label="Label">${KINDS.map(
-        (k) => html`<label class="cm-kind cm-kind-${k}"><input type="radio" name="kind" value="${k}"${k === "comment" ? raw(" checked") : ""}><span>${KIND_LABEL[k]}</span></label>`,
-      )}</div>
+    ? html`<div class="cm-labels"><input type="hidden" name="kind" value="comment"><label class="cm-issue-switch"><input type="checkbox" name="kind" value="issue"><span>${KIND_LABEL.issue}</span></label>
     <div class="cm-severity" hidden><span class="cm-severity-label" id="${o.id}-sev">Severity</span><span class="cm-seg" role="radiogroup" aria-labelledby="${o.id}-sev">${SEVERITY.map(
         (l) => html`<label class="cm-sev-${l.key}" title="${l.short}"><input type="radio" name="severity" value="${l.key}" required disabled><span>${l.label}</span></label>`,
       )}</span><a class="cm-severity-help" href="/severity" target="_blank" rel="noopener" title="What the levels mean" aria-label="What the levels mean">?</a></div></div>`
@@ -538,9 +536,9 @@ function issueChip(severity: string | null): Html {
     : html`<span class="cm-flair cm-flair-issue">${KIND_LABEL.issue}</span>`;
 }
 
-/** A post's label (nothing for a plain comment). */
+/** A post's chip: an Issue's (nothing for a comment). */
 function kindChip(kind: Kind, severity: string | null): Html | "" {
-  return kind === "issue" ? issueChip(severity) : kind !== "comment" ? html`<span class="cm-flair cm-flair-${kind}">${KIND_LABEL[kind]}</span>` : "";
+  return kind === "issue" ? issueChip(severity) : "";
 }
 
 /** A post's title, its label in front: the header line then says who, the title line what.
@@ -658,19 +656,16 @@ export function commentsSection(t: Thread, url: URL): Html {
   }
   const top = t.rows.filter((c) => c.reply_to == null && keep.has(c.id));
   const count = t.rows.filter(shown).length;
-  // The filter row (app.js shows it): only when the page has a labelled post to pick out.
-  const n = (k: Kind) => top.filter((c) => c.kind === k && c.state === "visible").length;
-  const filters =
-    n("issue") + n("question") + n("extension") > 0
-      ? html`<div class="cm-filters" role="group" aria-label="Show" hidden>
+  // The filter row (app.js shows it): only when the page has an Issue to pick out.
+  const issues = top.filter((c) => c.kind === "issue" && c.state === "visible").length;
+  const filters = issues
+    ? html`<div class="cm-filters" role="group" aria-label="Show" hidden>
     <button type="button" class="cm-filter" data-filter="" aria-pressed="true">All</button>
-    ${([["issue", "Issues"], ["question", "Questions"], ["extension", "Extensions"]] as const).map(([k, label]) =>
-      n(k) ? html`<button type="button" class="cm-filter" data-filter="${k}" aria-pressed="false"${k === "issue" ? html` title="Most severe first"` : ""}>${label} <span class="cm-count">${n(k)}</span></button>` : "",
-    )}
+    <button type="button" class="cm-filter" data-filter="issue" aria-pressed="false" title="Most severe first">Issues <span class="cm-count">${issues}</span></button>
   </div>`
-      : "";
+    : "";
   return html`<section id="comments" class="cm-section" data-target="${t.target}" data-login-heading="${LOGIN_HEADING}">
-  <h2 class="cm-title">Comments${count ? html` <span class="cm-count">${count}</span>` : ""}</h2>
+  <h2 class="cm-title">Discussion${count ? html` <span class="cm-count">${count}</span>` : ""}</h2>
   ${error && html`<div class="cm-error" role="alert">${error}</div>`}
   ${composer(`/${t.target}/comments`, { submit: "Post", id: "comment-new" })}
   <template id="cm-reply-template">${composer(`/${t.target}/comments`, { submit: "Reply", replyTo: 0, id: "" })}</template>
@@ -747,6 +742,8 @@ async function form(req: Request, env: Env, path: string): Promise<Response> {
   if (am?.[2] === "vote" && req.headers.has("authorization")) return fail({ error: "bot_vote" });
   const f = await req.formData().catch(() => new FormData());
   const field = (k: string) => String(f.get(k) ?? "");
+  // The comment box sends a hidden "comment" and, when the Issue switch is on, "issue" after it.
+  const kindField = () => String(f.getAll("kind").pop() ?? "");
   const nm = FORM_NEW_RE.exec(path);
   const c = am ? await getComment(env, Number(am[1])) : null;
   const target = nm ? targetFrom(nm) : c?.target;
@@ -764,7 +761,7 @@ async function form(req: Request, env: Env, path: string): Promise<Response> {
       : back(target, a.code);
   if (nm) {
     const replyTo = Number(field("reply_to")) || null;
-    const kind = replyTo ? "comment" : field("kind") || "comment";
+    const kind = replyTo ? "comment" : kindField() || "comment";
     const severity = kind === "issue" ? field("severity") : "";
     const r = await addComment(env, a.user, target, { body: field("body"), replyTo, kind, title: replyTo ? "" : field("title"), severity });
     return "error" in r ? back(target, r.error) : back(target, "posted", `comment-${r.id}`);
@@ -782,7 +779,7 @@ async function form(req: Request, env: Env, path: string): Promise<Response> {
           c!,
           field("body"),
           f.has("title") ? field("title") : undefined,
-          f.has("kind") ? field("kind") : undefined,
+          f.has("kind") ? kindField() : undefined,
           f.has("severity") ? field("severity") : undefined,
         )
       : await removeComment(env, a.user, c!, action as "delete" | "hide");

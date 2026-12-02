@@ -896,26 +896,29 @@ a.cm-menu-item { text-decoration: none; }
 .cm-content:has(> .cm-composer[data-kind="edit"]) > .cm-actions { display: none; }
 .cm-content:has(> .cm-composer[data-kind="edit"]) > .cm-post-title { display: none; }
 
-/* a post's title and label (comment, issue, question or extension): the title above the text and
-   the labels under it, drawn like the chip; the chip and title on a post; the filter row */
-/* the row under the text: labels on the left, an Issue's severity on the right */
+/* a post's title and Issue switch: the title above the text, the switch under it; the chip and
+   title on a post; the filter row */
+/* the row under the text: the Issue switch on the left, an Issue's severity on the right */
 .cm-labels { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: 0 1rem .75rem; }
-.cm-kinds { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
-/* the chips belong to the post being written; a line sets the box's buttons apart from them */
+/* the switch belongs to the post being written; a line sets the box's buttons apart from it */
 .cm-labels ~ .cm-bar { border-top: 1px solid var(--line); margin: 0 1rem; padding: .5rem 0; }
 .cm-labels ~ .cm-bar .cm-tool { margin-left: -.6rem; }
-.cm-kind input { position: absolute; opacity: 0; width: 0; height: 0; }
-.cm-kind span, .cm-filter {
+/* the Issue switch: a quiet checkbox drawn like the chip; on, it takes the Issue chip's colours */
+.cm-issue-switch {
+  display: inline-flex; align-items: center; gap: .35rem; margin: 0; padding: .2rem .6rem .2rem .45rem;
+  border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); font-size: .72rem; font-weight: 700;
+  letter-spacing: .02em; line-height: 1.2; color: var(--muted); cursor: pointer;
+}
+.cm-issue-switch input { margin: 0; width: .8rem; height: .8rem; accent-color: #8f2a1c; cursor: pointer; }
+.cm-issue-switch:hover { background: #f2f1ec; color: var(--text); }
+.cm-issue-switch.is-on { color: #8f2a1c; background: #fbe9e4; box-shadow: none; }
+.cm-issue-switch:has(input:focus-visible) { box-shadow: 0 0 0 .2rem var(--focus); }
+.cm-filter {
   display: inline-block; padding: .32rem .7rem; border: 0; border-radius: 999px; background: none;
   font: inherit; font-size: .82rem; font-weight: 600; line-height: 1.2; color: var(--muted); cursor: pointer;
 }
-.cm-kind span:hover, .cm-filter:hover { background: #f2f1ec; color: var(--text); }
-.cm-kind input:checked + span, .cm-filter[aria-pressed="true"] { background: var(--sand-2); color: var(--text); }
-.cm-kind span { padding: .2rem .55rem; font-size: .72rem; font-weight: 700; letter-spacing: .02em; box-shadow: inset 0 0 0 1px var(--line); }
-.cm-kind input:checked + span { box-shadow: none; }
-.cm-kind-issue input:checked + span { color: #8f2a1c; background: #fbe9e4; }
-.cm-kind-extension input:checked + span { color: #2f5d3a; background: #e6f1e6; }
-.cm-kind input:focus-visible + span { box-shadow: 0 0 0 .2rem var(--focus); }
+.cm-filter:hover { background: #f2f1ec; color: var(--text); }
+.cm-filter[aria-pressed="true"] { background: var(--sand-2); color: var(--text); }
 .cm-title-input {
   display: block; width: calc(100% - 2rem); margin: .55rem 1rem 0; padding: 0 0 .45rem; border: 0;
   border-bottom: 1px solid var(--line); background: transparent; font: inherit; font-size: 1rem; font-weight: 650;
@@ -942,15 +945,11 @@ a.cm-menu-item { text-decoration: none; }
 }
 .cm-severity-help:hover { color: var(--text); border-color: var(--text); }
 .cm-flair-issue { color: #8f2a1c; background: #fbe9e4; }
-.cm-flair-question { color: #5a5345; background: var(--sand-2); }
-.cm-flair-extension { color: #2f5d3a; background: #e6f1e6; }
 .cm-post-title { font-size: 1.02rem; font-weight: 650; line-height: 1.35; margin: .15rem 0 .2rem; overflow-wrap: break-word; }
 .cm-post-title > .cm-flair { display: inline-block; margin-right: .45rem; vertical-align: .12em; }
 .cm-filters { display: flex; flex-wrap: wrap; gap: .2rem; margin: -.5rem 0 .2rem -.3rem; }
 .cm-filter .cm-count { margin-left: .15rem; }
-.cm-thread[data-show="issue"] > .cm:not([data-kind="issue"]),
-.cm-thread[data-show="question"] > .cm:not([data-kind="question"]),
-.cm-thread[data-show="extension"] > .cm:not([data-kind="extension"]) { display: none; }
+.cm-thread[data-show="issue"] > .cm:not([data-kind="issue"]) { display: none; }
 /* Issues: most severe first */
 .cm-thread[data-show="issue"] { display: flex; flex-direction: column; }
 .cm-thread[data-show="issue"] > [data-severity="critical"] { order: -4; }

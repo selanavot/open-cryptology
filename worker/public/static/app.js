@@ -599,16 +599,15 @@
       var submit = form.querySelector(".cm-submit");
       // A post needs a title: the box at the top, and the edit box of a titled post.
       var title = form.querySelector(".cm-title-input");
-      var kindOf = function () {
-        var k = form.querySelector('input[name="kind"]:checked');
-        return k ? k.value : "comment";
-      };
-      // An Issue needs a severity: its row shows (and is sent) only while Issue is picked.
+      var sw = form.querySelector('.cm-issue-switch input');
+      var kindOf = function () { return sw && sw.checked ? "issue" : "comment"; };
+      // An Issue needs a severity: its row shows (and is sent) only while the Issue switch is on.
       var sev = form.querySelector(".cm-severity");
       var syncSeverity = function () {
         if (!sev) return;
         sev.hidden = kindOf() !== "issue";
         sev.querySelectorAll("input").forEach(function (x) { x.disabled = sev.hidden; });
+        sw.parentNode.classList.toggle("is-on", sw.checked);
       };
       var grow = function () {
         box.style.height = "auto";
@@ -619,15 +618,10 @@
       if (title) title.addEventListener("input", grow);
       if (sev) sev.querySelectorAll("input").forEach(function (x) { x.addEventListener("change", grow); });
       syncSeverity();
-      form.querySelectorAll('input[name="kind"]').forEach(function (k) {
-        k.addEventListener("change", function () {
-          var kind = kindOf();
-          syncSeverity();
-          box.placeholder = kind === "issue" ? "What’s wrong, where in the paper, and why it matters"
-            : kind === "question" ? "What would you like to know?"
-            : kind === "extension" ? "What follows from the paper, or how it could go further" : "Add a comment";
-          grow();
-        });
+      if (sw) sw.addEventListener("change", function () {
+        syncSeverity();
+        box.placeholder = sw.checked ? "What’s wrong, where in the paper, and why it matters" : "Add a comment";
+        grow();
       });
       var write = function () {
         preview.hidden = true;
@@ -715,12 +709,12 @@
         form.querySelector(".cm-submit").textContent = "Save";
         box.value = raw[c.id] || "";
         box.setAttribute("aria-label", "Edit comment");
-        // A post's label, severity and title can be changed too: all are copied from the box at the top.
+        // A post's title, Issue switch and severity can be changed too: all are copied from the box at the top.
         // A post from before titles may stay without one.
         var first = sec.querySelector(".cm-section > .cm-composer");
         if (c.hasAttribute("data-kind") && first) {
           var ks = first.querySelector(".cm-labels").cloneNode(true);
-          ks.querySelectorAll('input[name="kind"]').forEach(function (x) { x.checked = x.value === c.getAttribute("data-kind"); });
+          ks.querySelector(".cm-issue-switch input").checked = c.getAttribute("data-kind") === "issue";
           ks.querySelectorAll('input[name="severity"]').forEach(function (x) { x.checked = x.value === c.getAttribute("data-severity"); });
           var sl = ks.querySelector(".cm-severity-label");
           sl.id = "sev-" + id;
@@ -779,7 +773,7 @@
       sec.querySelectorAll(".cm-menu[open]").forEach(function (m) { if (!m.contains(e.target)) m.open = false; });
     });
 
-    // The filter row: All, Issues, Questions, Extensions (posts by label).
+    // The filter row: All, or the Issues (most severe first).
     var filters = sec.querySelector(".cm-filters");
     var thread = sec.querySelector(".cm-thread");
     if (filters) {
