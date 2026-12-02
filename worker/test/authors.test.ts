@@ -585,3 +585,19 @@ test("nobody is linked as an author someone else already is, except by a maintai
   assert.equal(notice(await claim(t, "2024/100", { action: "position", position: "0" }, imp)), "position-taken");
   assert.equal(links(t).find((l) => l.target === "2024/100" && l.user_id === imp.id)!.position, null);
 });
+
+test("an author's page searches for that whole name as an author, newest first, and shows it in long author lists", async () => {
+  const t = await setup();
+  t.paper("2025/900", ["A One", "B Two", "C Three", "D Four", "E Five", "F Six", "Bob Babbage"]);
+  t.paper("2025/901", ["Bob Smith", "Ann Babbage"]); // both words, not the name
+  t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id IN ('2025/900', '2025/901')");
+  const href = (await t.text("/2025/542/authors/2")).match(/<a href="([^"]+)" rel="nofollow">Papers listing Bob Babbage<\/a>/)![1].replace(/&amp;/g, "&");
+  assert.equal(new URL(href, "http://x").searchParams.get("q"), 'author:"Bob Babbage"');
+  assert.equal(new URL(href, "http://x").searchParams.get("sort"), "new");
+  const res = await t.text(href);
+  assert.match(res, /2 ePrint papers sorted by date/);
+  assert.ok(res.indexOf("2025/900") < res.indexOf("2025/542"), "newest first");
+  assert.doesNotMatch(res, /2025\/901/);
+  // Bob is seventh of seven: the shortened list keeps him rather than dropping him.
+  assert.match(res, /A One, B Two, C Three, D Four, E Five, <mark>Bob Babbage<\/mark>, and 1 more/);
+});

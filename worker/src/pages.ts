@@ -1,5 +1,5 @@
 import { homeData, parseAuthors, search, toFtsQuery, type Env, type ListItem, type SearchHit } from "./db";
-import { highlighted, html, stripMarks, type Html } from "./html";
+import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
 import { categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard, yearStats } from "./years";
 import { ogImage, siteOrigin } from "./seo";
@@ -10,7 +10,10 @@ export const fmtInt = (n: number): string => n.toLocaleString("en-US");
 
 function authorLine(names: string[], max = 6): string {
   if (names.length <= max) return names.join(", ");
-  return `${names.slice(0, max).join(", ")}, and ${names.length - max} more`;
+  // Keep the names a search matched (highlighted), then fill up with the first ones, in order.
+  const keep = new Set(names.flatMap((n, i) => (n.includes(HL_OPEN) || n.includes(HL_CLOSE) ? [i] : [])).slice(0, max));
+  for (let i = 0; keep.size < max; i++) keep.add(i);
+  return `${names.filter((_, i) => keep.has(i)).join(", ")}, and ${names.length - max} more`;
 }
 
 /** ePrint search-results entry. */
