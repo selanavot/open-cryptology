@@ -1,8 +1,9 @@
 # Metadata harvest: ePrint OAI-PMH -> production D1, every 8 hours.
 # Runs here (not in the Worker cron) because ePrint's Cloudflare challenges requests from Workers.
-# A failed run is the alert: GitHub emails the repo owner about failed scheduled runs when
+# A failed run is the alert: the Worker cron emails the maintainer about each failed run it finds
+# in meta.harvest_last_run (worker/src/staleness.ts), and GitHub emails the repo owner when
 # Settings -> Notifications -> Actions -> "Send notifications for failed workflows only" is on.
-# The Worker also emails if meta.harvest_last_ok gets older than 26 h (worker/src/staleness.ts).
+# The Worker also emails if meta.harvest_last_ok gets older than 26 h.
 name: Metadata harvest
 
 on:
