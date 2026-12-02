@@ -381,7 +381,7 @@ const COMMENT_SQL =
   "SELECT c.id, c.target, COALESCE(u.merged_into, u.id) AS owner, c.state, c.kind, c.title, c.body, c.created_at, c.edited_at FROM comments c JOIN users u ON u.id = c.user_id";
 
 const reviewNav = (openReports?: number) =>
-  html`<p class="small"><a href="/review/reports">Reports${openReports !== undefined ? ` (${openReports} open)` : ""}</a> · <a href="/review">Uploads</a></p>`;
+  html`<p class="small"><a href="/review/reports">Reports${openReports !== undefined ? ` (${openReports} open)` : ""}</a> · <a href="/review">Uploads</a> · <a href="/review/authors">Authorship</a></p>`;
 
 /** One action button: a POST to /review/act. `confirm` adds a required tick box. */
 function act(kind: Kind, target: string, action: string, label: string, back: string, o: { confirm?: string; note?: boolean; extra?: Html } = {}): Html {

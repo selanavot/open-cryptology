@@ -16,6 +16,7 @@ import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, commentsSection, loadThread } from "./comments";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
+import { CLAIM_LOGIN, claimHref, linkedPositions, papersOf, syncManuscript, type PaperOf } from "./authors";
 
 export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf)?\/?$/;
 const BOT_AVATAR_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
@@ -258,6 +259,7 @@ async function manuscriptPage(env: Env, url: URL, id: string): Promise<Response>
   const orcids = orcidsOf(v);
   const fileHref = `/${m.id}.pdf`;
   const thread = await loadThread(env, m.id);
+  const linked = await linkedPositions(env, m.id);
   const head = html`<meta name="citation_title" content="${v.title}">
 ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
 <meta name="citation_publication_date" content="${m.day.replace(/-/g, "/")}">
@@ -270,7 +272,7 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
     <h4>Original manuscript ${m.id}</h4>
     ${withdrawnNotice(m)}
     <h3 class="paper-title tex"><a href="${fileHref}">${v.title}</a></h3>
-    <div class="ms-authors">${authors.map((a, i) => html`${i ? ", " : ""}${a}${orcids[i] && orcidLink(orcids[i]!)}`)}</div>
+    <div class="ms-authors">${authors.map((a, i) => html`${i ? ", " : ""}${linked.has(i) ? html`<a href="/u/${linked.get(i)!}">${a}</a>` : a}${orcids[i] && orcidLink(orcids[i]!)}`)}</div>
     ${up && !up.deleted ? html`<div class="ms-uploader">Uploaded by ${person(up)}</div>` : html`<div class="ms-uploader">Uploaded by a deleted account</div>`}
     <h5 class="mt-3">Abstract</h5>
     <p class="paper-abstract tex">${v.abstract}</p>
@@ -285,7 +287,7 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
       <dt>Versions</dt>
       <dd>${metaList(versions.map((x) => html`v${x.v} <small class="text-muted">${dateLong(x.created_at)}</small>`))}</dd>
     </dl>
-    <a class="report-link" href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>
+    <a class="report-link" href="${claimHref(m.id)}" rel="nofollow" data-login="${CLAIM_LOGIN}">I'm an author</a> · <a class="report-link" href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>
   </div>
 </div>
 ${commentsSection(thread, url)}`;
@@ -417,6 +419,10 @@ const reportUser = (id: string) =>
   html`<a class="report-link profile-report" href="${reportHref("user", id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`;
 
 /** A person's public profile: their log-in methods and the manuscripts they uploaded. */
+/** A profile's papers: each links to the paper, and to how the account was linked to it. */
+const authoredList = (ps: PaperOf[]): Html =>
+  html`<ul class="authors-papers">${ps.map((p) => html`<li><a href="/${p.target}">${p.target}</a> <span class="tex">${p.title}</span> <a class="text-muted small" href="/${p.target}/authors">how</a></li>`)}</ul>`;
+
 async function profilePage(env: Env, userId: string, url: URL): Promise<Response> {
   const u = (await publicUsers(env, [userId])).get(userId);
   if (!u || u.id !== userId) return messagePage(env, 404, "No such account", html`<p>There's no account here.</p>`);
@@ -440,6 +446,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     });
   }
   const r = await env.DB.prepare(`${LIST_SQL} AND m.uploader_id = ?1 ORDER BY m.created_at DESC LIMIT 200`).bind(userId).all<Row>();
+  const authored = await papersOf(env, userId);
   return page(env, {
     title: u.displayName,
     katex: true,
@@ -453,6 +460,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     </div>
     ${reportUser(u.id)}
   </header>
+  ${authored.length > 0 && html`<h5 class="ms-day">Author of</h5>${authoredList(authored)}`}
   <h5 class="ms-day">Original manuscripts uploaded</h5>
   ${r.results.length ? await rowsHtml(env, r.results) : html`<p class="text-muted">None yet.</p>`}
 </div>`,
@@ -599,6 +607,8 @@ export async function publishManuscript(env: Env, uploaderId: string, n: NewManu
     since,
   });
   if (!id) return (await same()) ?? fail(429, "daily_limit", `You can post up to ${MAX_PER_DAY} manuscripts a day. Try again tomorrow.`);
+  // Authors who already signed in with an iD given here become its authors (authors.ts).
+  if (orcidList) await syncManuscript(env, id).catch((e) => console.error("manuscript authorship", e instanceof Error ? e.stack : String(e)));
   return { ok: true, id, duplicate: false };
 }
 
@@ -706,7 +716,7 @@ function termsPage(env: Env): Response {
     <li>malware, or working exploits against specific deployed systems whose owners haven't had a fair chance to fix them
     (attacks on algorithms, protocols and published constructions are what this site is for);</li>
     <li>harassment, threats, hate, or impersonating a person or organization;</li>
-    <li>naming real people as authors without their consent;</li>
+    <li>naming real people as authors without their consent, or claiming authorship of papers you didn't write;</li>
     <li>spam, advertising, or content that has nothing to do with cryptography;</li>
     <li>misleading claims about how a result was produced or checked;</li>
     <li>flooding the site, getting around its limits, or attacking it.</li>

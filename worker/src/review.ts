@@ -66,7 +66,7 @@ async function reviewIndex(env: Env, url: URL): Promise<Response> {
     env,
     200,
     "Uploads waiting for review",
-    html`<p class="small"><a href="/review/reports">Reports (${reports} open)</a></p>
+    html`<p class="small"><a href="/review/reports">Reports (${reports} open)</a> · <a href="/review/authors">Authorship</a></p>
     ${done && /^\d{4}\/\d+$/.test(done) && (action === "approved" || action === "rejected")
       ? html`<p class="upload-notice upload-notice-ok" role="status">Upload for <a href="/${done}">${done}</a> ${action}.</p>`
       : ""}

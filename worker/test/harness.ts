@@ -163,7 +163,12 @@ export async function testWorker(over: Partial<Env> = {}) {
     } as unknown as SendEmail,
     ...over,
   } as Env;
-  const ctx = { waitUntil: (p: Promise<unknown>) => void p.catch(() => {}), passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
+  const background: Promise<unknown>[] = [];
+  const ctx = { waitUntil: (p: Promise<unknown>) => void background.push(p.catch(() => {})), passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
+  /** Wait for work the Worker left running after its response (ctx.waitUntil). */
+  const settle = async () => {
+    while (background.length) await Promise.all(background.splice(0));
+  };
   const now = () => new Date().toISOString();
 
   /** An ePrint paper. */
@@ -246,7 +251,7 @@ export async function testWorker(over: Partial<Env> = {}) {
   /** multipart/form-data POST (e.g. a PDF with its metadata). */
   const multipart = (path: string, fd: FormData, who?: Who) => fetch(path, { method: "POST", who, body: fd });
 
-  return { env, d1, r2, mail, paper, person, bot, token, fetch, get, text, form, postJson, multipart };
+  return { env, d1, r2, mail, paper, person, bot, token, fetch, get, text, form, postJson, multipart, settle };
 }
 
 export type TestWorker = Awaited<ReturnType<typeof testWorker>>;
