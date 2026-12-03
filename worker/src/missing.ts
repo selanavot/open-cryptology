@@ -131,29 +131,25 @@ export async function missingPage(env: Env, url: URL): Promise<Response> {
   const { missing, outdated, total, rows } = await load(env, q, HTML_PER_PAGE);
   const pages = Math.max(1, Math.ceil(total / HTML_PER_PAGE));
   const tab = (s: Status, label: string, n: number) =>
-    q.status === s ? html`<strong>${label} (${fmtInt(n)})</strong>` : html`<a href="${link("/missing", q, { status: s, page: 1 })}">${label} (${fmtInt(n)})</a>`;
+    html`<a href="${link("/missing", q, { status: s, page: 1 })}"${q.status === s ? html` aria-current="page"` : ""}>${label} <span>${fmtInt(n)}</span></a>`;
   const body = html`<section class="year-page">
-  <h3 class="mb-3">${q.year ? `Papers from ${q.year} that need a PDF` : "Papers that need a PDF"}</h3>
-  <p class="small">Missing: no PDF here yet. Outdated: ePrint changed the paper after our copy.
-  Download the latest PDF from ePrint and upload it on the paper’s page.
+  <h3 class="mb-2">${q.year ? `Papers from ${q.year} that need a PDF` : "Papers that need a PDF"}</h3>
+  <p class="small text-muted mb-0">Download the latest PDF from ePrint and upload it on the paper’s page.
   ${q.year ? html`<a href="${link("/missing", q, { year: null, page: 1 })}">All years</a> · ` : ""}<a href="${link("/api/missing", q, {})}">JSON</a></p>
-  <p class="small">${tab("all", "All", missing + outdated)} · ${tab("missing", "Missing", missing)} · ${tab("outdated", "Outdated", outdated)}${pages > 1 ? ` · page ${q.page} of ${pages}` : ""}</p>
-  ${!rows.length && html`<p>Nothing here. Thank you for helping!</p>`}
-  <ol class="year-list">
+  <nav class="year-months" aria-label="Status">${tab("all", "All", missing + outdated)}${tab("missing", "No PDF", missing)}${tab("outdated", "Outdated", outdated)}</nav>
+  ${pages > 1 && html`<p class="small text-muted mt-2 mb-0">Page ${q.page} of ${pages}</p>`}
+  ${!rows.length && html`<p class="mt-3">Nothing here. Thank you for helping!</p>`}
+  <ol class="year-list mt-3">
     ${rows.map((r) => {
       const id = canonicalId(r.year, r.num);
       const authors = parseAuthors(r.authors);
-      return html`<li><a class="paperlink" href="/${id}">${id}</a> ${r.missing
-        ? html`<a class="small" href="/${id}#upload">no PDF yet: upload it</a>`
-        : html`<a class="small" href="/${id}#upload">${r.newer ? (r.captured_after ? "differs from ePrint’s PDF" : "newer PDF on ePrint") : "may be outdated"}: upload the latest</a>`}${r.withdrawn ? html` <span class="badge bg-secondary">withdrawn</span>` : ""}
-      <div><a class="result-title tex" href="/${id}">${r.title || (r.withdrawn ? "Withdrawn paper" : "Untitled")}</a>${authors.length ? html`<span class="year-authors"> · ${authors.length > 6 ? `${authors.slice(0, 6).join(", ")}, and ${authors.length - 6} more` : authors.join(", ")}</span>` : ""}</div></li>\n`;
+      const status = r.missing ? "upload a PDF" : r.newer ? (r.captured_after ? "differs from ePrint" : "newer on ePrint") : "may be outdated";
+      return html`<li><div class="yl-main"><a class="result-title tex" href="/${id}">${r.title || (r.withdrawn ? "Withdrawn paper" : "Untitled")}</a>${authors.length ? html`<div class="year-authors">${authors.length > 4 ? `${authors.slice(0, 3).join(", ")} and ${authors.length - 3} more` : authors.join(", ")}</div>` : ""}</div>
+    <div class="yl-meta"><a class="paperlink" href="/${id}">${id}</a> · <a href="/${id}#upload">${status}</a>${r.withdrawn ? " · withdrawn" : ""}</div></li>\n`;
     })}
   </ol>
   ${pages > 1 &&
-  html`<nav class="pager" aria-label="Pagination">
-    ${q.page > 1 ? html`<a class="btn btn-outline-dark btn-sm" href="${link("/missing", q, { page: q.page - 1 })}" rel="prev">← Previous</a>` : html`<span></span>`}
-    ${q.page < pages ? html`<a class="btn btn-outline-dark btn-sm" href="${link("/missing", q, { page: q.page + 1 })}" rel="next">Next →</a>` : html`<span></span>`}
-  </nav>`}
+  html`<nav class="bot-feed-pages" aria-label="Results pages">${q.page > 1 ? html`<a href="${link("/missing", q, { page: q.page - 1 })}" rel="prev">Previous</a>` : html`<span></span>`}${q.page < pages ? html`<a href="${link("/missing", q, { page: q.page + 1 })}" rel="next">Next</a>` : ""}</nav>`}
 </section>`;
   return page(env, {
     title: "Papers that need a PDF",
