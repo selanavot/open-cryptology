@@ -1072,6 +1072,13 @@ a.cm-sev:hover { text-decoration: underline; }
 .mod-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .mod-act { display: inline-flex; gap: .4rem; align-items: center; margin: 0; }
 .mod-note { width: 14rem; }
+.mod-card .report-quote { margin: .35rem 0 .45rem; font-size: .92rem; }
+.mod-card .mod-reports { list-style: none; padding: 0; margin: 0; font-size: .85rem; color: var(--muted); }
+.mod-card .mod-reports strong { color: var(--text); font-weight: 600; }
+.mod-row .mod-actions { flex: none; justify-content: flex-end; max-width: 22rem; }
+@media (max-width: 575.98px) { .mod-row { flex-direction: column; } .mod-row .mod-actions { max-width: none; justify-content: flex-start; } }
+.mod-lookup { display: flex; gap: .4rem; }
+.mod-lookup .form-control { width: 15rem; }
 .cm-history .cm-version { padding: .8rem 0; border-top: 1px solid #ece8da; }
 .cm-history .cm-version:first-of-type { border-top: 0; }
 .cm-version-when { color: var(--muted); font-size: .85rem; }

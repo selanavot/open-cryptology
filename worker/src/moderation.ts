@@ -14,8 +14,8 @@
 // its agents' tokens. Its content stays up unless a maintainer hides it.
 import type { Env } from "./db";
 import { html, type Html } from "./html";
-import { reviewNav } from "./ui";
-import { messagePage } from "./layout";
+import { pager, pageTitle, reviewNav } from "./ui";
+import { messagePage, page } from "./layout";
 import { isAuthFailure, publicUsers, redirect303, requireUser, setCustomName, type Actor } from "./auth";
 import { revokeAgentsOfManuscript } from "./agentapi";
 import { EVENT_COLS } from "./events";
@@ -412,12 +412,38 @@ function commentActions(c: CommentRow, back: string): Html {
 
 const stateTag = (s: string) => (s === "visible" ? "" : html` <strong>[${s}]</strong>`);
 
+const REPORTS_PER_PAGE = 20;
+
+/** The page number in ?page=, 1 if missing or wrong. */
+const pageParam = (url: URL) => Math.min(Math.max(1, Number.parseInt(url.searchParams.get("page") ?? "", 10) || 1), 100_000);
+const doneNotice = (url: URL) => {
+  const done = url.searchParams.get("done");
+  return done ? html`<p class="upload-notice upload-notice-ok" role="status">Done: ${done}.</p>` : "";
+};
+
 async function reportsPage(env: Env, url: URL): Promise<Response> {
-  const open = (
-    await env.DB.prepare("SELECT * FROM reports WHERE closed_at IS NULL ORDER BY created_at DESC LIMIT 1000").all<ReportRow>()
-  ).results;
-  const groups = new Map<string, ReportRow[]>();
-  for (const r of open) groups.set(`${r.kind} ${r.target}`, [...(groups.get(`${r.kind} ${r.target}`) ?? []), r]);
+  const pg = pageParam(url);
+  const link = (n: number) => (n > 1 ? `/review/reports?page=${n}` : "/review/reports");
+  // Reported things, latest report first; a page holds REPORTS_PER_PAGE of them with all their reports.
+  const [count, keys] = await env.DB.batch([
+    env.DB.prepare("SELECT count(DISTINCT kind || ' ' || target) AS n FROM reports WHERE closed_at IS NULL"),
+    env.DB.prepare(
+      "SELECT kind || ' ' || target AS k FROM reports WHERE closed_at IS NULL GROUP BY kind, target ORDER BY MAX(created_at) DESC, kind, target LIMIT ?1 OFFSET ?2",
+    ).bind(REPORTS_PER_PAGE, (pg - 1) * REPORTS_PER_PAGE),
+  ]);
+  const total = (count.results[0] as { n: number } | undefined)?.n ?? 0;
+  const pages = Math.max(1, Math.ceil(total / REPORTS_PER_PAGE));
+  if (pg > pages) return redirect303(`${link(pages)}${url.searchParams.has("done") ? `${pages > 1 ? "&" : "?"}done=${encodeURIComponent(url.searchParams.get("done")!)}` : ""}`);
+  const shown = (keys.results as { k: string }[]).map((r) => r.k);
+  const open = shown.length
+    ? (
+        await env.DB.prepare("SELECT * FROM reports WHERE closed_at IS NULL AND kind || ' ' || target IN (SELECT value FROM json_each(?1)) ORDER BY created_at DESC")
+          .bind(JSON.stringify(shown))
+          .all<ReportRow>()
+      ).results
+    : [];
+  const groups = new Map<string, ReportRow[]>(shown.map((k) => [k, []]));
+  for (const r of open) groups.get(`${r.kind} ${r.target}`)?.push(r);
   const commentIds = open.filter((r) => r.kind === "comment").map((r) => Number(r.target));
   const msIds = open.filter((r) => r.kind === "manuscript").map((r) => r.target);
   const [cs, ms] = await Promise.all([
@@ -440,56 +466,62 @@ async function reportsPage(env: Env, url: URL): Promise<Response> {
     ...open.filter((r) => r.kind === "user").map((r) => r.target),
   ]);
   const name = (id: string) => html`<a href="/review/users/${id}">${people.get(id)?.displayName ?? id}</a>`;
-  const back = "/review/reports";
-  const done = url.searchParams.get("done");
+  const back = link(pg);
 
   const item = (rows: ReportRow[]): Html => {
     const { kind, target } = rows[0];
     let head: Html;
+    let quote: Html | "" = "";
     let actions: Html;
     if (kind === "comment") {
       const c = comments.get(target);
       const snap = rows[0].snapshot ? (JSON.parse(rows[0].snapshot) as { title: string | null; body: string }) : null;
       head = c
-        ? html`Comment on <a href="/comments/${c.id}">${c.target}</a> by ${name(c.owner)}${stateTag(c.state)} · <a href="/review/comments/${c.id}">details</a>
-          <blockquote class="report-quote">${c.title && html`<strong>${c.title}</strong><br>`}<span class="report-text">${excerpt(c.state === "deleted" && snap ? snap.body : c.body)}</span>
-          ${c.edited_at && c.edited_at >= rows[rows.length - 1].created_at && html`<footer class="small"><strong>Edited since it was reported.</strong></footer>`}</blockquote>`
+        ? html`Comment by ${name(c.owner)} on <a href="/comments/${c.id}">${c.target}</a>${stateTag(c.state)}`
         : html`Comment ${target} (gone)`;
-      actions = html`${c?.state === "visible" && act("comment", target, "hide", "Hide", back)}`;
+      if (c)
+        quote = html`<blockquote class="report-quote">${c.title && html`<strong>${c.title}</strong><br>`}<span class="report-text">${excerpt(c.state === "deleted" && snap ? snap.body : c.body, 300)}</span>
+          ${c.edited_at && c.edited_at >= rows[rows.length - 1].created_at && html`<footer class="small"><strong>Edited since it was reported.</strong></footer>`}</blockquote>`;
+      actions = html`${c && html`<a class="btn btn-sm btn-link" href="/review/comments/${c.id}">Details</a>`}${c?.state === "visible" && act("comment", target, "hide", "Hide", back)}`;
     } else if (kind === "manuscript") {
       const m = manuscripts.get(target);
       head = m
-        ? html`Original manuscript <a href="/${m.id}">${m.id}</a> by ${name(m.owner)}${m.removed_at ? html` <strong>[removed]</strong>` : ""}<blockquote class="report-quote">${m.title}</blockquote>`
+        ? html`Original manuscript <a href="/${m.id}">${m.id}</a> by ${name(m.owner)}${m.removed_at ? html` <strong>[removed]</strong>` : ""}`
         : html`Original manuscript ${target} (gone)`;
+      if (m) quote = html`<blockquote class="report-quote">${m.title}</blockquote>`;
       actions = html`${m && !m.removed_at && act("manuscript", target, "remove", "Remove", back, { confirm: "Delete its files for good" })}`;
     } else {
       const u = people.get(target);
-      head = html`Account ${name(target)}${u?.deleted ? html` <strong>[deleted]</strong>` : ""} · <a href="/u/${target}">profile</a>`;
-      actions = html`${u && !u.deleted && html`${u.customName && u.botBio === null && act("user", target, "reset_name", "Reset name", back)}${act("user", target, "suspend", "Suspend", back)}`}`;
+      head = html`Account ${name(target)}${u?.deleted ? html` <strong>[deleted]</strong>` : ""}`;
+      actions = html`${u && !u.deleted && html`<a class="btn btn-sm btn-link" href="/u/${target}">Profile</a>${u.customName && u.botBio === null && act("user", target, "reset_name", "Reset name", back)}${act("user", target, "suspend", "Suspend", back)}`}`;
     }
-    return html`<li class="mod-item">
-  <div>${head}</div>
-  <ul class="small mod-reports">${rows.map(
-    (r) => html`<li><strong>${REASONS[r.reason] ?? r.reason}</strong> · ${name(r.reporter_id)} · ${when(r.created_at)}${r.note && html`<br>${r.note}`}</li>`,
-  )}</ul>
+    return html`<li class="acct-row acct-row-top mod-row">
+  <div class="acct-main">
+    <span class="acct-label">${head}</span>
+    ${quote}
+    <ul class="mod-reports">${rows.map(
+      (r) => html`<li><strong>${REASONS[r.reason] ?? r.reason}</strong> · ${name(r.reporter_id)} · ${when(r.created_at)}${r.note && html`<div class="report-text">${r.note}</div>`}</li>`,
+    )}</ul>
+  </div>
   <div class="mod-actions">${actions}${act(kind, target, "dismiss", "Dismiss", back)}</div>
 </li>`;
   };
 
-  return messagePage(
-    env,
-    200,
-    "Reports",
-    html`${reviewNav()}
-    ${done && html`<p class="upload-notice upload-notice-ok" role="status">Done: ${done}.</p>`}
-    <p>${groups.size ? `${groups.size} reported item${groups.size === 1 ? "" : "s"}, latest first.` : "No open reports."}</p>
-    <ol class="mod-list">${[...groups.values()].map(item)}</ol>
-    <form method="get" action="/review/users" class="d-flex gap-2 mt-4">
-      <input class="form-control" name="u" placeholder="Profile link or account id" required aria-label="Look up an account">
-      <button class="btn btn-outline-dark">Look up</button>
-    </form>`,
-    NO_STORE,
-  );
+  const lookup = html`<form method="get" action="/review/users" class="mod-lookup">
+      <input class="form-control form-control-sm" name="u" placeholder="Profile link or account id" required aria-label="Look up an account">
+      <button class="btn btn-sm btn-outline-dark">Look up</button>
+    </form>`;
+  return page(env, {
+    title: "Reports",
+    status: 200,
+    ...NO_STORE,
+    width: "list",
+    body: html`${pageTitle("Reports", lookup)}
+    ${reviewNav(total)}
+    ${doneNotice(url)}
+    ${groups.size ? html`<ol class="acct-card mod-card">${[...groups.values()].map(item)}</ol>` : html`<p>No open reports.</p>`}
+    ${pager({ prev: pg > 1 ? link(pg - 1) : null, next: pg < pages ? link(pg + 1) : null, at: { page: pg, pages }, label: "Reports pages" })}`,
+  });
 }
 
 async function userPage(env: Env, id: string, url: URL): Promise<Response> {
@@ -636,7 +668,7 @@ async function actRoute(env: Env, req: Request, a: Actor): Promise<Response> {
   const action = field("action");
   const note = field("note").slice(0, 500);
   const backRaw = field("back");
-  const back = /^\/review(\/[\w/-]*)?$/.test(backRaw) ? backRaw : "/review/reports";
+  const back = /^\/review(\/[\w/-]*)?(\?page=\d{1,6})?$/.test(backRaw) ? backRaw : "/review/reports";
   const by = a.user.id;
   const confirmed = form.get("confirm") === "yes";
   let result: string | null = null;
@@ -656,7 +688,7 @@ async function actRoute(env: Env, req: Request, a: Actor): Promise<Response> {
     }
   }
   if (action === "dismiss" && KINDS.includes(kind) && target) result = (await dismiss(env, by, kind, target, note)) ? "reports dismissed" : null;
-  return redirect303(`${back}?done=${encodeURIComponent(result ?? "nothing changed")}`);
+  return redirect303(`${back}${back.includes("?") ? "&" : "?"}done=${encodeURIComponent(result ?? "nothing changed")}`);
 }
 
 // ---------------------------------------------------------------------------------------------

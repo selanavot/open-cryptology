@@ -51,6 +51,35 @@ test("a reader reports a comment; the maintainer is emailed, sees it and hides i
   assert.match(await t.text("/2025/542"), /Cheap watches/);
 });
 
+test("open reports come in pages, and an action returns to the same page", async () => {
+  const { t, author, reader, mod } = await setup();
+  for (let i = 1; i <= 25; i++) {
+    const r = await t.form("/2025/542/comments", { title: `Post ${i}`, body: `Body number ${i}`, kind: "comment" }, author);
+    const cid = /comment-(\d+)/.exec(location(r))![1];
+    t.d1.run(
+      "INSERT INTO reports (kind, target, reporter_id, reason, note, snapshot, created_at) VALUES ('comment', ?1, ?2, 'spam', NULL, '{}', ?3)",
+      cid,
+      reader.id,
+      `2026-01-01T00:00:${String(i).padStart(2, "0")}.000Z`,
+    );
+  }
+  const first = await t.text("/review/reports", mod);
+  assert.match(first, /Body number 25/);
+  assert.doesNotMatch(first, /Body number 5\b/);
+  assert.match(first, /href="\/review\/reports\?page=2" rel="next"/);
+  const second = await t.text("/review/reports?page=2", mod);
+  assert.match(second, /Body number 5\b/);
+  assert.doesNotMatch(second, /Body number 25/);
+
+  const last = /name="target" value="(\d+)"/.exec(second)![1];
+  let r = await t.form("/review/act", { kind: "comment", target: last, action: "dismiss", back: "/review/reports?page=2" }, mod);
+  assert.equal(location(r), "/review/reports?page=2&done=reports%20dismissed");
+  // Past the last page: to the last one.
+  r = await t.get("/review/reports?page=9", mod);
+  assert.equal(r.status, 303);
+  assert.equal(location(r), "/review/reports?page=2");
+});
+
 test("hiding from the comment's menu is logged too", async () => {
   const { t, mod, id } = await setup();
   await t.form(`/comments/${id}/hide`, {}, mod);
