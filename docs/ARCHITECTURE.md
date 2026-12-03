@@ -45,7 +45,7 @@ obtain and search for humans and AI assistants, while respecting each paper's li
 - `/api/papers/YYYY/NNNN` — JSON metadata; `/api/search?q=` — JSON search
 - `/missing`, `/api/missing` — papers that need a PDF (missing or outdated), as a page and as JSON
 - `/api/events?after=` — public changes, as pointers (`docs/EVENTS.md`)
-- `/llms.txt` (guidance for agents), `/robots.txt`, `/support` (hosting costs), `/contact` (POST:
+- `/llms.txt` (guidance for agents), `/robots.txt`, `/contact` (POST:
   contact form on the homepage)
 - `/YYYY` — a year: coverage tiles and one square per paper (green = PDF here, yellow = may be outdated, grey = missing), then
   every paper of the year (indexable: search is `noindex`, so this is how crawlers reach papers)

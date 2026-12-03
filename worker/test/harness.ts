@@ -153,7 +153,6 @@ export async function testWorker(over: Partial<Env> = {}) {
     SITE_NAME: "Open Cryptology",
     SITE_URL: ORIGIN,
     REPO_URL: "https://github.com/example/open-cryptology",
-    SPONSOR_URL: "https://github.com/sponsors/example",
     ISSUES_URL: "https://github.com/example/open-cryptology/issues",
     ORIGIN_BASE: "https://eprint.iacr.org",
     MAINTAINER_ACCOUNT_IDS: MAINTAINER_ID,
