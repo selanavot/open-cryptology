@@ -1,7 +1,7 @@
 // The public event stream: GET /api/events?after=<cursor>&limit=<n> (docs: llms.txt, docs/EVENTS.md).
 // Table: the "events" section of db/schema.sql. Append-only; each row is written in the same D1
 // batch as the change it records, by the code that makes the change (here: comments.ts,
-// moderation.ts, manuscripts.ts, paper.ts, apiupload.ts, review.ts; outside the Worker:
+// moderation.ts, manuscripts.ts, publish.ts; outside the Worker:
 // pipeline/harvest_remote.py and harvest_oai.py).
 // Events are pointers, not content: a type, ids, a version where one applies, and a time.
 // Readers fetch the current state from the rest of the API, so text that was since deleted or
@@ -43,8 +43,8 @@ export function newCommentEvent(env: Env, userId: string, at: string) {
   ).bind(userId, at);
 }
 
-/** paper.version for an upload's version row, if the previous statement (INSERT OR IGNORE INTO
- *  versions) inserted it. */
+/** paper.version for an upload's version row, if the previous statement (INSERT INTO versions,
+ *  publish.ts) inserted it. */
 export function paperVersionEvent(env: Env, paperId: string, stamp: string, at: string) {
   return env.DB.prepare(`${EVENT_COLS} SELECT ?3, 'paper.version', ?1, NULL, json_object('version', ?2) WHERE changes() > 0`).bind(paperId, stamp, at);
 }

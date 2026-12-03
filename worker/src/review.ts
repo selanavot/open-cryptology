@@ -1,5 +1,5 @@
-import { getPaper, parseAuthors, STALE_AFTER_UPLOAD, type Env } from "./db";
-import { paperVersionEvent } from "./events";
+import { getPaper, parseAuthors, type Env } from "./db";
+import { publishUpload } from "./publish";
 import { resavedBy } from "./verify";
 import { coverageChanged } from "./years";
 import { html } from "./html";
@@ -142,21 +142,15 @@ export async function handleReview(req: Request, env: Env, url: URL): Promise<Re
     if (action === "approve") {
       const obj = await env.PDFS.get(up.r2_key);
       if (!obj) return messagePage(env, 404, "File missing", html`<p>The uploaded file is gone.</p>`, { cache: "no-store", noindex: true });
-      const now = new Date().toISOString();
-      const stamp = now.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-      const key = `pdf/${p.id}/upload-${stamp}.pdf`;
-      await env.PDFS.put(key, obj.body, { httpMetadata: { contentType: "application/pdf" }, customMetadata: { paper_id: p.id, sha256: up.sha256, source: "upload" } });
-      await env.DB.batch([
-        env.DB.prepare(
-          `UPDATE papers SET pdf_key = ?1, pdf_sha256 = ?2, pdf_size = ?3, pdf_source = 'upload', pdf_source_date = ?4, pdf_maybe_stale = ${STALE_AFTER_UPLOAD} WHERE id = ?5`,
-        ).bind(key, up.sha256, up.size, now, p.id),
-        env.DB.prepare(
-          `INSERT OR IGNORE INTO versions (paper_id, stamp, r2_key, sha256, size, source, source_url, captured_at, added_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, 'upload', NULL, ?6, ?6)`,
-        ).bind(p.id, stamp, key, up.sha256, up.size, now),
-        paperVersionEvent(env, p.id, stamp, now),
-        env.DB.prepare("UPDATE uploads SET status = 'accepted', r2_key = ?2 WHERE id = ?1").bind(up.id, key),
-      ]);
+      const v = await publishUpload(env, {
+        paperId: p.id, body: obj.body, sha: up.sha256, size: up.size, source: "upload",
+        also: (v) => [env.DB.prepare("UPDATE uploads SET status = 'accepted', r2_key = ?2 WHERE id = ?1").bind(up.id, v.key)],
+      });
+      // Null: the paper already has this file as a version (it went live another way meanwhile).
+      if (!v)
+        await env.DB.prepare(
+          "UPDATE uploads SET status = 'accepted', r2_key = (SELECT r2_key FROM versions WHERE paper_id = ?2 AND lower(sha256) = lower(?3)) WHERE id = ?1",
+        ).bind(up.id, p.id, up.sha256).run();
       await env.PDFS.delete(up.r2_key);
       await coverageChanged(url.origin, p.id);
       return backToList(p.id, "approved") ?? messagePage(env, 200, "Approved", html`<p>The PDF for <a href="/${p.id}">${p.id}</a> is now live.</p><p><a href="/review">All pending uploads</a></p>`, { cache: "no-store", noindex: true });
