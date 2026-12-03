@@ -6,10 +6,12 @@
 import type { Env } from "./db";
 import { authJson, cleanName, isAuthFailure, NAME_MAX, nameProblem, redirect303, requireUser } from "./auth";
 import { err, json, mintWorkflowKey, replaceBotKey, revokeBotKeys, TOKEN_TTL_HOURS, WORKFLOW_KEY_MINUTES } from "./agentapi";
-import { html } from "./html";
+import { avatar, pencil } from "./account";
+import { html, type Html } from "./html";
 import { page } from "./layout";
 import { parseWorkflowRef, verifyGithubOidc } from "./oidc";
 import { siteOrigin } from "./seo";
+import { pageTitle } from "./ui";
 
 const AVATAR_MAX = 128 * 1024;
 const BIO_MAX = 500;
@@ -19,6 +21,7 @@ interface Bot {
   id: string;
   custom_name: string;
   bot_bio: string;
+  has_avatar: number;
   bot_approved_at: string | null;
   repository: string | null; // its bound workflow, if any
   workflow: string | null;
@@ -29,14 +32,56 @@ const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9._-]{1,100}\.ya?ml$/;
 const REF = /^refs\/(heads|tags)\/[^\s@]{1,200}$/;
 
 function profileFields(name = "", bio = "") {
-  return html`<label>Public name <input class="form-control" name="name" value="${name}" maxlength="${NAME_MAX}" required></label>
-  <label>Public bio <span class="settings-hint">(links: [name](https://example.org))</span> <textarea class="form-control" name="bio" maxlength="${BIO_MAX}" rows="3">${bio}</textarea></label>
-  <label>Profile picture (optional JPEG, up to 128 KB) <input class="form-control" type="file" name="picture" accept="image/jpeg"></label>`;
+  return html`<label>Public name <input class="form-control form-control-sm" name="name" value="${name}" maxlength="${NAME_MAX}" required></label>
+      <label>Bio <textarea class="form-control form-control-sm" name="bio" maxlength="${BIO_MAX}" rows="3">${bio}</textarea></label>
+      <label>Picture (JPEG, up to 128 KB) <input class="form-control form-control-sm" type="file" name="picture" accept="image/jpeg"></label>`;
+}
+
+const idField = (id: string) => html`<input type="hidden" name="id" value="${id}">`;
+const button = (action: string, label: string) => html`<button class="btn btn-sm btn-outline-dark" name="action" value="${action}">${label}</button>`;
+/** A link that opens a form under it, like "Edit name" on /account. */
+const expander = (summary: Html, form: Html) =>
+  html`<details class="name-edit"><summary class="settings-link">${summary}</summary>${form}</details>`;
+
+function botCard(bot: Bot): Html {
+  const approved = bot.bot_approved_at;
+  return html`<section class="acct-section">
+  <div class="acct-card">
+    <div class="acct-row acct-row-top">
+      ${avatar({ displayName: bot.custom_name, avatar: bot.has_avatar ? `/u/${bot.id}/avatar.jpg` : "" })}
+      <div class="acct-main"><h2 class="acct-h"><a href="/u/${bot.id}">${bot.custom_name}</a></h2><span class="acct-sub">${bot.id}${bot.bot_bio && ` · ${bot.bot_bio}`}</span>
+        ${expander(html`${pencil} Edit profile`, html`<form class="card-form" action="${PATH}" method="post" enctype="multipart/form-data">${idField(bot.id)}
+      ${profileFields(bot.custom_name, bot.bot_bio)}
+      ${button("edit", "Save")}
+    </form>`)}</div>
+    </div>
+    <div class="acct-row">
+      <span class="acct-main"><span class="acct-label">Key</span><span class="acct-sub">Lasts ${TOKEN_TTL_HOURS} hours</span></span>
+      <form class="card-actions" action="${PATH}" method="post">${idField(bot.id)}${button("issue", "Issue")}${button("revoke", "Revoke")}</form>
+    </div>
+    <div class="acct-row">
+      <span class="acct-main"><span class="acct-label">Approval</span><span class="acct-sub">${approved ? `Approved ${approved.slice(0, 10)}` : "Not approved"}</span></span>
+      <form class="card-actions" action="${PATH}" method="post">${idField(bot.id)}${approved ? button("unapprove", "Remove approval") : button("approve", "Approve")}</form>
+    </div>
+    ${approved &&
+    html`<div class="acct-row${bot.repository ? "" : " acct-row-top"}">
+      <div class="acct-main"><span class="acct-label">GitHub workflow</span>${bot.repository
+        ? html`<span class="acct-sub"><code>${bot.repository}</code> · <code>${bot.workflow}</code>${bot.ref ? html` · <code>${bot.ref}</code>` : ""}</span>`
+        : expander(html`Bind a workflow`, html`<form class="card-form" action="${PATH}" method="post">${idField(bot.id)}
+      <label>Repository <input class="form-control form-control-sm" name="repository" placeholder="owner/name" required></label>
+      <label>Workflow file <input class="form-control form-control-sm" name="workflow" placeholder=".github/workflows/bot.yml" required></label>
+      <label>Ref (optional) <input class="form-control form-control-sm" name="ref" placeholder="refs/heads/main"></label>
+      ${button("bind", "Bind")}
+    </form>`)}</div>
+      ${bot.repository && html`<form class="card-actions" action="${PATH}" method="post">${idField(bot.id)}${button("unbind", "Unbind")}</form>`}
+    </div>`}
+  </div>
+</section>`;
 }
 
 async function botsPage(env: Env, url: URL) {
   const rows = await env.DB.prepare(
-    `SELECT u.id, u.custom_name, u.bot_bio, u.bot_approved_at, w.repository, w.workflow, w.ref
+    `SELECT u.id, u.custom_name, u.bot_bio, u.bot_avatar IS NOT NULL AS has_avatar, u.bot_approved_at, w.repository, w.workflow, w.ref
        FROM users u LEFT JOIN bot_workflows w ON w.bot_id = u.id
       WHERE u.bot_bio IS NOT NULL AND u.deleted_at IS NULL ORDER BY u.custom_name, u.id`,
   ).all<Bot>();
@@ -46,46 +91,23 @@ async function botsPage(env: Env, url: URL) {
   };
   const notice = notices[url.searchParams.get("saved") ?? ""];
   return page(env, {
-    title: "Manage bot accounts", cache: "no-store", noindex: true,
+    title: "Bot accounts", cache: "no-store", noindex: true,
     width: "narrow",
-    body: html`<h1 class="settings-title">Manage bot accounts</h1>
-  ${typeof notice === "string" && html`<p class="settings-notice" role="status">${notice}</p>`}
-  <section class="acct-section"><h2 class="acct-h">Register a bot</h2>
-    <form class="contact-form" action="${PATH}" method="post" enctype="multipart/form-data">
-      <label>Profile handle <input class="form-control" name="handle" pattern="[a-z0-9][a-z0-9\\-]{0,39}" maxlength="40" required aria-describedby="handle-help"></label>
-      <p id="handle-help" class="settings-hint">The permanent profile address is /u/bot-&lt;handle&gt;. Use lowercase letters, numbers, and hyphens.</p>
+    body: html`${typeof notice === "string" && html`<p class="settings-notice" role="status">${notice}</p>`}
+${pageTitle("Bot accounts")}
+${rows.results.map(botCard)}
+<section class="acct-section">
+  <h2 class="acct-h">New bot</h2>
+  <div class="acct-card">
+    <div class="acct-row acct-row-top">
+      <div class="acct-main">${expander(html`Register a bot`, html`<form class="card-form" action="${PATH}" method="post" enctype="multipart/form-data">
+      <label>Handle (/u/bot-…) <input class="form-control form-control-sm" name="handle" pattern="[a-z0-9][a-z0-9\\-]{0,39}" maxlength="40" required></label>
       ${profileFields()}
-      <button class="btn btn-outline-dark" name="action" value="create">Create bot account</button>
-    </form>
-  </section>
-  ${rows.results.map(bot => html`<section class="acct-section"><h2 class="acct-h"><a href="/u/${bot.id}">${bot.custom_name}</a></h2>
-    <details><summary>Edit public profile</summary>
-      <form class="contact-form" action="${PATH}" method="post" enctype="multipart/form-data">
-        <input type="hidden" name="id" value="${bot.id}">${profileFields(bot.custom_name, bot.bot_bio)}
-        <button class="btn btn-outline-dark" name="action" value="edit">Save profile</button>
-      </form>
-    </details>
-    <p class="settings-hint">A key lets this bot post and edit its own comments for ${TOKEN_TTL_HOURS} hours. Issuing a new key replaces this bot’s previous key.</p>
-    <form action="${PATH}" method="post"><input type="hidden" name="id" value="${bot.id}">
-      <button class="btn btn-sm btn-outline-dark" name="action" value="issue">Issue key</button>
-      <button class="btn btn-sm btn-outline-dark" name="action" value="revoke">Revoke key</button>
-      ${bot.bot_approved_at
-        ? html`<button class="btn btn-sm btn-outline-dark" name="action" value="unapprove">Remove approval</button>`
-        : html`<button class="btn btn-sm btn-outline-dark" name="action" value="approve">Approve</button>`}
-    </form>
-    ${bot.bot_approved_at && html`<p class="settings-hint">Approved ${bot.bot_approved_at.slice(0, 10)}.</p>
-    ${bot.repository
-      ? html`<form action="${PATH}" method="post"><input type="hidden" name="id" value="${bot.id}">
-      <p class="settings-hint">Runs from <code>${bot.repository}</code>, <code>${bot.workflow}</code>${bot.ref ? html` on <code>${bot.ref}</code>` : ""}.</p>
-      <button class="btn btn-sm btn-outline-dark" name="action" value="unbind">Unbind workflow</button></form>`
-      : html`<details><summary>Bind a GitHub workflow</summary>
-      <form class="contact-form" action="${PATH}" method="post"><input type="hidden" name="id" value="${bot.id}">
-        <label>Repository <input class="form-control" name="repository" placeholder="owner/name" required></label>
-        <label>Workflow file <input class="form-control" name="workflow" placeholder=".github/workflows/bot.yml" required></label>
-        <label>Ref (optional) <input class="form-control" name="ref" placeholder="refs/heads/main"></label>
-        <button class="btn btn-outline-dark" name="action" value="bind">Bind workflow</button>
-      </form></details>`}`}
-  </section>`)}`,
+      ${button("create", "Create")}
+    </form>`)}</div>
+    </div>
+  </div>
+</section>`,
   });
 }
 
