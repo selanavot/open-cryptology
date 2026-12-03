@@ -2,6 +2,7 @@ import { turnstileOk, turnstileWidget } from "./turnstile";
 import { type Env } from "./db";
 import { html, type Html } from "./html";
 import { messagePage, page } from "./layout";
+import { pageTitle } from "./ui";
 
 // Contact form → email to the maintainer via Cloudflare Email Routing (send_email binding).
 // The destination address lives in the CONTACT_TO secret (never in git) and must be a verified
@@ -33,12 +34,11 @@ export function contactPage(env: Env, url: URL): Response {
     title: "Get in touch",
     description: "Write to Open Cryptology: problems with a paper or manuscript, takedown requests, ideas, or offers to help.",
     cache: "public, max-age=300",
-    body: html`<div class="contact-page">
-  <h1 class="page-title">Get in touch</h1>
-  <p>Something wrong or missing, an idea, or want to help? Write to us here, or
-  <a href="${env.ISSUES_URL}">open an issue</a> on GitHub.</p>
-  ${contactForm(env, url)}
-</div>`,
+    width: "narrow",
+    body: html`${pageTitle("Get in touch")}
+<p>Something wrong or missing, an idea, or want to help? Write to us here, or
+<a href="${env.ISSUES_URL}">open an issue</a> on GitHub.</p>
+${contactForm(env, url)}`,
   });
 }
 
