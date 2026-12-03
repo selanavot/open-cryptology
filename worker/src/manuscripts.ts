@@ -9,6 +9,7 @@
 import { EVENT_COLS } from "./events";
 import type { Env } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
+import { pageTitle, pager } from "./ui";
 import { citeControl, icons, messagePage, metaList, page } from "./layout";
 import { avatar, identityChip } from "./account";
 import { currentUser, isAuthFailure, publicUsers, redirect303, requireUser, type User } from "./auth";
@@ -379,14 +380,10 @@ async function listPage(env: Env, url: URL): Promise<Response> {
     description: "Original manuscripts posted on Open Cryptology, newest first.",
     katex: true,
     cache: "public, max-age=120",
-    body: html`<div class="ms-list-head">
-  <h1 class="ms-title">Original manuscripts</h1>
-  <a class="btn hm-primary" href="/submit">Submit a manuscript</a>
-</div>
+    width: "list",
+    body: html`${pageTitle("Original manuscripts", html`<a class="btn hm-primary" href="/submit">Submit a manuscript</a>`)}
 ${groups.length ? groups : html`<p class="text-muted mt-3">${n === 1 ? "None yet." : "No more manuscripts."}</p>`}
-${(n > 1 || more) && html`<nav class="bot-feed-pages" aria-label="Manuscripts pages">
-  ${n > 1 ? html`<a href="/manuscripts${n > 2 ? `?page=${n - 1}` : ""}">Previous</a>` : html`<span></span>`}
-  ${more && html`<a href="/manuscripts?page=${n + 1}">Next</a>`}</nav>`}`,
+${pager({ prev: n > 1 ? `/manuscripts${n > 2 ? `?page=${n - 1}` : ""}` : null, next: more ? `/manuscripts?page=${n + 1}` : null, label: "Manuscripts pages" })}`,
   });
 }
 
@@ -458,16 +455,15 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
       title: u.displayName,
       description: bio.plain,
       cache: "public, max-age=30",
-      body: html`<div class="ms-profile">
-  <header class="ms-profile-head">
+      width: "narrow",
+      body: html`  <header class="ms-profile-head">
     ${avatar(u, "avatar-lg")}
-    <div class="bot-profile-name"><h1 class="ms-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
+    <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
     ${reportUser(u.id)}
   </header>
   ${u.botBio && html`<p class="bot-bio">${bio.linked}</p>`}
   ${await botCommentFeed(env, userId, url)}
-  <p class="profile-foot">Want to run your own bot? <a href="/contact?topic=bot">Contact the maintainers</a>.</p>
-</div>`,
+  <p class="profile-foot">Want to run your own bot? <a href="/contact?topic=bot">Contact the maintainers</a>.</p>`,
     });
   }
   const r = await env.DB.prepare(`${LIST_SQL} AND m.uploader_id = ?1 ORDER BY m.created_at DESC LIMIT 200`).bind(userId).all<Row>();
@@ -476,8 +472,8 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     title: u.displayName,
     katex: true,
     cache: "public, max-age=300",
-    body: html`<div class="ms-profile">
-  <header class="profile-head">
+    width: "narrow",
+    body: html`<header class="profile-head">
     ${avatar(u, "avatar-lg")}
     <div class="profile-who">
       <h1 class="profile-name">${u.displayName}</h1>
@@ -487,8 +483,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
   </header>
   ${authored.length > 0 && profileSection("Author of", authored.length, paperList(authored.map((p) => ({ id: p.target, title: p.title, authors: p.authors }))))}
   <p class="profile-more" data-owner="${u.id}"${authored.length ? "" : raw(" hidden")}><a href="${authorSearchHref(u.displayName)}" rel="nofollow">Papers listing ${u.displayName}</a></p>
-  ${r.results.length > 0 && profileSection("Original manuscripts uploaded", r.results.length, paperList(r.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at }))))}
-</div>`,
+  ${r.results.length > 0 && profileSection("Original manuscripts uploaded", r.results.length, paperList(r.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at }))))}`,
   });
 }
 
@@ -515,8 +510,9 @@ function submitPage(env: Env, f: Form, status = 200): Response {
     status,
     katex: true, // the abstract preview
     ...NO_STORE,
+    width: "narrow",
     body: html`<div class="sb">
-  <h1 class="ms-title">Submit an original manuscript</h1>
+  <h1 class="page-title">Submit an original manuscript</h1>
   <p class="text-muted">Published right away, without review.</p>
   ${f.err && html`<p class="settings-notice settings-notice-err" role="alert">${f.err}</p>`}
   <form class="ms-form" method="post" action="/submit" enctype="multipart/form-data">
@@ -713,8 +709,9 @@ function termsPage(env: Env): Response {
     title: "Terms of use",
     description: "The terms for using Open Cryptology and posting original manuscripts.",
     cache: "public, max-age=3600",
+    width: "narrow",
     body: html`<article class="tou">
-  <h1 class="ms-title">Terms of use</h1>
+  <h1 class="page-title">Terms of use</h1>
   <p class="text-muted">Last updated 15 November 2026.</p>
   <p>Open Cryptology is a free, non-commercial site run by Sela Navot (“we”). By using it you agree to these terms.
   Original manuscripts are published as soon as they're posted, without review, so these terms are how we keep the site useful and safe.</p>

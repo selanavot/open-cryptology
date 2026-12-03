@@ -462,7 +462,8 @@ function connectPage(env: Env, title: string, body: Html, status = 200): Respons
     status,
     cache: "no-store",
     noindex: true,
-    body: html`<div class="settings"><section class="settings-card settings-login connect-card">${body}</section></div>`,
+    width: "narrow",
+    body: html`<section class="settings-card settings-login connect-card">${body}</section>`,
   });
 }
 

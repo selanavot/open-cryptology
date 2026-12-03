@@ -47,7 +47,8 @@ async function botsPage(env: Env, url: URL) {
   const notice = notices[url.searchParams.get("saved") ?? ""];
   return page(env, {
     title: "Manage bot accounts", cache: "no-store", noindex: true,
-    body: html`<div class="settings"><h1 class="settings-title">Manage bot accounts</h1>
+    width: "narrow",
+    body: html`<h1 class="settings-title">Manage bot accounts</h1>
   ${typeof notice === "string" && html`<p class="settings-notice" role="status">${notice}</p>`}
   <section class="acct-section"><h2 class="acct-h">Register a bot</h2>
     <form class="contact-form" action="${PATH}" method="post" enctype="multipart/form-data">
@@ -84,8 +85,7 @@ async function botsPage(env: Env, url: URL) {
         <label>Ref (optional) <input class="form-control" name="ref" placeholder="refs/heads/main"></label>
         <button class="btn btn-outline-dark" name="action" value="bind">Bind workflow</button>
       </form></details>`}`}
-  </section>`)}
-</div>`,
+  </section>`)}`,
   });
 }
 

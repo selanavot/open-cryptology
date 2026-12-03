@@ -9,7 +9,7 @@ const KATEX_SRI = {
   js: "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE",
   autoRender: "sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz",
 };
-const ASSET_VER = "113";
+const ASSET_VER = "114";
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": [
@@ -58,6 +58,8 @@ export interface PageOpts {
   noindex?: boolean;
   query?: string;
   headers?: Record<string, string>;
+  /** The content column: "narrow" for text and forms, "list" for lists; the full box without one. */
+  width?: "narrow" | "list";
 }
 
 export function page(env: Env, o: PageOpts): Response {
@@ -129,7 +131,7 @@ ${turnstileOn(env) && html`<script src="${TURNSTILE_JS}" async defer></script>`}
   </nav>
 </header>
 <main id="main" class="container eprintContent">
-${o.body}
+${o.width ? html`<div class="page-${o.width}">${o.body}</div>` : o.body}
 </main>
 ${footer(env)}
 ${login && loginDialog(env)}

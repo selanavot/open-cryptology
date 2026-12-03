@@ -49,6 +49,7 @@
 import type { Env } from "./db";
 import { canonicalId } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
+import { pager } from "./ui";
 import { avatar } from "./account";
 import { isAuthFailure, publicUsers, requireUser, type User } from "./auth";
 import { err, json, tokenActor } from "./agentapi";
@@ -168,9 +169,7 @@ export async function botCommentFeed(env: Env, userId: string, url: URL): Promis
       </article>`;
     })}
     ${!rows.results.length && html`<p class="text-muted">${current === 1 ? "No public comments yet." : "No more comments."}</p>`}
-    ${(current > 1 || rows.results.length > limit) && html`<nav class="bot-feed-pages" aria-label="Comments pages">
-      ${current > 1 && html`<a href="${pageLink(current - 1)}">Previous</a>`}
-      ${rows.results.length > limit && html`<a href="${pageLink(current + 1)}">Next</a>`}</nav>`}
+    ${pager({ prev: current > 1 ? pageLink(current - 1) : null, next: rows.results.length > limit ? pageLink(current + 1) : null, label: "Comments pages" })}
   </section>`;
 }
 
@@ -912,15 +911,16 @@ export function commentsSection(t: Thread, url: URL): Html {
     <button type="button" class="cm-filter" data-filter="" aria-pressed="true">All</button>
     <button type="button" class="cm-filter" data-filter="issue" aria-pressed="false" title="Most severe first">Issues <span class="cm-count">${issues}</span></button>
   </div>`;
-  const pager =
+  const pageNav =
     pages.length > 1
-      ? html`<nav class="cm-pages" aria-label="Discussion pages">
-    ${n > 1 ? html`<a href="${link({ page: n - 1, show })}" rel="prev">Previous</a>` : html`<span></span>`}
-    <span class="cm-pages-at">${n} of ${pages.length}</span>
-    ${n < pages.length ? html`<a href="${link({ page: n + 1, show })}" rel="next">Next</a>` : html`<span></span>`}
-  </nav>`
+      ? pager({
+          prev: n > 1 ? link({ page: n - 1, show }) : null,
+          next: n < pages.length ? link({ page: n + 1, show }) : null,
+          at: { page: n, pages: pages.length },
+          label: "Discussion pages",
+        })
       : solo
-        ? html`<nav class="cm-pages" aria-label="Discussion pages"><a href="${base}${placeOf(tr, solo.id)}#comment-${solo.id}">All posts</a></nav>`
+        ? html`<nav class="pager" aria-label="Discussion pages"><a href="${base}${placeOf(tr, solo.id)}#comment-${solo.id}">All posts</a></nav>`
         : "";
   return html`<section id="comments" class="cm-section" data-target="${t.target}" data-login-heading="${LOGIN_HEADING}"${issues ? html` data-authors="${[...(t.authors ?? [])].join(" ")}"` : ""}>
   <h2 class="cm-title">Discussion${count ? html` <span class="cm-count">${count}</span>` : ""}</h2>
@@ -929,7 +929,7 @@ export function commentsSection(t: Thread, url: URL): Html {
   <template id="cm-reply-template">${composer(`/${t.target}/comments`, { submit: "Reply", replyTo: 0, id: "" })}</template>
   ${filters}
   <div class="cm-thread">${posts.flatMap((c) => commentHtml(t, c, tr.kids, shown, 1, more, !solo && c.kind === "issue" && c.issue_state === "closed" && c.state === "visible"))}</div>
-  ${pager}
+  ${pageNav}
 </section>`;
 }
 
@@ -1116,7 +1116,14 @@ async function loadHistory(
 /** "?page=n" links around a history page. */
 function historyPager(path: string, page: number, pages: number): Html | "" {
   if (pages < 2) return "";
-  return html`<nav class="cm-pages" aria-label="Pages of the history">${page > 1 ? html`<a href="${path}${page > 2 ? `?page=${page - 1}` : ""}">Newer</a>` : html`<span></span>`}<span class="cm-pages-at">${page} of ${pages}</span>${page < pages ? html`<a href="${path}?page=${page + 1}">Older</a>` : html`<span></span>`}</nav>`;
+  return pager({
+    prev: page > 1 ? `${path}${page > 2 ? `?page=${page - 1}` : ""}` : null,
+    next: page < pages ? `${path}?page=${page + 1}` : null,
+    at: { page, pages },
+    label: "Pages of the history",
+    prevText: "Newer",
+    nextText: "Older",
+  });
 }
 
 async function historyPage(env: Env, url: URL, id: number): Promise<Response> {
@@ -1133,7 +1140,7 @@ async function historyPage(env: Env, url: URL, id: number): Promise<Response> {
     noindex: true,
     cache: "public, max-age=60",
     body: html`<section class="cm-history">
-  <h1 class="ms-title">Edit history</h1>
+  <h1 class="page-title">Edit history</h1>
   <p class="text-muted"><a class="tex" href="/comments/${c.id}">${top && c.title ? c.title : "A comment"}</a>${p && !p.deleted ? ` by ${p.displayName}` : ""}</p>
   ${versions.map((v, k) => {
     const i = h.first + k;

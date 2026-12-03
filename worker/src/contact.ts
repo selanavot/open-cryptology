@@ -34,7 +34,7 @@ export function contactPage(env: Env, url: URL): Response {
     description: "Write to Open Cryptology: problems with a paper or manuscript, takedown requests, ideas, or offers to help.",
     cache: "public, max-age=300",
     body: html`<div class="contact-page">
-  <h1 class="ms-title">Get in touch</h1>
+  <h1 class="page-title">Get in touch</h1>
   <p>Something wrong or missing, an idea, or want to help? Write to us here, or
   <a href="${env.ISSUES_URL}">open an issue</a> on GitHub.</p>
   ${contactForm(env, url)}

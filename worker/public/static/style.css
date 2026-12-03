@@ -331,8 +331,7 @@ a.result-title, a.result-title:visited { color: var(--text); }
 a.result-title:hover { color: var(--link-hover); }
 .result-authors { margin-top: .25rem; font-style: italic; }
 .search-abstract { margin: .25rem 0 0; overflow-wrap: anywhere; }
-.pager { display: flex; justify-content: space-between; margin: 1rem 0 0; }
-@media (min-width: 992px) { .pager { margin-left: 1.5rem; } }
+@media (min-width: 992px) { .search-results-col .pager { margin-left: 1.5rem; } }
 @media (max-width: 991.98px) { .results-bar, .search-results-col > .results-h { margin-left: 0; } }
 
 /* ---------- paper page */
@@ -438,7 +437,6 @@ span.authorName { font-style: italic; }
 /* Papers missing a PDF (/missing and the homepage card): one tile per year, filled from the bottom in
    green up to the share of papers with an up-to-date PDF here (--cur), then yellow up to the share
    with any PDF (--fill: the rest may be outdated), and one square per paper of a year. */
-.year-page { max-width: 62rem; padding: .5rem 1rem; }
 .year-page .results-bar { margin: 0 0 1rem; }
 .year-page h5 { font-size: 1.1rem; margin-bottom: .5rem; }
 .year-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.1rem, 1fr)); gap: 4px; }
@@ -494,7 +492,6 @@ ul.versions small { display: block; }
 .upload-notice-err { background: #fdecea; border: 1px solid #f1aea6; color: #6b1d14; }
 
 /* ---------- accounts: /account settings, log in, /connect (on the same paper as every page) */
-.settings { max-width: 42rem; margin: 0 auto; }
 .settings-card {
   background: #fff; border: 1px solid var(--line); border-radius: .75rem;
   padding: 1.1rem 1.25rem; margin-bottom: 1rem;
@@ -613,30 +610,17 @@ ul.versions small { display: block; }
 }
 
 /* ---------- year page: list of every paper */
-ol.year-list { list-style: none; margin: 0; padding: 0; }
-ol.year-list li { display: flex; gap: .25rem 1.5rem; justify-content: space-between; align-items: baseline; padding: .45rem 0; border-top: 1px solid var(--line); line-height: 1.35; }
-.yl-main { min-width: 0; }
-.yl-meta { flex: none; font-size: .82rem; color: var(--muted); white-space: nowrap; }
-.year-authors { font-size: .88rem; font-style: italic; color: #555; }
-@media (max-width: 575.98px) { ol.year-list li { flex-direction: column; } }
 .year-papers { scroll-margin-top: calc(var(--nav-h) + 1rem); }
 .year-papers.loading { opacity: .5; }
 .year-filter { max-width: 22rem; }
-.year-months { display: flex; flex-wrap: wrap; gap: .15rem; margin: .6rem 0 0 -.5rem; font-size: .88rem; }
-.year-months a { padding: .2rem .5rem; border-radius: 999px; color: var(--text); text-decoration: none; }
-.year-months a span { color: var(--muted); font-size: .8rem; }
-.year-months a:hover { background: #f2f1ec; }
-.year-months a[aria-current] { background: var(--sand-2); font-weight: 650; }
 
 /* ---------- original manuscripts (manuscripts.ts) */
-.ms-title { font-size: 1.8rem; font-weight: 650; line-height: 1.25; margin: .25rem 0 .5rem; }
 .ms-authors { font-size: 1.1rem; margin: .25rem 0; }
 .ms-uploader { color: var(--muted); font-size: .9rem; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
 .ms-person, .ms-row-person { display: inline-flex; align-items: center; }
 .ms-person { color: var(--text); font-weight: 600; }
 .ms-person:hover { color: var(--link-hover); }
 .avatar-xs { width: 1.25rem; height: 1.25rem; font-size: .55rem; box-shadow: none; margin-right: .35rem; }
-.ms-list-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .ms-day { margin: 1.5rem 0 .4rem; color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
 .ms-list { list-style: none; padding: 0; margin: 0; }
 .ms-row { padding: .65rem 0; border-top: 1px solid #f0eee8; }
@@ -644,7 +628,6 @@ ol.year-list li { display: flex; gap: .25rem 1.5rem; justify-content: space-betw
 .ms-row-authors { color: #444; font-size: .92rem; margin-top: .1rem; }
 .ms-row-person { color: var(--muted); font-size: .85rem; margin-top: .2rem; }
 .ms-flag { font-size: .75rem; border: 1px solid #e0b4b4; color: #a33; border-radius: 1rem; padding: 0 .45rem; }
-.ms-profile { max-width: 46rem; margin: 0 auto; }
 .ms-profile-head { display: flex; gap: 1.1rem; align-items: center; margin-bottom: .5rem; }
 .profile-report { margin: 0 0 0 auto; align-self: flex-start; }
 .profile-foot { margin-top: 2rem; padding-top: .75rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; }
@@ -727,7 +710,6 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 @media (min-width: 992px) { .search-ms { margin-left: 1.5rem; } }
 
 /* submit */
-.sb { max-width: 40rem; margin: 0 auto; }
 .ms-form { display: flex; flex-direction: column; gap: .35rem; }
 .ms-form .form-label { margin-top: .6rem; font-weight: 600; }
 .sb-drop { display: flex; flex-direction: column; align-items: center; gap: .2rem; padding: 1.6rem 1rem; text-align: center; cursor: pointer;
@@ -774,11 +756,10 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .ms-license { white-space: normal; margin: .75rem 0; }
 
 /* terms */
-.tou { max-width: 44rem; margin: 0 auto; line-height: 1.6; }
+.tou { line-height: 1.6; }
 .tou h2 { font-size: 1.15rem; margin: 1.6rem 0 .5rem; }
 .tou li { margin: .4rem 0; }
 
-@media (max-width: 575.98px) { .ms-title { font-size: 1.45rem; } }
 }
 
 /* /connect: approving an agent, a log-in style card */
@@ -963,8 +944,6 @@ a.cm-menu-item { text-decoration: none; }
 .cm-filter .cm-count { margin-left: .15rem; }
 a.cm-filter, a.cm-filter:hover { text-decoration: none; }
 /* pages of a long discussion, and "N more replies" under a post */
-.cm-pages { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1rem 0 .4rem; font-size: .9rem; }
-.cm-pages-at { color: var(--muted); font-size: .82rem; }
 .cm-more { display: inline-block; margin: .1rem 0 .4rem; font-size: .82rem; font-weight: 600; }
 .cm-thread[data-show="issue"] > .cm:not([data-kind="issue"]) { display: none; }
 /* Issues: most severe first */
@@ -1034,11 +1013,11 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .cm-vote.is-down .cm-down, .cm-vote.is-down .cm-score { color: #55606e; }
 
 .bot-profile-name { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
-.bot-profile-name .ms-title { margin: 0; }
+.bot-profile-name .page-title { margin: 0; }
 .bot-badge { display: inline-flex; align-items: center; color: #684400; background: #fff1c3; border: 1px solid #dfc572; padding: .2em .65em; }
 .bot-bio, .bot-feed-item { overflow-wrap: anywhere; }
 .bot-activity { margin: 2rem 0 1rem; }
-.bot-activity > header, .bot-feed-pages { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.bot-activity > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .bot-activity > header { border-bottom: 1px solid var(--line); padding-bottom: .6rem; }
 .bot-activity h2 { font-size: 1.15rem; margin: 0; }
 .bot-activity header nav { display: flex; padding: .15rem; border: 1px solid var(--line); border-radius: 2rem; }
@@ -1052,7 +1031,6 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .bot-feed-item h3 { font-size: 1.05rem; margin: .4rem 0 .25rem; }
 .bot-feed-item h3 a { color: var(--text); }
 .bot-feed-item p { margin: 0 0 .4rem; }
-.bot-feed-pages { margin: .7rem 0; }
 
 /* severity of an Issue (severity.ts): the chip on a post, the picker's checked chip, /severity.
    One family of warm reds, stronger for more severe; after .bot-feed-meta so these win there. */
@@ -1103,3 +1081,23 @@ a.cm-sev:hover { text-decoration: underline; }
 .find-page .acct-card { overflow: visible; }
 .find-menu { flex: none; }
 .find-menu .cm-menu-list { left: auto; right: 0; min-width: 12rem; }
+
+/* ---------- shared page pieces (ui.ts): columns from page({ width }), title, pills, rows, pager */
+.page-narrow { max-width: 42rem; margin: 0 auto; }
+.page-list { max-width: 62rem; margin: 0 auto; }
+.page-title { font-size: 1.8rem; font-weight: 650; line-height: 1.25; margin: .25rem 0 .5rem; }
+@media (max-width: 575.98px) { .page-title { font-size: 1.45rem; } }
+.page-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.pills { display: flex; flex-wrap: wrap; gap: .15rem; margin: .6rem 0 0 -.5rem; font-size: .88rem; }
+.pills a { padding: .2rem .5rem; border-radius: 999px; color: var(--text); text-decoration: none; }
+.pills a span { color: var(--muted); font-size: .8rem; }
+.pills a:hover { background: #f2f1ec; }
+.pills a[aria-current] { background: var(--sand-2); font-weight: 650; }
+ol.rows { list-style: none; margin: 0; padding: 0; }
+ol.rows > li { display: flex; gap: .25rem 1.5rem; justify-content: space-between; align-items: baseline; padding: .45rem 0; border-top: 1px solid var(--line); line-height: 1.35; }
+@media (max-width: 575.98px) { ol.rows > li { flex-direction: column; } }
+.row-main { min-width: 0; }
+.row-sub { font-size: .88rem; font-style: italic; color: #555; }
+.row-meta { flex: none; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1rem 0 .4rem; font-size: .9rem; }
+.pager-at { color: var(--muted); font-size: .82rem; }

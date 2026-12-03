@@ -36,10 +36,10 @@ test("a long discussion comes in pages of whole posts, with Previous and Next", 
   const p1 = await t.text(`/${ID}`);
   assert.equal(ids(p1).length, 100);
   assert.equal(ids(p1)[0], post[0]);
-  assert.match(p1, /<nav class="cm-pages"[^>]*>\s*<span><\/span>\s*<span class="cm-pages-at">1 of 3<\/span>\s*<a href="\/2025\/888\?page=2#comments" rel="next">Next<\/a>/);
+  assert.match(p1, /<nav class="pager"[^>]*>\s*<span><\/span>\s*<span class="pager-at">1 of 3<\/span>\s*<a href="\/2025\/888\?page=2#comments" rel="next">Next<\/a>/);
   const p3 = await t.text(`/${ID}?page=3`);
   assert.equal(ids(p3)[0], post[20]);
-  assert.match(p3, /<a href="\/2025\/888\?page=2#comments" rel="prev">Previous<\/a>\s*<span class="cm-pages-at">3 of 3<\/span>/);
+  assert.match(p3, /<a href="\/2025\/888\?page=2#comments" rel="prev">Previous<\/a>\s*<span class="pager-at">3 of 3<\/span>/);
   // Past the end: the last page.
   assert.deepEqual(ids(await t.text(`/${ID}?page=99`)), ids(p3));
   // The count is of the whole discussion.
@@ -50,7 +50,7 @@ test("a short discussion has no pager, and the filter row filters in place", asy
   const t = await testWorker();
   await seed(t, 3, 2, { issueEvery: 2 });
   const p = await t.text(`/${ID}`);
-  assert.doesNotMatch(p, /cm-pages/);
+  assert.doesNotMatch(p, /class="pager"/);
   assert.match(p, /<button type="button" class="cm-filter" data-filter="issue"/);
 });
 
@@ -63,7 +63,7 @@ test("a post with many replies shows the first ones and links to its own page", 
   const solo = await t.text(`/${ID}?thread=${post[0]}`);
   assert.equal(ids(solo).length, 71);
   assert.doesNotMatch(solo, /cm-more/);
-  assert.match(solo, /<nav class="cm-pages" aria-label="Discussion pages"><a href="\/2025\/888#comment-\d+">All posts<\/a><\/nav>/);
+  assert.match(solo, /<nav class="pager" aria-label="Discussion pages"><a href="\/2025\/888#comment-\d+">All posts<\/a><\/nav>/);
 });
 
 test("/comments/<id> goes to the page and the post's page that show the comment", async () => {
@@ -120,7 +120,7 @@ test("edit histories page, and an account can edit at most 200 times a day", asy
   assert.equal(h3.versions.at(-1)!.body, "v0");
   assert.equal(h3.next, null);
   const page = await t.text(`/comments/${post[0]}/history?page=2`);
-  assert.match(page, /<span class="cm-pages-at">2 of 3<\/span>/);
+  assert.match(page, /<span class="pager-at">2 of 3<\/span>/);
 
   // 120 edits in the last day; 80 more are fine, then no more.
   for (let i = 0; i < 80; i++) t.d1.run("INSERT INTO comment_revisions (comment_id, replaced_at, kind, title, severity, body) VALUES (?1, ?2, 'comment', 'Post 0', NULL, 'x')", post[0], new Date().toISOString());
@@ -141,9 +141,9 @@ test("/manuscripts comes in pages of 100", async () => {
   const p1 = await t.text("/manuscripts");
   assert.equal(p1.match(/class="ms-row"/g)?.length, 100);
   assert.match(p1, />Manuscript 130</);
-  assert.match(p1, /<a href="\/manuscripts\?page=2">Next<\/a>/);
+  assert.match(p1, /<a href="\/manuscripts\?page=2" rel="next">Next<\/a>/);
   const p2 = await t.text("/manuscripts?page=2");
   assert.equal(p2.match(/class="ms-row"/g)?.length, 30);
-  assert.match(p2, /<a href="\/manuscripts">Previous<\/a>/);
+  assert.match(p2, /<a href="\/manuscripts" rel="prev">Previous<\/a>/);
   assert.doesNotMatch(p2, /Next</);
 });
