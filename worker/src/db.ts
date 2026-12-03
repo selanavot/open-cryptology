@@ -35,8 +35,8 @@ export interface Env {
   GITHUB_CLIENT_SECRET?: string;
   /** Origin OAuth providers redirect back to; unset = the request's origin. Local: http://localhost:8788. */
   AUTH_ORIGIN?: string;
-  /** Comma-separated GitHub numeric user ids: accounts signed in with one of them are maintainers. */
-  MAINTAINER_GITHUB_IDS?: string;
+  /** Comma-separated account ids (users.id): those accounts are maintainers. */
+  MAINTAINER_ACCOUNT_IDS?: string;
   /** "1" under scripts/dev.sh (wrangler dev): a local run, served over plain http. */
   LOCAL_DEV?: string;
   /** Local dev only: "1" (with a localhost AUTH_ORIGIN) enables the /auth/dev-* made-up accounts. */

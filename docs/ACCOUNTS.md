@@ -42,11 +42,11 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   `/account?next=...`, which stays the full log-in page.
 - **CSRF.** Cookie-authenticated POSTs must carry our Origin (or `Sec-Fetch-Site: same-origin`).
   Redirect targets (`next=`) must be same-origin paths.
-- **Maintainers.** An account is a maintainer exactly while one of its sign-ins is a GitHub id in
-  `MAINTAINER_GITHUB_IDS`; nothing is stored, so removing either takes the role away. It guards
-  the upload review queue (`/review`, review.ts), which used to sit behind Cloudflare Access; the
-  account page links to it for maintainers. Keep 2FA on the listed GitHub accounts: they are now
-  the key to it.
+- **Maintainers.** An account is a maintainer exactly while its id (`users.id`) is in
+  `MAINTAINER_ACCOUNT_IDS`; nothing is stored. Any sign-in of the account counts, so keep 2FA on
+  each one. Merging a listed account into another moves the role only if that one is listed too.
+  It guards the upload review queue (`/review`, review.ts); the account page links to it for
+  maintainers.
 - **Names and photos.** The name shown is the person's own (`custom_name`, set with the edit
   button on `/account`), else the name from their ORCID, Google or GitHub account, in that order
   (refreshed at each log-in). Names needn't be unique. The photo comes from Google, else GitHub,
@@ -141,7 +141,7 @@ const people = await publicUsers(env, userIds); // names, photos and log-ins for
 |---|---|---|
 | `GITHUB_CLIENT_ID` | var or secret | GitHub OAuth app (scope `user:email`, requested at sign-in; callback `<origin>/auth/github/callback`) |
 | `GITHUB_CLIENT_SECRET` | secret | |
-| `MAINTAINER_GITHUB_IDS` | var | comma-separated numeric GitHub ids |
+| `MAINTAINER_ACCOUNT_IDS` | var | comma-separated account ids (`users.id`) |
 | `GOOGLE_CLIENT_ID` | var or secret | Google OAuth client, type "Web application" (redirect URI `<origin>/auth/google/callback`) |
 | `GOOGLE_CLIENT_SECRET` | secret | |
 | `ORCID_CLIENT_ID` | var or secret | ORCID public API client (redirect URI `<origin>/auth/orcid/callback`) |
@@ -180,5 +180,5 @@ node scripts/auth-smoke.mjs http://localhost:8788
 ```
 
 `worker/.dev.vars` needs `AUTH_DEV_LOGIN=1`, `AUTH_ORIGIN=http://localhost:8788` and
-`MAINTAINER_GITHUB_IDS=4242` (the smoke test signs in as made-up GitHub id 4242 for the maintainer
-check).
+`MAINTAINER_ACCOUNT_IDS=<id>`, the id of the account made-up GitHub id 4242 signs in to (the smoke
+tests use it as the maintainer; the first run prints the id if it isn't listed yet).

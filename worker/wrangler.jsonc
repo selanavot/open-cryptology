@@ -54,8 +54,8 @@
     "GITHUB_CLIENT_ID": "Ov23liiGqI5JLq4HaO9M",
     "GOOGLE_CLIENT_ID": "324996832184-cv4tektuv94l64frhiv3butka352dote.apps.googleusercontent.com",
     "ORCID_CLIENT_ID": "APP-KFHA8RSJQKRWKGG4",
-    // GitHub numeric ids of maintainers (they can open /review).
-    "MAINTAINER_GITHUB_IDS": "92398419",
+    // Account ids (users.id) of maintainers (they can open /review).
+    "MAINTAINER_ACCOUNT_IDS": "vdacgic3ko65,jus4bdvqy3rt,tqajhjm5disx",
     "REQUIRE_ACCESS": "0"
   }
 }

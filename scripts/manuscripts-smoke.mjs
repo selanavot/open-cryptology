@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // End-to-end checks for original manuscripts (worker/src/manuscripts.ts) against a local
-// `wrangler dev` with AUTH_DEV_LOGIN=1 and MAINTAINER_GITHUB_IDS=4242 in worker/.dev.vars, on a
+// `wrangler dev` with AUTH_DEV_LOGIN=1 and MAINTAINER_ACCOUNT_IDS in worker/.dev.vars
+// listing the account made-up GitHub id 4242 signs in to (docs/ACCOUNTS.md), on a
 // private copy of the local state:
 //   DEV_STATE=copy npm --prefix worker run dev -- --port 8788
 //   node scripts/manuscripts-smoke.mjs http://localhost:8788
@@ -146,6 +147,8 @@ r = await me.req("/manuscripts/remove", { method: "POST", body: new URLSearchPar
 check("members can't remove", r.status === 403, r.status);
 const m = new Client();
 await m.login(`maint${RUN}`, 4242);
+const mu = (await (await m.req("/api/me")).json())?.user;
+check("GitHub 4242 is a maintainer", mu?.role === "maintainer", `add ${mu?.id} to MAINTAINER_ACCOUNT_IDS in worker/.dev.vars`);
 r = await m.req("/manuscripts/remove", { method: "POST", body: new URLSearchParams({ id: `https://opencryptology.org/${id}.pdf` }), headers: { "content-type": "application/x-www-form-urlencoded" } });
 check("maintainer removes (link accepted)", r.status === 200, r.status);
 check("page is gone (410)", (await new Client().req(`/${id}`)).status === 410);

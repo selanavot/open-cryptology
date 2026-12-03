@@ -204,13 +204,13 @@ test("deleting an account; the same GitHub signs up fresh", async () => {
   check("a fresh account", me2?.id !== id && me2?.displayName === login, `${me2?.id} ${me2?.displayName}`);
 });
 
-// Needs MAINTAINER_GITHUB_IDS=4242 in worker/.dev.vars.
+// Needs the account GitHub id 4242 signs in to in MAINTAINER_ACCOUNT_IDS (worker/.dev.vars).
 const MAINT_GHID = 4242;
-test("maintainer role from MAINTAINER_GITHUB_IDS", async () => {
+test("maintainer role from MAINTAINER_ACCOUNT_IDS", async () => {
   const m = new Client();
   await m.login(`maint${RUN}`, MAINT_GHID);
   const me = (await m.json("/api/me")).body?.user;
-  check("maintainer", me?.role === "maintainer", me?.role);
+  check("maintainer", me?.role === "maintainer", `add ${me?.id} to MAINTAINER_ACCOUNT_IDS in worker/.dev.vars`);
   check("badge on /account", /settings-badge">maintainer/.test(await (await m.req("/account")).text()));
 });
 
