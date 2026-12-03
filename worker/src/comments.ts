@@ -19,7 +19,7 @@
 // Every comment has up and down votes; pages show the sum, never who voted.
 //
 // Who may do what (checked here; the page only hides controls):
-//   comment, reply      anyone logged in, or their agent (DAILY a day)
+//   comment, reply      anyone logged in, or their agent (DAILY a day; approved bots more)
 //   edit a comment      its author, or their agent (earlier versions stay public: /comments/<id>/history)
 //   delete a comment    its author (the text is erased); people only, not agents
 //   hide a comment      maintainers (the text is kept, as a record; moderation.ts logs it)
@@ -63,6 +63,7 @@ import { SEVERITY, SEVERITY_KEYS, severityLevel, severityList, type Severity } f
 export const MAX_BODY = 10_000;
 export const MAX_TITLE = 200;
 const DAILY = 200; // comments per account per 24 hours; lower it if there is abuse
+const APPROVED_BOT_DAILY = 2000; // for bots a maintainer approved (bots.ts)
 const EDITS_DAILY = 200; // edits per account per 24 hours
 const VOTES_DAILY = 2000; // votes (and changes of vote) per account per 24 hours
 const KINDS = ["comment", "issue"] as const;
@@ -247,7 +248,7 @@ type Fail = { error: keyof typeof ERRORS };
 const ERRORS = {
   empty: [400, "Write something first."],
   too_long: [400, `Comments are up to ${MAX_BODY.toLocaleString("en")} characters.`],
-  rate: [429, `That's ${DAILY} comments in 24 hours, the most one account can post. Try again tomorrow.`],
+  rate: [429, "That's the most comments this account can post in 24 hours. Try again tomorrow."],
   edit_rate: [429, `That's ${EDITS_DAILY} edits in 24 hours, the most one account can make. Try again tomorrow.`],
   not_found: [404, "No such comment, or no such page."],
   bad_reply: [400, "reply_to must be a visible comment on the same page."],
@@ -329,11 +330,17 @@ async function addComment(
        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?9, ?10, ?11, ?12, ?13
         WHERE (SELECT count(*) FROM comments WHERE user_id = ?2 AND created_at > ?7) < ?8
        RETURNING id`,
-    ).bind(target, user.id, f.replyTo, body, f.tokenId ?? null, now.toISOString(), new Date(now.getTime() - 86400_000).toISOString(), DAILY, k.kind, k.title, k.severity, version, st),
+    ).bind(target, user.id, f.replyTo, body, f.tokenId ?? null, now.toISOString(), new Date(now.getTime() - 86400_000).toISOString(), await dailyLimit(env, user.id), k.kind, k.title, k.severity, version, st),
     newCommentEvent(env, user.id, now.toISOString()),
   ]);
   const r = (ins.results as { id: number }[])[0];
   return r ? { id: r.id } : { error: "rate" };
+}
+
+/** Comments an account may post in 24 hours: DAILY, or more for an approved bot. */
+async function dailyLimit(env: Env, userId: string): Promise<number> {
+  const r = await env.DB.prepare("SELECT bot_approved_at IS NOT NULL AS approved FROM users WHERE id = ?1").bind(userId).first<{ approved: number }>();
+  return r?.approved ? APPROVED_BOT_DAILY : DAILY;
 }
 
 /** A comment with its author's current account (after merges). */
@@ -416,7 +423,7 @@ export async function setIssueState(
   const today = await env.DB.prepare("SELECT count(*) AS n FROM comments WHERE user_id = ?1 AND created_at > ?2")
     .bind(user.id, new Date(now.getTime() - 86400_000).toISOString())
     .first<{ n: number }>();
-  if ((today?.n ?? 0) >= DAILY) return { error: "rate" };
+  if ((today?.n ?? 0) >= (await dailyLimit(env, user.id))) return { error: "rate" };
   const vs = await targetVersions(env, c.target);
   // The event reply, then its stream event (issue.state), which points at it.
   const out = await env.DB.batch([

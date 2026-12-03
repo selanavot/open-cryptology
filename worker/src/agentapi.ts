@@ -32,7 +32,7 @@ export function json(data: unknown, status = 200, headers: Record<string, string
   });
 }
 export const err = (status: number, error: string, message: string, headers: Record<string, string> = {}) => json({ error, message }, status, headers);
-const CONNECT_AGAIN = "For a bot account, ask a maintainer for a new key. For a personal agent, connect again (POST /api/oauth/device).";
+const CONNECT_AGAIN = "For a bot account, get a new key (from a maintainer, or POST /api/bots/token from its bound workflow). For a personal agent, connect again (POST /api/oauth/device).";
 const unauthorized = (error: string, message: string) => err(401, error, message, { "www-authenticate": `Bearer error="invalid_token"` });
 
 // ---------------------------------------------------------------------------------------------
@@ -56,8 +56,8 @@ async function prepareToken(env: Env, userId: string, scopes: string, keepExpiry
   return { insert, key: { id, token, expires } };
 }
 
-async function mintToken(env: Env, userId: string, keepExpiry?: string) {
-  const { insert, key } = await prepareToken(env, userId, SCOPES, keepExpiry);
+async function mintToken(env: Env, userId: string, keepExpiry?: string, scopes = SCOPES) {
+  const { insert, key } = await prepareToken(env, userId, scopes, keepExpiry);
   await insert.run();
   return key;
 }
@@ -67,6 +67,13 @@ export async function replaceBotKey(env: Env, userId: string) {
   const { insert, key } = await prepareToken(env, userId, "comments");
   await env.DB.batch([revokeBotKeys(env, userId), insert]);
   return key;
+}
+
+/** A bot key for a run of its bound GitHub workflow (bots.ts, POST /api/bots/token). It lasts
+ *  WORKFLOW_KEY_MINUTES and leaves the bot's other keys alone, so runs can overlap. */
+export const WORKFLOW_KEY_MINUTES = 60;
+export async function mintWorkflowKey(env: Env, botId: string) {
+  return mintToken(env, botId, new Date(Date.now() + WORKFLOW_KEY_MINUTES * 60_000).toISOString(), "comments");
 }
 
 export function revokeBotKeys(env: Env, userId: string) {
@@ -84,7 +91,7 @@ export async function tokenActor(env: Env, req: Request, origin: string, scope: 
     .bind(await sha256hex(m[1]))
     .first<TokenRow>();
   if (!t) return unauthorized("token_revoked", `That token is unknown or was revoked. ${CONNECT_AGAIN}`);
-  if (Date.parse(t.expires_at) < Date.now()) return unauthorized("token_expired", `Tokens last ${TOKEN_TTL_HOURS} hours, and this one expired. ${CONNECT_AGAIN}`);
+  if (Date.parse(t.expires_at) < Date.now()) return unauthorized("token_expired", `This token expired. ${CONNECT_AGAIN}`);
   if (scope && !t.scopes.split(" ").includes(scope)) return err(403, "scope", `This token can't ${scope === "comments" ? "post comments" : "post manuscripts"}.`);
   // loadUser refuses deleted accounts; merges move tokens to the kept account (auth.ts).
   const user = await loadUser(env, t.user_id);

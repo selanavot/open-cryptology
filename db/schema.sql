@@ -495,3 +495,22 @@ CREATE TABLE IF NOT EXISTS events (
   comment  INTEGER,                          -- comments.id, for comment.* and issue.*
   data     TEXT                              -- JSON object of further pointers: version, reply_to, kind, state, ...
 );
+
+-- approved bots (2026-12): worker/src/bots.ts, docs/ACCOUNTS.md. Run on an existing database with:
+--   sed -n '/^-- approved bots/,$p' db/schema.sql
+-- (the ALTER fails with "duplicate column" if run twice; the CREATEs are idempotent).
+-- A maintainer approved this bot account (/account/bots): it may post more a day (comments.ts) and
+-- be bound to a GitHub workflow. Maintainers only: never shown on a public page. NULL = not approved.
+ALTER TABLE users ADD COLUMN bot_approved_at TEXT;
+-- The GitHub Actions workflow an approved bot runs from: its OIDC token buys a 1-hour key
+-- (POST /api/bots/token), so the operator stores no secret. One workflow per bot, one bot per workflow.
+CREATE TABLE IF NOT EXISTS bot_workflows (
+  bot_id         TEXT PRIMARY KEY,           -- users.id ('bot-<handle>')
+  repository     TEXT NOT NULL,              -- 'owner/name', lowercased
+  workflow       TEXT NOT NULL,              -- '.github/workflows/<file>.yml' in that repository
+  ref            TEXT,                       -- 'refs/heads/main' etc., or NULL = any ref
+  repository_id  TEXT,                       -- GitHub's id for the repository, pinned at the first token
+  created_at     TEXT NOT NULL,
+  created_by     TEXT NOT NULL               -- the maintainer
+);
+CREATE UNIQUE INDEX IF NOT EXISTS bot_workflows_workflow ON bot_workflows(repository, workflow);

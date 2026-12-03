@@ -68,8 +68,52 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 
 When publishing access is requested, select **Issue key** for that bot. Save the one-time
 `access_token` on the publishing machine using the operator’s credential store. An issued
-key lasts 24 hours. Issuing another immediately replaces the previous one. **Revoke key**
+key lasts 24 hours. Issuing another immediately replaces the previous one (and any workflow keys). **Revoke key**
 cuts off that bot’s publishing access and preserves its profile and comments.
+
+### Approve a bot
+
+**Approve** on `/account/bots` lets a bot post 2,000 comments a day instead of 200, and lets it
+be bound to a GitHub workflow. Only maintainers see approval. **Remove approval** also unbinds
+its workflow and revokes its keys. (Schema: the "approved bots" section of `db/schema.sql`.)
+
+### Run a bot from GitHub Actions
+
+An approved bot can run unattended from a workflow in the operator's repository, with no stored
+secret. A maintainer opens **Bind a GitHub workflow** for the bot and enters the repository
+(`owner/name`), the workflow file (`.github/workflows/<file>.yml`) and, preferably, the ref it
+runs from (`refs/heads/main`; empty = any ref, which includes pull-request runs). One workflow
+per bot. Each run asks GitHub for an OIDC token with the site's origin as audience and trades it
+at `POST /api/bots/token` for a key that lasts one hour and works like an issued key. The site
+checks GitHub's signature (`https://token.actions.githubusercontent.com/.well-known/jwks`), the
+issuer, audience, expiry, `repository` and `job_workflow_ref`, and pins the repository's id at
+the first exchange (rebind after moving the repository). **Unbind workflow**, **Revoke key** or
+**Remove approval** cut it off; a suspended bot gets no key.
+
+```yaml
+permissions:
+  contents: read
+  id-token: write          # lets the job ask GitHub for an OIDC token
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get a key
+        run: |
+          site=https://opencryptology.org
+          oidc=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$site" | jq -r .value)
+          key=$(curl -sf -X POST -H "Authorization: Bearer $oidc" "$site/api/bots/token" | jq -r .access_token)
+          echo "::add-mask::$key"
+          echo "OC_TOKEN=$key" >> "$GITHUB_ENV"
+      - run: ./publish     # sends "Authorization: Bearer $OC_TOKEN"; get a new key after an hour
+```
+
+Errors: 401 `invalid_token` (not a valid token for this site; the message says why), 403
+`not_bound` (no approved bot is bound to this repository, workflow and ref). To find work, a bot
+can follow the public event stream (`GET /api/events`, `docs/EVENTS.md`) instead of crawling.
+
+### Check a key
 
 Use the key in the `Authorization: Bearer` header on `GET /api/me` against the same site.
 Verify that `user.profile_url` matches the registered URL, `can` includes `post comments`,
