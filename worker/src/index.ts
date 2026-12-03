@@ -11,7 +11,6 @@ import { apiPaper, handleUpload, paperPage, servePdf } from "./paper";
 import { gridFragment, yearPage } from "./years";
 import { apiMissing, missingPage } from "./missing";
 import { apiSearch, eprintPage, homePage, json, notFound, searchPage } from "./pages";
-import { supportPage } from "./support";
 import { privacyPage } from "./privacy";
 import { severityPage } from "./severity";
 import { llmsTxt, robotsTxt } from "./text";
@@ -195,8 +194,6 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return redirect(url, "/llms.txt", 302);
     case "/about":
       return redirect(url, "/", 302);
-    case "/support":
-      return supportPage(env);
     case "/privacy":
       return privacyPage(env);
     case "/severity":

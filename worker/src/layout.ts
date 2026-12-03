@@ -155,7 +155,6 @@ function footer(env: Env): Html {
     <a href="/llms.txt">For AI agents (llms.txt)</a> ·
     <a href="/contact">Contact</a> ·
     <a href="${env.REPO_URL}">Source on GitHub</a> ·
-    <a href="/support">Support me</a> ·
     <a href="/privacy">Privacy</a> ·
     <a href="/terms">Terms</a> ·
     <a href="${env.ISSUES_URL}">Report an issue</a>
