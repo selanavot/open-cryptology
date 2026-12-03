@@ -83,7 +83,7 @@ const check = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focu
 const chevron = html`<svg class="acct-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 function settingsPage(env: Env, title: string, body: Html, status = 200): Response {
-  return page(env, { title, status, ...NO_STORE, body: html`<div class="settings">${body}</div>` });
+  return page(env, { title, status, ...NO_STORE, width: "narrow", body });
 }
 
 // ---------------------------------------------------------------------------------------------

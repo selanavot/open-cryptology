@@ -12,6 +12,7 @@
 // grey and yellow ones link to the upload box).
 import { canonicalId, parseAuthors, search, toFtsQuery, type Env } from "./db";
 import { esc, html, raw, type Html } from "./html";
+import { pageTitle, pager, paperRow, pills, rows as rowsList } from "./ui";
 import { card, hasTex, messagePage, page } from "./layout";
 import { fmtInt } from "./pages";
 import { ogImage, siteOrigin } from "./seo";
@@ -269,16 +270,14 @@ function monthsOf(year: number, rows: YearRow[]): Map<number, number> {
 
 /** One paper of the list: title, a few authors, and its id and PDF on the side. */
 function yearRow(p: YearRow): Html {
-  const authors = parseAuthors(p.authors);
   const status = p.pending
-    ? html`<span>in review</span>`
+    ? "in review"
     : p.outdated
       ? html`<a href="/${p.id}#upload">may be outdated</a>`
       : p.have
         ? html`<a href="/${p.id}.pdf">PDF</a>`
         : html`<a href="/${p.id}#upload">upload a PDF</a>`;
-  return html`<li><div class="yl-main"><a class="result-title tex" href="/${p.id}">${p.title || "Withdrawn paper"}</a>${authors.length ? html`<div class="year-authors">${authors.length > 4 ? `${authors.slice(0, 3).join(", ")} and ${authors.length - 3} more` : authors.join(", ")}</div>` : ""}</div>
-    <div class="yl-meta"><a class="paperlink" href="/${p.id}">${p.id}</a> · ${status}${p.withdrawn ? html` · withdrawn` : ""}</div></li>\n`;
+  return paperRow({ id: p.id, title: p.title || "Withdrawn paper", authors: parseAuthors(p.authors), withdrawn: !!p.withdrawn }, status);
 }
 
 /** /YYYY: coverage of the year (tiles, squares, each a link to its paper), then its papers: all of
@@ -320,7 +319,7 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
 
   let shown: YearRow[];
   let heading: Html | string;
-  let pager: Html | "" = "";
+  let more: Html | "" = "";
   if (q) {
     const pg = Math.max(1, Math.floor(Number(url.searchParams.get("page")) || 1));
     const { total, hits } = fts ? await search(env, fts, pg, FOUND_PAGE, "new", year) : { total: 0, hits: [] };
@@ -328,8 +327,7 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
     shown = hits.map((h) => byId.get(h.id)).filter((p): p is YearRow => !!p);
     heading = `${fmtInt(total)} matching “${q}”`;
     const link = (n: number) => `/${year}?${new URLSearchParams({ q, ...(n > 1 ? { page: String(n) } : {}) })}#papers`;
-    if (pg > 1 || pg * FOUND_PAGE < total)
-      pager = html`<nav class="bot-feed-pages" aria-label="Results pages">${pg > 1 ? html`<a href="${link(pg - 1)}">Previous</a>` : html`<span></span>`}${pg * FOUND_PAGE < total ? html`<a href="${link(pg + 1)}">Next</a>` : ""}</nav>`;
+    more = pager({ prev: pg > 1 ? link(pg - 1) : null, next: pg * FOUND_PAGE < total ? link(pg + 1) : null, label: "Results pages" });
   } else if (monthly) {
     shown = listed.filter((p) => byMonth.get(p.num) === month).reverse();
     heading = `${MONTHS[month - 1]} ${year}`;
@@ -344,13 +342,13 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
   <form class="year-filter" method="get" action="/${year}#papers" role="search">
     <input type="search" name="q" class="form-control form-control-sm" value="${q}" placeholder="Search ${year}" aria-label="Search papers from ${year}">
   </form>
-  ${monthly && html`<nav class="year-months" aria-label="Months">${[...counts.keys()].sort((a, b) => a - b).map(
-    (m) => html`<a href="/${year}?month=${m}#papers"${!q && m === month ? html` aria-current="page"` : ""}>${MONTHS[m - 1].slice(0, 3)} <span>${fmtInt(counts.get(m)!)}</span></a>`,
-  )}</nav>`}
+  ${monthly && pills("Months", [...counts.keys()].sort((a, b) => a - b).map(
+    (m) => ({ href: `/${year}?month=${m}#papers`, label: MONTHS[m - 1].slice(0, 3), count: counts.get(m)!, current: !q && m === month }),
+  ))}
   <h5 class="mt-3">${heading}</h5>
   ${q && !shown.length ? html`<p class="text-muted">No papers from ${year} match that.</p>` : ""}
-  <ol class="year-list">${shown.map(yearRow)}</ol>
-  ${pager}
+  ${rowsList(shown.map(yearRow))}
+  ${more}
 </div>`;
   // ?part=papers: just that part, for app.js to swap in when another month is picked.
   if (url.searchParams.get("part") === "papers") {
@@ -359,7 +357,7 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
     });
   }
   const body = html`<section class="year-page">
-  <h3 class="mb-3">Papers from ${year}</h3>
+  ${pageTitle(`Papers from ${year}`)}
   ${yearTiles(years, year)}
   <h5 class="mt-4">${papersWord(sel.total)}${missing ? html` · ${fmtInt(missing)} missing` : ""}${sel.outdated ? html` · ${fmtInt(sel.outdated)} may be outdated` : ""}</h5>
   ${!!(missing || sel.outdated) && html`<p class="small mb-2 grid-hint">Click a missing or yellow square to upload, or see <a href="/missing?year=${year}">the list</a>.</p>`}
@@ -377,5 +375,6 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
     katex: hasTex(...shown.map((p) => p.title)),
     texPreview: true, // another month's titles may need KaTeX (app.js loads it then)
     cache: "public, max-age=300",
+    width: "list",
   });
 }

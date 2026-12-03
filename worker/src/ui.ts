@@ -1,0 +1,73 @@
+// Shared page pieces, so a new page looks like the others without new CSS. A page picks its column
+// with page({ width }) (layout.ts): "narrow" for text and forms, "list" for lists of papers or posts.
+// Inside it: pageTitle, pills (filters), rows of papers (paperRow), and a pager under any list
+// that can grow. The classes are in style.css under "shared page pieces".
+import { html, type Html, type Val } from "./html";
+
+const fmtInt = (n: number): string => n.toLocaleString("en-US");
+
+/** The page's h1, with an optional action (e.g. a button) on the right. */
+export function pageTitle(title: Val, action: Val = ""): Html {
+  const h = html`<h1 class="page-title">${title}</h1>`;
+  return action ? html`<div class="page-head">${h}${action}</div>` : h;
+}
+
+export interface Pill {
+  href: string;
+  label: Val;
+  count?: number;
+  current?: boolean;
+}
+
+/** One-line filter links, the current one shaded (the year page's months, /missing's statuses). */
+export function pills(label: string, items: Pill[]): Html {
+  return html`<nav class="pills" aria-label="${label}">${items.map(
+    (p) =>
+      html`<a href="${p.href}"${p.current ? html` aria-current="page"` : ""}>${p.label}${p.count !== undefined ? html` <span>${fmtInt(p.count)}</span>` : ""}</a>`,
+  )}</nav>`;
+}
+
+/** Authors for a one-line list: up to four, else the first three and "and N more". */
+export function shortAuthors(authors: string[]): string {
+  return authors.length > 4 ? `${authors.slice(0, 3).join(", ")} and ${authors.length - 3} more` : authors.join(", ");
+}
+
+/** A list row: title (and a line under it) on the left, small grey details on the right. */
+export function row(main: Val, sub: Val, meta: Val): Html {
+  return html`<li><div class="row-main">${main}${sub ? html`<div class="row-sub">${sub}</div>` : ""}</div><div class="row-meta">${meta}</div></li>\n`;
+}
+
+/** A row for an ePrint paper: title and authors, then its id and `status` (a link or text). */
+export function paperRow(p: { id: string; title: string | null; authors: string[]; withdrawn?: boolean }, status: Val): Html {
+  return row(
+    html`<a class="result-title tex" href="/${p.id}">${p.title || (p.withdrawn ? "Withdrawn paper" : "Untitled")}</a>`,
+    p.authors.length ? shortAuthors(p.authors) : "",
+    html`<a class="paperlink" href="/${p.id}">${p.id}</a> · ${status}${p.withdrawn ? " · withdrawn" : ""}`,
+  );
+}
+
+/** The list that holds rows. */
+export const rows = (items: Val): Html => html`<ol class="rows">${items}</ol>`;
+
+export interface PagerOpts {
+  prev?: string | null;
+  next?: string | null;
+  /** Shown between the links as "page of pages" when the total is known. */
+  at?: { page: number; pages: number };
+  label?: string;
+  prevText?: string;
+  nextText?: string;
+}
+
+/** Previous / Next links under a list; nothing when there is only one page. */
+export function pager(o: PagerOpts): Html | "" {
+  if (!o.prev && !o.next) return "";
+  return html`<nav class="pager" aria-label="${o.label ?? "Pages"}">${o.prev ? html`<a href="${o.prev}" rel="prev">${o.prevText ?? "Previous"}</a>` : html`<span></span>`}${
+    o.at ? html`<span class="pager-at">${o.at.page} of ${o.at.pages}</span>` : ""
+  }${o.next ? html`<a href="${o.next}" rel="next">${o.nextText ?? "Next"}</a>` : html`<span></span>`}</nav>`;
+}
+
+/** Links between the maintainers' review pages, at the top of each. */
+export function reviewNav(openReports?: number): Html {
+  return html`<p class="small"><a href="/review/reports">Reports${openReports !== undefined ? ` (${openReports} open)` : ""}</a> · <a href="/review">Uploads</a> · <a href="/review/authors">Authorship</a></p>`;
+}

@@ -17,7 +17,7 @@ function papers(t: TestWorker, year: number, n: number, perMonth: number) {
   }
   t.d1.run("INSERT INTO papers_fts(papers_fts) VALUES('rebuild')");
 }
-const listed = (page: string) => [...page.matchAll(/<li><div class="yl-main"><a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]);
+const listed = (page: string) => [...page.matchAll(/<li><div class="row-main"><a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]);
 
 test("a big year lists its latest month; the grid still links every paper", async () => {
   const t = await testWorker();
@@ -53,7 +53,7 @@ test("a small year lists all its papers", async () => {
   papers(t, 2001, 120, 10);
   const p = await t.text("/2001");
   assert.equal(listed(p).length, 120);
-  assert.doesNotMatch(p, /year-months/);
+  assert.doesNotMatch(p, /class="pills"/);
   assert.match(p, /All 120 papers, newest first/);
 });
 

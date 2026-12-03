@@ -36,6 +36,7 @@
 // removal or decision exists without its log entry. The log is append-only.
 import { canonicalId, parseAuthors, toFtsQuery, type Env } from "./db";
 import { html, raw, type Html } from "./html";
+import { reviewNav } from "./ui";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
 import { bibtex } from "./license";
@@ -921,7 +922,8 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
   return page(env, {
     title: `${heading} · ${t.id}`,
     ...NO_STORE,
-    body: html`<div class="settings authors-claim">
+    width: "narrow",
+    body: html`<div class="authors-claim">
   ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
   ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
   <h1 class="settings-title">${heading}</h1>
@@ -1054,7 +1056,8 @@ async function verifyPage(env: Env, a: Actor, notice: Notice): Promise<Response>
   return page(env, {
     title: "Your ORCID record",
     ...NO_STORE,
-    body: html`<div class="settings authors-claim">
+    width: "narrow",
+    body: html`<div class="authors-claim">
   ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
   ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
   <h1 class="settings-title">Your ORCID record</h1>
@@ -1231,7 +1234,8 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
   return page(env, {
     title: "Your papers",
     ...NO_STORE,
-    body: html`<div class="settings authors-claim find-page">
+    width: "narrow",
+    body: html`<div class="authors-claim find-page">
   ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
   ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
   <h1 class="settings-title">Your papers</h1>
@@ -1397,7 +1401,7 @@ async function reviewPage(env: Env, url: URL): Promise<Response> {
     env,
     200,
     "Authorship",
-    html`<p class="small"><a href="/review/reports">Reports</a> · <a href="/review">Uploads</a> · <a href="/review/authors">Authorship</a></p>
+    html`${reviewNav()}
     ${done && html`<p class="upload-notice upload-notice-ok" role="status">Done: ${done}.</p>`}
     <h5>Requests</h5>
     ${items.length ? html`<ol class="mod-list">${items}</ol>` : html`<p>No open requests.</p>`}

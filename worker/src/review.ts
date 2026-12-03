@@ -3,6 +3,7 @@ import { publishUpload } from "./publish";
 import { resavedBy } from "./verify";
 import { coverageChanged } from "./years";
 import { html } from "./html";
+import { reviewNav } from "./ui";
 import { messagePage } from "./layout";
 import { isAuthFailure, redirect303, requireUser } from "./auth";
 import { openReportCount } from "./moderation";
@@ -67,7 +68,7 @@ async function reviewIndex(env: Env, url: URL): Promise<Response> {
     env,
     200,
     "Uploads waiting for review",
-    html`<p class="small"><a href="/review/reports">Reports (${reports} open)</a> · <a href="/review/authors">Authorship</a></p>
+    html`${reviewNav(reports)}
     ${done && /^\d{4}\/\d+$/.test(done) && (action === "approved" || action === "rejected")
       ? html`<p class="upload-notice upload-notice-ok" role="status">Upload for <a href="/${done}">${done}</a> ${action}.</p>`
       : ""}

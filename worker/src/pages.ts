@@ -1,5 +1,6 @@
 import { homeData, parseAuthors, search, toFtsQuery, type Env, type ListItem, type SearchHit } from "./db";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
+import { pager } from "./ui";
 import { categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard, yearStats } from "./years";
 import { ogImage, siteOrigin } from "./seo";
@@ -115,7 +116,7 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
  *  keep their URLs (/2024/123). */
 export async function eprintPage(env: Env, url: URL): Promise<Response> {
   const { card, gapsYear } = await missingCard(env, url.origin);
-  const body = html`<h1 class="ms-title">ePrint papers</h1>
+  const body = html`<h1 class="page-title">ePrint papers</h1>
 <div class="ep-layout">
 <div class="home-side ep-main">${card}</div>
 <aside class="ep-text">
@@ -225,17 +226,13 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
       : html`${ms.rows && html`<section class="search-ms"><h4 class="results-h">Original manuscripts</h4>${ms.rows}</section>`}
       <div class="results-bar">
         <h4 class="results-h">${error ? error : html`${fmtInt(total)} ePrint paper${total === 1 ? "" : "s"} sorted by ${sp.sort === "new" ? "date" : "relevance"}`}</h4>
-        <small class="ms-auto">${pages > 1 ? html`Page ${sp.page} of ${pages} · ` : ""}Sort:
+        <small class="ms-auto">Sort:
           ${sp.sort === "relevance" ? html`<strong>relevance</strong>` : html`<a href="${link(1, "relevance")}">relevance</a>`} ·
           ${sp.sort === "new" ? html`<strong>newest</strong>` : html`<a href="${link(1, "new")}">newest</a>`}
           · <a href="/api/search?${new URLSearchParams({ q: sp.q }).toString()}">JSON</a></small>
       </div>
       <div class="results">${hits.map((h) => resultItem(h, h))}</div>
-      ${pages > 1 &&
-      html`<nav class="pager" aria-label="Pagination">
-        ${sp.page > 1 ? html`<a class="btn btn-outline-dark btn-sm" href="${link(sp.page - 1)}" rel="prev">← Previous</a>` : html`<span></span>`}
-        ${sp.page < pages ? html`<a class="btn btn-outline-dark btn-sm" href="${link(sp.page + 1)}" rel="next">Next →</a>` : html`<span></span>`}
-      </nav>`}`}
+      ${pager({ prev: sp.page > 1 ? link(sp.page - 1) : null, next: sp.page < pages ? link(sp.page + 1) : null, at: { page: sp.page, pages }, label: "Results pages" })}`}
   </div>
 </div>`;
   return page(env, {

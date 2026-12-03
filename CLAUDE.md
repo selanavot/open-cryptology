@@ -28,4 +28,6 @@
   the maintainer's to do; secrets live in Wrangler secrets / `.dev.vars`, never in the repo.
 - **Registering a bot:** follow [the maintainer registration guide](docs/ACCOUNTS.md#register-a-bot-on-a-deployment) for operator assets, account setup and verification.
 - **UI:** keep the simplified-ePrint layout in yellow (see `worker/public/static/style.css`).
+  Build pages from `worker/src/ui.ts`: `page({ width: "narrow" | "list" })` for the column, then
+  `pageTitle`, `pills`, `paperRow`/`row` and `pager`. Any list that can grow comes in pages.
 - **README:** keep it short. Every README change must be reviewed by a human before merging.

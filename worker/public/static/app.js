@@ -421,7 +421,7 @@
       });
     }
     document.addEventListener("click", function (ev) {
-      var a = ev.target.closest && ev.target.closest(".year-months a, .year-papers .bot-feed-pages a");
+      var a = ev.target.closest && ev.target.closest(".year-papers .pills a, .year-papers .pager a");
       if (!a || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
       ev.preventDefault();
       show(a.href, true);
@@ -887,7 +887,7 @@
       var m = /^#(comment-\d+)$/.exec(location.hash);
       var c = m && document.getElementById(m[1]);
       // On a page of a long discussion, a comment on another page: go to its page.
-      if (m && !c && !load && sec.querySelector(".cm-pages")) return location.assign("/comments/" + m[1].slice(8));
+      if (m && !c && !load && sec.querySelector(".pager")) return location.assign("/comments/" + m[1].slice(8));
       if (!c || !sec.contains(c)) return;
       for (var p = c; p && p !== sec; p = p.parentElement) {
         if (!p.classList.contains("is-collapsed")) continue;
