@@ -19,6 +19,8 @@ pipeline against Wrangler's emulated D1/R2 instead (`pipeline/README.md`).
   (`excluded.updated >= papers.updated`) and never touch `pdf_*`. On success it advances
   `meta.last_harvest` and writes `meta.harvest_last_run` (JSON summary) and `meta.harvest_last_ok`.
   It runs on GitHub because ePrint's Cloudflare challenges requests from Cloudflare Workers.
+  It also appends `paper.new` and `paper.withdrawn` to the event stream (`docs/EVENTS.md`), so
+  the `events` table must exist in production D1 before a harvest with that code runs.
   - **Secret:** repository secret `CLOUDFLARE_API_TOKEN`, a Cloudflare API token with
     *Account > D1 > Edit* on the maintainer's account (Settings > Secrets and variables > Actions).
   - **Failure alerts:** the script exits non-zero (and the run fails) on any HTTP status other

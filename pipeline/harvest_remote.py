@@ -10,8 +10,9 @@ GitHub Actions runners get real OAI-PMH XML. This script:
      is needed because a new paper's datestamp is its submission time, but it only appears in OAI
      once an editor approves it, often days later: harvesting strictly from the watermark missed
      those papers (2026-11: 2026/2809-2827),
-  3. upserts each record that is new or whose datestamp changed (FTS delete -> guarded upsert ->
-     FTS insert, one transaction per record batch);
+  3. upserts each record that is new or whose datestamp changed (stream event -> FTS delete ->
+     guarded upsert -> FTS insert, one transaction per record batch; the event is paper.new or
+     paper.withdrawn, see harvest_oai.event_stmt);
      records we already hold unchanged are skipped (no D1 writes),
   4. reads ePrint's RSS feed once (the 100 most recently changed papers, each with its current
      PDF's byte size) and records that size; a paper we hold a PDF for is "may be outdated"
@@ -44,7 +45,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harvest_oai import META_COLS, parse_page  # noqa: E402  (shared OAI parsing/normalization)
+from harvest_oai import META_COLS, event_stmt, parse_page  # noqa: E402  (shared OAI parsing/normalization, events)
 
 DEFAULT_ACCOUNT = "f1a5c2273555ad714cc5911124e671a7"
 DEFAULT_DB = "18ccadd9-a999-4b68-8ba6-8db45cd0d5a3"
@@ -56,7 +57,8 @@ USER_AGENT = ("open-cryptology-harvester/0.1 (unofficial non-commercial ePrint m
 PAGE_GAP_S = 3.0
 # The codes the Worker has license deeds for (worker/src/license.ts); anything else -> NULL.
 LICENSE_CODES = {"CC BY", "CC BY-SA", "CC BY-NC", "CC BY-NC-SA", "CC BY-NC-ND", "CC0"}
-RECORDS_PER_BATCH = 50  # 3 statements each
+RECORDS_PER_BATCH = 50  # STMTS_PER_RECORD statements each
+STMTS_PER_RECORD = 4
 
 
 class HarvestError(Exception):
@@ -170,12 +172,14 @@ def normalize(r):
     return r
 
 
-def upsert_stmts(r):
+def upsert_stmts(r, at):
+    """The record's stream event (paper.new / paper.withdrawn, if any; harvest_oai.event_stmt),
+    then the FTS delete, the guarded upsert and the FTS insert: STMTS_PER_RECORD statements."""
     if r["withdrawn"]:
         main = (WITHDRAWN_SQL, [r["id"], r["year"], r["num"], r["retro_license"], r["updated"]])
     else:
         main = (LIVE_SQL, [r.get(c) for c in LIVE_COLS])
-    return [(FTS_DELETE, [r["id"]]), main, (FTS_INSERT, [r["id"]])]
+    return [event_stmt(r, at), (FTS_DELETE, [r["id"]]), main, (FTS_INSERT, [r["id"]])]
 
 
 # --------------------------------------------------------------------------- OAI fetch
@@ -359,11 +363,11 @@ def harvest(d1, base, max_pages, dry_run, lookback_days=LOOKBACK_DAYS):
                 continue  # already hold this exact record
             if r["id"] not in held:
                 summary["added"] += 1
-            stmts.extend(upsert_stmts(r))
+            stmts.extend(upsert_stmts(r, now_iso()))
             summary["upserted"] += 1
-        for i in range(0, len(stmts), 3 * RECORDS_PER_BATCH):
+        for i in range(0, len(stmts), STMTS_PER_RECORD * RECORDS_PER_BATCH):
             if not dry_run:
-                d1.batch(stmts[i:i + 3 * RECORDS_PER_BATCH])
+                d1.batch(stmts[i:i + STMTS_PER_RECORD * RECORDS_PER_BATCH])
         log(f"  page {summary['pages']}: {len(recs)} records (total {summary['records']}, "
             f"upserted {summary['upserted']}, newest {summary['newest']})")
         url = oai_url(base, verb="ListRecords", resumptionToken=token) if token else None

@@ -1,4 +1,5 @@
 import { pendingDuplicate, queueForReview } from "./quarantine";
+import { paperVersionEvent } from "./events";
 import { activeContentScan, ipHash, overLimit, scanPdf } from "./uploadguard";
 import { verifyPdf } from "./verify";
 import { turnstileOk, turnstileWidget } from "./turnstile";
@@ -515,6 +516,7 @@ export async function handleUpload(
         `INSERT OR IGNORE INTO versions (paper_id, stamp, r2_key, sha256, size, source, source_url, captured_at, added_at)
          VALUES (?1, ?2, ?3, ?4, ?5, 'upload', NULL, ?6, ?6)`,
       ).bind(id, stamp, key, sha, buf.byteLength, now),
+      paperVersionEvent(env, id, stamp, now),
     ]);
     await coverageChanged(url.origin, id);
     const latest = eprintSize(p);

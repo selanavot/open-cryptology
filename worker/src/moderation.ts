@@ -17,6 +17,7 @@ import { html, type Html } from "./html";
 import { messagePage } from "./layout";
 import { isAuthFailure, publicUsers, redirect303, requireUser, setCustomName, type Actor } from "./auth";
 import { revokeAgentsOfManuscript } from "./agentapi";
+import { EVENT_COLS } from "./events";
 
 type Kind = "comment" | "manuscript" | "user";
 const KINDS: Kind[] = ["comment", "manuscript", "user"];
@@ -80,6 +81,7 @@ export async function hideComment(env: Env, by: string, id: number, note = ""): 
   if (!c || c.state !== "visible") return false;
   await env.DB.batch([
     env.DB.prepare("UPDATE comments SET state = 'hidden', moderated_by = ?2 WHERE id = ?1 AND state = 'visible'").bind(id, by),
+    env.DB.prepare(`${EVENT_COLS} SELECT ?2, 'comment.deleted', target, id, NULL FROM comments WHERE changes() > 0 AND id = ?1`).bind(id, nowIso()),
     log(env, by, "hide", "comment", String(id), c.owner, note),
     closeReports(env, by, "comment", String(id), "actioned"),
   ]);
@@ -103,6 +105,7 @@ async function unhideComment(env: Env, by: string, id: number, note = ""): Promi
   if (!c || c.state !== "hidden") return false;
   await env.DB.batch([
     env.DB.prepare("UPDATE comments SET state = 'visible', moderated_by = NULL WHERE id = ?1 AND state = 'hidden'").bind(id),
+    env.DB.prepare(`${EVENT_COLS} SELECT ?2, 'comment.edited', target, id, NULL FROM comments WHERE changes() > 0 AND id = ?1`).bind(id, nowIso()),
     log(env, by, "unhide", "comment", String(id), c.owner, note),
   ]);
   return true;
@@ -118,6 +121,7 @@ export async function removeManuscript(env: Env, by: string, id: string, revoke:
   const files = await env.DB.prepare("SELECT file_key FROM manuscript_versions WHERE manuscript_id = ?1 AND file_key IS NOT NULL").bind(id).all<{ file_key: string }>();
   const r = await env.DB.batch([
     env.DB.prepare("UPDATE manuscripts SET removed_at = ?2, removed_by = ?3 WHERE id = ?1 AND removed_at IS NULL").bind(id, nowIso(), by),
+    env.DB.prepare(`${EVENT_COLS} SELECT removed_at, 'manuscript.removed', id, NULL, NULL FROM manuscripts WHERE changes() > 0 AND id = ?1`).bind(id),
     env.DB.prepare(
       "UPDATE manuscript_versions SET body = NULL, file_key = NULL, abstract = '', title = '(removed)' WHERE manuscript_id = ?1 AND EXISTS (SELECT 1 FROM manuscripts WHERE id = ?1 AND removed_by = ?2)",
     ).bind(id, by),
@@ -165,6 +169,10 @@ async function hideAllComments(env: Env, by: string, userId: string, note: strin
   const list = JSON.stringify(ids.results.map((x) => x.id));
   const listText = JSON.stringify(ids.results.map((x) => String(x.id)));
   await env.DB.batch([
+    // The events first, for exactly the comments the UPDATE will hide.
+    env.DB.prepare(
+      `${EVENT_COLS} SELECT ?2, 'comment.deleted', target, id, NULL FROM comments WHERE id IN (SELECT value FROM json_each(?1)) AND state = 'visible' ORDER BY id`,
+    ).bind(list, nowIso()),
     env.DB.prepare("UPDATE comments SET state = 'hidden', moderated_by = ?2 WHERE id IN (SELECT value FROM json_each(?1)) AND state = 'visible'").bind(list, by),
     env.DB.prepare(
       "UPDATE reports SET closed_at = ?3, closed_by = ?2, outcome = 'actioned' WHERE kind = 'comment' AND closed_at IS NULL AND target IN (SELECT value FROM json_each(?1))",

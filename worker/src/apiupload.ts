@@ -1,4 +1,5 @@
 import { canonicalId, confirmCurrent, eprintSize, getPaper, knownCopy, parseAuthors, STALE_AFTER_UPLOAD, type Env } from "./db";
+import { paperVersionEvent } from "./events";
 import { coverageChanged } from "./years";
 import { pendingDuplicate, queueForReview } from "./quarantine";
 import { activeContentScan, API_LIMITS, ipHash, overLimit, reviewQueueFull, scanPdf } from "./uploadguard";
@@ -135,6 +136,7 @@ export async function apiUpload(env: Env, req: Request, url: URL, year: number, 
       `INSERT OR IGNORE INTO versions (paper_id, stamp, r2_key, sha256, size, source, source_url, captured_at, added_at)
        VALUES (?1, ?2, ?3, ?4, ?5, 'upload', NULL, ?6, ?6)`,
     ).bind(id, stamp, key, sha, buf.byteLength, now),
+    paperVersionEvent(env, id, stamp, now),
   ]);
   await coverageChanged(url.origin, id);
   // Same rule as STALE_AFTER_UPLOAD: the paper stays outdated when ePrint's known current PDF has

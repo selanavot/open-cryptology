@@ -8,7 +8,8 @@ Usage (from repo root):
   python3 -I pipeline/harvest_oai.py --full                 # ignore meta.last_harvest
 
 Upserts metadata columns only (pdf_* columns are never touched), skips records older than what
-is already stored, rebuilds FTS, and advances meta.last_harvest to the max datestamp seen.
+is already stored, appends paper.new / paper.withdrawn to the event stream, rebuilds FTS, and
+advances meta.last_harvest to the max datestamp seen.
 """
 
 import argparse
@@ -105,6 +106,31 @@ STALE_SET = (
     "THEN 1 ELSE papers.pdf_maybe_stale END")
 
 
+# The public event stream (worker/src/events.ts, docs/EVENTS.md): one statement per record, run
+# just before its upsert, with the same guard. A paper we didn't hold (or held only as an empty
+# withdrawn stub) -> paper.new; a live paper we hold that a deleted record withdraws ->
+# paper.withdrawn. Params: ?1 id, ?2 now, ?3 the record's datestamp. Shared with harvest_remote.py.
+NEW_EVENT_SQL = (
+    "INSERT INTO events (at, type, target) SELECT ?2, 'paper.new', ?1 WHERE NOT EXISTS "
+    "(SELECT 1 FROM papers WHERE id = ?1 AND (title != '' OR (updated IS NOT NULL AND (?3 IS NULL OR updated > ?3))))")
+WITHDRAWN_EVENT_SQL = (
+    "INSERT INTO events (at, type, target) SELECT ?2, 'paper.withdrawn', ?1 WHERE EXISTS "
+    "(SELECT 1 FROM papers WHERE id = ?1 AND withdrawn = 0 AND title != '' AND (updated IS NULL OR ?3 >= updated))")
+
+
+def event_stmt(r, at):
+    """(sql, params) for the record's stream event (inserts nothing when there is none)."""
+    return (WITHDRAWN_EVENT_SQL if r["withdrawn"] else NEW_EVENT_SQL), [r["id"], at, r["updated"]]
+
+
+def event_sql(r, at):
+    """event_stmt with its values inlined (for the SQL files run through wrangler)."""
+    sql, params = event_stmt(r, at)
+    for i in (3, 2, 1):
+        sql = sql.replace(f"?{i}", sql_lit(params[i - 1]))
+    return sql + ";"
+
+
 def upsert_sql(r):
     # Only overwrite when the incoming datestamp is not older than what we have.
     guard = "WHERE papers.updated IS NULL OR excluded.updated >= papers.updated"
@@ -196,6 +222,7 @@ def main():
     stmts, n_rec, n_del, max_ds = [], 0, 0, None
     seen = set()
     t0 = time.time()
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
         for label, recs in pages:
             for r in recs:
@@ -204,6 +231,7 @@ def main():
                 seen.add(r["id"])
                 if r["updated"] and (max_ds is None or r["updated"] > max_ds):
                     max_ds = r["updated"]
+                stmts.append(event_sql(r, now))
                 stmts.append(upsert_sql(r))
             log(f"  {label}: {len(recs)} records (total {n_rec})")
     except FetchError as e:
