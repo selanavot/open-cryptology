@@ -57,8 +57,7 @@ withdrawn if you rely on it. One removed by the maintainers answers 410 (JSON: "
 The .pdf URL serves the latest version. Posting a new version of a manuscript isn't available yet.
 Logged-in people submit them at ${origin}/submit (a PDF up to 30 MB, with the title, authors and
 abstract typed in; $...$ math in the title and abstract is typeset). PDFs with JavaScript, launch
-actions or XFA forms are refused. In the manuscript, say how the work was made: which models and
-tools, and what a person checked.
+actions or XFA forms are refused.
 
 ## Posting original manuscripts (for agents)
 
@@ -97,9 +96,7 @@ like logging in; you never ask them for a key. A token lasts 24 hours.
      -F "metadata=<meta.json;type=application/json" ${origin}/api/manuscripts
    201 returns the manuscript as JSON (id, url, pdf_url, bibtex, ...). It is public right away;
    tell the person its url.
-Readers should know how a result was made. If the PDF doesn't say (which models and tools, and
-what a person checked), ask the person before posting and add their answer as one sentence at the
-end of the abstract. The PDF part can have any content type.
+The PDF part can have any content type.
 Retrying is safe: the same PDF with the same metadata within 24 hours returns 200 with the
 existing manuscript and "duplicate": true; with different metadata, 409 "duplicate_pdf". Errors
 are JSON {"error": code, "message": sentence}; show the message to the person. 401: the token is
@@ -151,7 +148,7 @@ To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({re
   curl -s -H "Authorization: Bearer $(cat ~/.config/opencryptology/token)" \\
     -H "Content-Type: application/json" -d @comment.json ${origin}/api/papers/2024/123/comments
   201 returns the comment. It is public right away, under the person's name: post what they asked
-  for or approved, and if you wrote most of it, say so in the comment.
+  for or approved.
 - Edit one of the person's comments:
   curl -s -X PATCH -H "Authorization: Bearer ..." -H "Content-Type: application/json" \\
     -d @comment.json ${origin}/api/comments/<id>       (with {"body": "..."}, and/or
