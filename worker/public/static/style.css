@@ -1079,6 +1079,10 @@ a.cm-sev:hover { text-decoration: underline; }
 @media (max-width: 575.98px) { .mod-row { flex-direction: column; } .mod-row .mod-actions { max-width: none; justify-content: flex-start; } }
 .mod-lookup { display: flex; gap: .4rem; }
 .mod-lookup .form-control { width: 15rem; }
+.mod-meta { color: var(--muted); font-size: .85rem; }
+.mod-meta strong { color: var(--text); }
+.mod-note-text { font-size: .9rem; margin-top: .15rem; }
+.pills + .mod-card { margin-top: .6rem; }
 .cm-history .cm-version { padding: .8rem 0; border-top: 1px solid #ece8da; }
 .cm-history .cm-version:first-of-type { border-top: 0; }
 .cm-version-when { color: var(--muted); font-size: .85rem; }

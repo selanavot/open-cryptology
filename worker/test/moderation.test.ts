@@ -80,6 +80,24 @@ test("open reports come in pages, and an action returns to the same page", async
   assert.equal(location(r), "/review/reports?page=2");
 });
 
+test("an account's comments come in pages, and its other lists under pills", async () => {
+  const { t, author, reader, mod, id } = await setup();
+  for (let i = 1; i <= 30; i++) t.d1.run("INSERT INTO comments (target, user_id, body, state, created_at, kind) VALUES ('2025/542', ?1, ?2, 'visible', ?3, 'comment')", author.id, `Note number ${i}`, `2026-02-01T00:00:${String(i).padStart(2, "0")}.000Z`);
+  await t.form("/report", { kind: "comment", target: String(id), reason: "spam", note: "obvious spam" }, reader);
+  const base = `/review/users/${author.id}`;
+  const first = await t.text(base, mod);
+  assert.match(first, /Note number 30/);
+  assert.doesNotMatch(first, /Note number 5\b/);
+  assert.match(first, new RegExp(`href="${base}\\?page=2" rel="next"`));
+  assert.match(first, /Comments <span>31<\/span>/);
+  const second = await t.text(`${base}?page=2`, mod);
+  assert.match(second, /Note number 5\b/);
+  assert.match(first, /Cheap watches/);
+  assert.match(await t.text(`${base}?list=reports`, mod), /obvious spam/);
+  const r = await t.form("/review/act", { kind: "comment", target: String(id), action: "hide", back: `${base}?page=2` }, mod);
+  assert.equal(location(r), `${base}?page=2&done=comment%20hidden`);
+});
+
 test("hiding from the comment's menu is logged too", async () => {
   const { t, mod, id } = await setup();
   await t.form(`/comments/${id}/hide`, {}, mod);
@@ -167,7 +185,7 @@ test("a suspended account can't post, edit, vote, rename or use agents; unsuspen
   const agent = await t.token(author);
   const r = await t.form("/review/act", { kind: "user", target: author.id, action: "suspend", note: "spam", back: `/review/users/${author.id}` }, mod);
   assert.match(location(r), /account%20suspended/);
-  assert.match(await t.text(`/review/users/${author.id}`, mod), /Suspended since/);
+  assert.match(await t.text(`/review/users/${author.id}`, mod), /suspended since/);
 
   let res = await t.form("/2025/542/comments", { title: "More", body: "More spam", kind: "comment" }, author);
   assert.match(location(res), /comment=suspended/);

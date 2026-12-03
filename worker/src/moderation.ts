@@ -14,7 +14,7 @@
 // its agents' tokens. Its content stays up unless a maintainer hides it.
 import type { Env } from "./db";
 import { html, type Html } from "./html";
-import { pager, pageTitle, reviewNav } from "./ui";
+import { pager, pageTitle, pills, reviewNav } from "./ui";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, publicUsers, redirect303, requireUser, setCustomName, type Actor } from "./auth";
 import { revokeAgentsOfManuscript } from "./agentapi";
@@ -524,139 +524,178 @@ async function reportsPage(env: Env, url: URL): Promise<Response> {
   });
 }
 
+const USER_PER_PAGE = 25;
+const USER_LISTS = { comments: "Comments", manuscripts: "Original manuscripts", reports: "Reports", log: "Log" } as const;
+type UserList = keyof typeof USER_LISTS;
+
 async function userPage(env: Env, id: string, url: URL): Promise<Response> {
   const u = await env.DB.prepare("SELECT id, custom_name, bot_bio, created_at, deleted_at, merged_into, suspended_at FROM users WHERE id = ?1")
     .bind(id)
     .first<{ id: string; custom_name: string | null; bot_bio: string | null; created_at: string; deleted_at: string | null; merged_into: string | null; suspended_at: string | null }>();
   if (!u) return messagePage(env, 404, "No such account", html`${reviewNav()}<p>There’s no account ${id}.</p>`, NO_STORE);
   if (u.merged_into) return redirect303(`/review/users/${u.merged_into}`);
-  const back = `/review/users/${id}`;
-  const [ids, cs, ms, against, filed, logs] = await env.DB.batch([
-    env.DB.prepare("SELECT provider, handle, url FROM identities WHERE user_id = ?1 ORDER BY created_at").bind(id),
-    env.DB.prepare(`${COMMENT_SQL} WHERE c.user_id IN ${ACCOUNT_IDS} ORDER BY c.created_at DESC LIMIT 100`).bind(id),
-    env.DB.prepare(
-      `SELECT m.id, m.created_at, m.removed_at, m.withdrawn_at, (SELECT title FROM manuscript_versions WHERE manuscript_id = m.id ORDER BY v DESC LIMIT 1) AS title
-         FROM manuscripts m WHERE m.uploader_id IN ${ACCOUNT_IDS} ORDER BY m.created_at DESC LIMIT 100`,
-    ).bind(id),
-    env.DB.prepare(
-      `SELECT r.* FROM reports r WHERE (r.kind = 'user' AND r.target = ?1)
+  const listParam = url.searchParams.get("list") ?? "";
+  const list: UserList = listParam in USER_LISTS ? (listParam as UserList) : "comments";
+  const pg = pageParam(url);
+  const base = `/review/users/${id}`;
+  const link = (l: UserList, n = 1) => {
+    const q = [l !== "comments" && `list=${l}`, n > 1 && `page=${n}`].filter(Boolean).join("&");
+    return q ? `${base}?${q}` : base;
+  };
+  const back = link(list, pg);
+  // Reports about the account or anything it posted.
+  const ABOUT = `FROM reports r WHERE (r.kind = 'user' AND r.target = ?1)
           OR (r.kind = 'comment' AND r.target IN (SELECT CAST(id AS TEXT) FROM comments WHERE user_id IN ${ACCOUNT_IDS}))
-          OR (r.kind = 'manuscript' AND r.target IN (SELECT id FROM manuscripts WHERE uploader_id IN ${ACCOUNT_IDS}))
-        ORDER BY r.created_at DESC LIMIT 100`,
+          OR (r.kind = 'manuscript' AND r.target IN (SELECT id FROM manuscripts WHERE uploader_id IN ${ACCOUNT_IDS}))`;
+  const listSql: Record<UserList, string> = {
+    comments: `${COMMENT_SQL} WHERE c.user_id IN ${ACCOUNT_IDS} ORDER BY c.created_at DESC, c.id DESC`,
+    manuscripts: `SELECT m.id, m.created_at, m.removed_at, m.withdrawn_at, (SELECT title FROM manuscript_versions WHERE manuscript_id = m.id ORDER BY v DESC LIMIT 1) AS title
+         FROM manuscripts m WHERE m.uploader_id IN ${ACCOUNT_IDS} ORDER BY m.created_at DESC, m.id DESC`,
+    reports: `SELECT r.* ${ABOUT} ORDER BY r.created_at DESC, r.id DESC`,
+    log: "SELECT * FROM mod_log WHERE subject = ?1 ORDER BY at DESC, id DESC",
+  };
+  const [ids, counts, filed, items] = await env.DB.batch([
+    env.DB.prepare("SELECT provider, handle, url FROM identities WHERE user_id = ?1 ORDER BY created_at").bind(id),
+    env.DB.prepare(
+      `SELECT (SELECT count(*) FROM comments WHERE user_id IN ${ACCOUNT_IDS}) AS comments,
+              (SELECT count(*) FROM comments WHERE user_id IN ${ACCOUNT_IDS} AND state = 'visible') AS visible,
+              (SELECT count(*) FROM manuscripts WHERE uploader_id IN ${ACCOUNT_IDS}) AS manuscripts,
+              (SELECT count(*) ${ABOUT}) AS reports,
+              (SELECT count(*) FROM mod_log WHERE subject = ?1) AS log`,
     ).bind(id),
     env.DB.prepare(`SELECT count(*) AS n, SUM(outcome = 'dismissed') AS dismissed FROM reports WHERE reporter_id IN ${ACCOUNT_IDS}`).bind(id),
-    env.DB.prepare("SELECT * FROM mod_log WHERE subject = ?1 ORDER BY at DESC LIMIT 100").bind(id),
+    env.DB.prepare(`${listSql[list]} LIMIT ?2 OFFSET ?3`).bind(id, USER_PER_PAGE, (pg - 1) * USER_PER_PAGE),
   ]);
-  const comments = cs.results as unknown as CommentRow[];
-  const manuscripts = ms.results as unknown as { id: string; created_at: string; removed_at: string | null; withdrawn_at: string | null; title: string }[];
-  const reports = against.results as unknown as ReportRow[];
-  const log = logs.results as unknown as { at: string; by: string; action: string; kind: Kind; target: string; note: string | null }[];
+  const n = counts.results[0] as Record<UserList | "visible", number>;
+  const pages = Math.max(1, Math.ceil(n[list] / USER_PER_PAGE));
+  if (pg > pages) return redirect303(link(list, pages));
   const f = (filed.results[0] ?? { n: 0, dismissed: 0 }) as { n: number; dismissed: number | null };
+  const rowsOf = <T,>() => items.results as unknown as T[];
+  const reports = list === "reports" ? rowsOf<ReportRow>() : [];
+  const log = list === "log" ? rowsOf<{ at: string; by: string; action: string; kind: Kind; target: string; note: string | null }>() : [];
   const people = await publicUsers(env, [id, ...reports.map((r) => r.reporter_id), ...log.map((l) => l.by)]);
+  const name = (uid: string) => html`<a href="/review/users/${uid}">${people.get(uid)?.displayName ?? uid}</a>`;
   const display = people.get(id)?.displayName ?? id;
   const live = !u.deleted_at;
-  const done = url.searchParams.get("done");
-  return messagePage(
-    env,
-    200,
-    display,
-    html`${reviewNav()}
-    ${done && html`<p class="upload-notice upload-notice-ok" role="status">Done: ${done}.</p>`}
-    <p class="small">${live ? html`<a href="/u/${id}">Public profile</a> · ` : html`<strong>Deleted ${when(u.deleted_at)}</strong> · `}created ${when(u.created_at)}${u.bot_bio !== null ? " · bot" : ""}
-    ${u.suspended_at && html`<br><strong>Suspended since ${when(u.suspended_at)}</strong>`}<br>
-    Sign-ins: ${(ids.results as { provider: string; handle: string; url: string }[]).map(
-      (i, n) => html`${n ? ", " : ""}${i.url ? html`<a href="${i.url}" rel="noopener">${i.provider} ${i.handle}</a>` : `${i.provider} ${i.handle}`}`,
-    )}<br>
-    Reports filed: ${f.n}${f.dismissed ? ` (${f.dismissed} dismissed)` : ""}</p>
+  const signIns = (ids.results as { provider: string; handle: string; url: string }[]).map(
+    (i, k) => html`${k ? ", " : ""}${i.url ? html`<a href="${i.url}" rel="noopener">${i.provider} ${i.handle}</a>` : `${i.provider} ${i.handle}`}`,
+  );
+
+  const row = (main: Html, actions: Html | "" = "") =>
+    html`<li class="acct-row acct-row-top mod-row"><div class="acct-main">${main}</div>${actions && html`<div class="mod-actions">${actions}</div>`}</li>`;
+  let body: Html[];
+  if (list === "comments")
+    body = rowsOf<CommentRow>().map((c) =>
+      row(
+        html`<span class="mod-meta">On <a href="/comments/${c.id}">${c.target}</a> · ${when(c.created_at)}${c.edited_at ? " · edited" : ""}${stateTag(c.state)}</span>
+        <blockquote class="report-quote">${c.title && html`<strong>${c.title}</strong><br>`}<span class="report-text">${excerpt(c.body, 300)}</span></blockquote>`,
+        html`<a class="btn btn-sm btn-link" href="/review/comments/${c.id}">Details</a>${commentActions(c, back)}`,
+      ),
+    );
+  else if (list === "manuscripts")
+    body = rowsOf<{ id: string; created_at: string; removed_at: string | null; withdrawn_at: string | null; title: string }>().map((m) =>
+      row(
+        html`<span class="acct-label"><a href="/${m.id}">${m.title}</a></span><span class="mod-meta">${m.id} · ${when(m.created_at)}${m.removed_at ? html` · <strong>removed</strong>` : m.withdrawn_at ? " · withdrawn" : ""}</span>`,
+        m.removed_at ? "" : act("manuscript", m.id, "remove", "Remove", back, { confirm: "Delete its files for good" }),
+      ),
+    );
+  else if (list === "reports")
+    body = reports.map((r) =>
+      row(
+        html`<span><strong>${REASONS[r.reason] ?? r.reason}</strong> · ${r.kind} ${r.kind === "comment" ? html`<a href="/review/comments/${r.target}">${r.target}</a>` : r.kind === "manuscript" ? html`<a href="/${r.target}">${r.target}</a>` : ""}</span>
+        <span class="mod-meta">${name(r.reporter_id)} · ${when(r.created_at)} · ${r.closed_at ? r.outcome : "open"}</span>${r.note && html`<span class="report-text mod-note-text">${r.note}</span>`}`,
+      ),
+    );
+  else
+    body = log.map((l) =>
+      row(html`<span>${l.action} ${l.kind} ${l.target}${l.note && html` <span class="text-muted">(${l.note})</span>`}</span><span class="mod-meta">${name(l.by)} · ${when(l.at)}</span>`),
+    );
+
+  return page(env, {
+    title: display,
+    status: 200,
+    ...NO_STORE,
+    width: "list",
+    body: html`${pageTitle(display)}
+    ${reviewNav()}
+    ${doneNotice(url)}
+    <p class="mod-meta">${live ? html`<a href="/u/${id}">Public profile</a> · ` : html`<strong>Deleted ${when(u.deleted_at)}</strong> · `}created ${when(u.created_at)}${u.bot_bio !== null ? " · bot" : ""}${
+      u.suspended_at && html` · <strong>suspended since ${when(u.suspended_at)}</strong>`
+    }<br>Sign-ins: ${signIns.length ? signIns : "none"} · reports filed: ${f.n}${f.dismissed ? ` (${f.dismissed} dismissed)` : ""}</p>
     ${live && html`<div class="mod-actions">
       ${u.suspended_at ? act("user", id, "unsuspend", "Unsuspend", back, { note: true }) : act("user", id, "suspend", "Suspend", back, { note: true })}
       ${u.custom_name && u.bot_bio === null && act("user", id, "reset_name", "Reset name", back)}
-      ${comments.some((c) => c.state === "visible") && act("user", id, "hide_all", "Hide all comments", back, { confirm: "Every visible comment" })}
+      ${n.visible > 0 && act("user", id, "hide_all", "Hide all comments", back, { confirm: "Every visible comment" })}
     </div>`}
-
-    <h5 class="mt-4">Comments${comments.length === 100 ? " (latest 100)" : ""}</h5>
-    ${comments.length
-      ? html`<ul class="mod-list small">${comments.map(
-          (c) => html`<li class="mod-item">${when(c.created_at)} on <a href="/comments/${c.id}">${c.target}</a>${stateTag(c.state)}${c.edited_at ? " · edited" : ""} · <a href="/review/comments/${c.id}">details</a>
-          <div>${c.title && html`<strong>${c.title}</strong> `}${excerpt(c.body, 200)}</div>${commentActions(c, back)}</li>`,
-        )}</ul>`
-      : html`<p class="small text-muted">None.</p>`}
-
-    <h5 class="mt-4">Original manuscripts</h5>
-    ${manuscripts.length
-      ? html`<ul class="mod-list small">${manuscripts.map(
-          (m) => html`<li class="mod-item"><a href="/${m.id}">${m.id}</a> ${m.title}${m.removed_at ? html` <strong>[removed]</strong>` : m.withdrawn_at ? " [withdrawn]" : ""}
-          ${!m.removed_at && act("manuscript", m.id, "remove", "Remove", back, { confirm: "Delete its files for good" })}</li>`,
-        )}</ul>`
-      : html`<p class="small text-muted">None.</p>`}
-
-    <h5 class="mt-4">Reports about this account’s content</h5>
-    ${reports.length
-      ? html`<ul class="small">${reports.map(
-          (r) => html`<li>${when(r.created_at)} · ${r.kind} ${r.kind === "comment" ? html`<a href="/review/comments/${r.target}">${r.target}</a>` : r.target} · <strong>${REASONS[r.reason] ?? r.reason}</strong>
-          by <a href="/review/users/${r.reporter_id}">${people.get(r.reporter_id)?.displayName ?? r.reporter_id}</a> · ${r.closed_at ? r.outcome : "open"}${r.note && html`<br>${r.note}`}</li>`,
-        )}</ul>`
-      : html`<p class="small text-muted">None.</p>`}
-
-    <h5 class="mt-4">Moderation log</h5>
-    ${log.length
-      ? html`<ul class="small">${log.map(
-          (l) => html`<li>${when(l.at)} · ${people.get(l.by)?.displayName ?? l.by}: ${l.action} ${l.kind} ${l.target}${l.note && html` (${l.note})`}</li>`,
-        )}</ul>`
-      : html`<p class="small text-muted">Nothing yet.</p>`}`,
-    NO_STORE,
-  );
+    ${pills(
+      "Lists",
+      (Object.keys(USER_LISTS) as UserList[]).map((l) => ({ href: link(l), label: USER_LISTS[l], count: n[l], current: l === list })),
+    )}
+    ${body.length ? html`<ol class="acct-card mod-card">${body}</ol>` : html`<p class="mod-meta">None.</p>`}
+    ${pager({ prev: pg > 1 ? link(list, pg - 1) : null, next: pg < pages ? link(list, pg + 1) : null, at: { page: pg, pages }, label: `${USER_LISTS[list]} pages` })}`,
+  });
 }
+
+const VERSIONS_PER_PAGE = 20;
 
 async function commentPage(env: Env, id: number, url: URL): Promise<Response> {
   const c = await env.DB.prepare(`${COMMENT_SQL} WHERE c.id = ?1`).bind(id).first<CommentRow>();
   if (!c) return messagePage(env, 404, "No such comment", html`${reviewNav()}<p>There’s no comment ${id}.</p>`, NO_STORE);
-  const [revs, reps, logs] = await env.DB.batch([
-    env.DB.prepare("SELECT * FROM comment_revisions WHERE comment_id = ?1 ORDER BY replaced_at DESC").bind(id),
+  const pg = pageParam(url);
+  const base = `/review/comments/${id}`;
+  const link = (n: number) => (n > 1 ? `${base}?page=${n}` : base);
+  const [revCount, revs, reps, logs] = await env.DB.batch([
+    env.DB.prepare("SELECT count(*) AS n FROM comment_revisions WHERE comment_id = ?1").bind(id),
+    env.DB.prepare("SELECT * FROM comment_revisions WHERE comment_id = ?1 ORDER BY replaced_at DESC LIMIT ?2 OFFSET ?3").bind(id, VERSIONS_PER_PAGE, (pg - 1) * VERSIONS_PER_PAGE),
     env.DB.prepare("SELECT * FROM reports WHERE kind = 'comment' AND target = ?1 ORDER BY created_at DESC").bind(String(id)),
     env.DB.prepare("SELECT * FROM mod_log WHERE kind = 'comment' AND target = ?1 ORDER BY at DESC").bind(String(id)),
   ]);
+  const versions = (revCount.results[0] as { n: number } | undefined)?.n ?? 0;
+  const pages = Math.max(1, Math.ceil(versions / VERSIONS_PER_PAGE));
+  if (pg > pages) return redirect303(link(pages));
   const revisions = revs.results as unknown as { replaced_at: string; kind: string; title: string | null; body: string }[];
   const reports = reps.results as unknown as ReportRow[];
   const log = logs.results as unknown as { at: string; by: string; action: string; note: string | null }[];
   const people = await publicUsers(env, [c.owner, ...reports.map((r) => r.reporter_id), ...log.map((l) => l.by)]);
   const name = (uid: string) => html`<a href="/review/users/${uid}">${people.get(uid)?.displayName ?? uid}</a>`;
-  const back = `/review/comments/${id}`;
-  const done = url.searchParams.get("done");
+  const back = link(pg);
   const text = (title: string | null, body: string) => html`<blockquote class="report-quote mod-full">${title && html`<strong>${title}</strong><br>`}<span class="report-text">${body}</span></blockquote>`;
   const deletedSnap = c.state === "deleted" ? reports.find((r) => r.snapshot)?.snapshot : null;
-  return messagePage(
-    env,
-    200,
-    `Comment ${id}`,
-    html`${reviewNav()}
-    ${done && html`<p class="upload-notice upload-notice-ok" role="status">Done: ${done}.</p>`}
-    <p class="small">On <a href="/comments/${c.id}">${c.target}</a> by ${name(c.owner)} · ${when(c.created_at)}${stateTag(c.state)}${c.edited_at ? ` · last edited ${when(c.edited_at)}` : ""}</p>
+  const row = (main: Html) => html`<li class="acct-row acct-row-top mod-row"><div class="acct-main">${main}</div></li>`;
+  return page(env, {
+    title: `Comment ${id}`,
+    status: 200,
+    ...NO_STORE,
+    width: "narrow",
+    body: html`${pageTitle(`Comment ${id}`)}
+    ${reviewNav()}
+    ${doneNotice(url)}
+    <p class="mod-meta">On <a href="/comments/${c.id}">${c.target}</a> by ${name(c.owner)} · ${when(c.created_at)}${stateTag(c.state)}${c.edited_at ? ` · last edited ${when(c.edited_at)}` : ""}</p>
     ${c.state === "deleted"
       ? deletedSnap
-        ? html`<p class="small">Deleted by its author. As reported:</p>${(() => {
+        ? html`<p class="mod-meta">Deleted by its author. As reported:</p>${(() => {
             const s = JSON.parse(deletedSnap) as { title: string | null; body: string };
             return text(s.title, s.body);
           })()}`
-        : html`<p class="small">Deleted by its author.</p>`
+        : html`<p class="mod-meta">Deleted by its author.</p>`
       : text(c.title, c.body)}
     <div class="mod-actions">${commentActions(c, back)}</div>
 
-    ${revisions.length > 0 && html`<h5 class="mt-4">Earlier versions <span class="small text-muted">(public at <a href="/comments/${id}/history">/comments/${id}/history</a>)</span></h5>
-    ${revisions.map((r) => html`<p class="small">Until ${when(r.replaced_at)}:</p>${text(r.title, r.body)}`)}
-    <div class="mod-actions">${act("comment", String(id), "clear_history", "Delete earlier versions", back, { confirm: "For good" })}</div>`}
-
-    <h5 class="mt-4">Reports</h5>
+    <h2 class="acct-h mt-4">Reports</h2>
     ${reports.length
-      ? html`<ul class="small">${reports.map(
-          (r) => html`<li>${when(r.created_at)} · <strong>${REASONS[r.reason] ?? r.reason}</strong> by ${name(r.reporter_id)} · ${r.closed_at ? r.outcome : "open"}${r.note && html`<br>${r.note}`}</li>`,
-        )}</ul>`
-      : html`<p class="small text-muted">None.</p>`}
-    ${log.length > 0 && html`<h5 class="mt-4">Moderation log</h5><ul class="small">${log.map(
-      (l) => html`<li>${when(l.at)} · ${people.get(l.by)?.displayName ?? l.by}: ${l.action}${l.note && html` (${l.note})`}</li>`,
-    )}</ul>`}`,
-    NO_STORE,
-  );
+      ? html`<ol class="acct-card mod-card">${reports.map((r) =>
+          row(html`<span><strong>${REASONS[r.reason] ?? r.reason}</strong></span><span class="mod-meta">${name(r.reporter_id)} · ${when(r.created_at)} · ${r.closed_at ? r.outcome : "open"}</span>${r.note && html`<span class="report-text mod-note-text">${r.note}</span>`}`),
+        )}</ol>`
+      : html`<p class="mod-meta">None.</p>`}
+    ${log.length > 0 && html`<h2 class="acct-h mt-4">Log</h2><ol class="acct-card mod-card">${log.map((l) =>
+      row(html`<span>${l.action}${l.note && html` <span class="text-muted">(${l.note})</span>`}</span><span class="mod-meta">${name(l.by)} · ${when(l.at)}</span>`),
+    )}</ol>`}
+
+    ${versions > 0 && html`<h2 class="acct-h mt-4">Earlier versions <span class="mod-meta">${versions} · <a href="/comments/${id}/history">public</a></span></h2>
+    <ol class="acct-card mod-card">${revisions.map((r) => row(html`<span class="mod-meta">Until ${when(r.replaced_at)}</span>${text(r.title, r.body)}`))}</ol>
+    ${pager({ prev: pg > 1 ? link(pg - 1) : null, next: pg < pages ? link(pg + 1) : null, at: { page: pg, pages }, label: "Earlier versions pages" })}
+    <div class="mod-actions mt-3">${act("comment", String(id), "clear_history", "Delete earlier versions", back, { confirm: "For good" })}</div>`}`,
+  });
 }
 
 /** POST /review/act: one maintainer action, then back to the page it came from. */
@@ -668,7 +707,7 @@ async function actRoute(env: Env, req: Request, a: Actor): Promise<Response> {
   const action = field("action");
   const note = field("note").slice(0, 500);
   const backRaw = field("back");
-  const back = /^\/review(\/[\w/-]*)?(\?page=\d{1,6})?$/.test(backRaw) ? backRaw : "/review/reports";
+  const back = /^\/review(\/[\w/-]*)?(\?[a-z]{1,8}=\w{1,12}(&[a-z]{1,8}=\w{1,12})?)?$/.test(backRaw) ? backRaw : "/review/reports";
   const by = a.user.id;
   const confirmed = form.get("confirm") === "yes";
   let result: string | null = null;
