@@ -218,11 +218,11 @@ test("a maintainer re-reads the ORCID records of accounts that signed in before 
   orcidDown = false;
   assert.equal(links(t).length, 0);
   const m = await t.person({ maintainer: true });
-  assert.match(await t.text("/review/authors", m), /1 accounts with ORCID, 1 records never read/);
+  assert.match(await t.text("/review/authors?show=orcid", m), /1 accounts with ORCID, 1 records never read/);
   const r = await t.form("/review/authors/act", { action: "resync", back: "/review/authors" }, m);
   assert.match(r.headers.get("location") ?? "", /done=read%201%20ORCID%20records/);
   assert.deepEqual(links(t).map((l) => [l.target, l.user_id, l.via]), [["2025/542", ada.id, "orcid-work"]]);
-  assert.match(await t.text("/review/authors", m), /1 accounts with ORCID, 0 records never read/);
+  assert.match(await t.text("/review/authors?show=orcid", m), /1 accounts with ORCID, 0 records never read/);
   // Only maintainers.
   const other = await t.person();
   assert.ok((await t.form("/review/authors/act", { action: "resync", back: "/review/authors" }, other)).status >= 400);
@@ -530,7 +530,7 @@ test("a record nobody vouches for links nothing until a maintainer verifies it; 
 
   const m = await t.person({ maintainer: true });
   const q = await t.text("/review/authors", m);
-  assert.match(q, /asks to verify the ORCID record <a href="https:\/\/orcid.org\/0000-0002-1825-0097"/);
+  assert.match(q, /ORCID record <a href="https:\/\/orcid.org\/0000-0002-1825-0097"[^]*says it's theirs/);
   assert.match(q, /ada@uni\.test/);
   assert.match(q, /My homepage lists both/);
   assert.match(q, /2 of our papers would link/);
