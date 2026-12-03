@@ -21,7 +21,7 @@
 //            a paper or two: neighbouring papers (same year, numbers at most 2 apart) opened by
 //            different addresses without a referrer within 2 minutes of each other link up, and a
 //            chain of 20+ papers is a walk. An address whose papers are mostly in walks is counted
-//            with the crawlers
+//            with the crawlers. Paper JSON (/api/papers/...) counts as opening the paper
 //   agents   AI assistants fetching for a person (ChatGPT-User, Claude-User, scripts in OpenAI's
 //            sandboxes...), by name; minus you
 //
@@ -109,10 +109,18 @@ const paperRows = await sql(`
   SELECT blob1 AS client, blob2 AS agent, blob4 AS paper, blob7 AS ip, SUM(_sample_interval) AS n
   FROM ${DATASET} WHERE ${since} AND blob4 != ''
   GROUP BY client, agent, paper, ip LIMIT 200000`);
-const firstOpens = await sql(`
-  SELECT blob7 AS ip, blob4 AS paper, MIN(timestamp) AS t
+const firstOpens = (
+  await sql(`
+  SELECT blob7 AS ip, if(startsWith(blob3, '/api/papers/'), blob3, blob4) AS paper, MIN(timestamp) AS t
   FROM ${DATASET} WHERE ${since} AND blob1 = 'person' AND blob4 != ''
-  GROUP BY ip, paper LIMIT 500000`);
+  GROUP BY ip, paper LIMIT 500000`)
+).map((r) => ({ ...r, paper: apiPaper(r.paper) }));
+/** The paper an /api/papers/ path asks for, by its last year/number pair (scrapers send /api/papers/2025/2025/248). */
+function apiPaper(path) {
+  if (!path.startsWith("/api/papers/")) return path;
+  const m = path.match(/(\d{4})\/(\d+)(?:\/[a-z]+)?$/);
+  return m ? `${m[1]}/${Number(m[2])}` : "";
+}
 const RAW_LIMIT = 300000;
 const raw = await sql(`
   SELECT timestamp AS t, blob7 AS ip, blob1 AS client, blob2 AS agent, blob3 AS path, blob4 AS paper,
