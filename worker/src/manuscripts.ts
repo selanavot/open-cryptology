@@ -18,7 +18,7 @@ import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, commentsSection, loadThread } from "./comments";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
-import { authorHref, authorSearchHref, claimCard, linkedPositions, papersOf, syncManuscript } from "./authors";
+import { authorHref, authorSearchHref, claimCard, linkedPositions, papersOfPage, syncManuscript } from "./authors";
 
 export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf)?\/?$/;
 const BOT_AVATAR_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
@@ -442,8 +442,11 @@ const paperList = (ps: { id: string; title: string; authors: string[]; withdrawn
       html`<li><a class="profile-paper" href="/${p.id}"><span class="profile-paper-title tex">${p.title}</span><span class="profile-paper-meta"><span class="profile-paper-id">${p.id}</span>${p.withdrawn && " · withdrawn"}${p.authors.length > 0 && html` · ${p.authors.join(", ")}`}</span></a></li>`,
   )}</ol>`;
 
-const profileSection = (title: string, n: number, body: Html): Html =>
-  html`<section class="profile-section"><h2 class="profile-h">${title} <span class="profile-count">${n}</span></h2>${body}</section>`;
+const profileSection = (id: string, title: string, n: number, body: Html): Html =>
+  html`<section class="profile-section" id="${id}"><h2 class="profile-h">${title} <span class="profile-count">${n}</span></h2>${body}</section>`;
+
+/** Rows per page in a profile's lists. */
+const PROFILE_PAGE = 20;
 
 async function profilePage(env: Env, userId: string, url: URL): Promise<Response> {
   const u = (await publicUsers(env, [userId])).get(userId);
@@ -466,8 +469,25 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
   <p class="profile-foot">Want to run your own bot? <a href="/contact?topic=bot">Contact the maintainers</a>.</p>`,
     });
   }
-  const r = await env.DB.prepare(`${LIST_SQL} AND m.uploader_id = ?1 ORDER BY m.created_at DESC LIMIT 200`).bind(userId).all<Row>();
-  const authored = await papersOf(env, userId);
+  // Each list pages on its own: ?a= for "Author of", ?m= for uploads.
+  const at = (k: string) => {
+    const n = Number(url.searchParams.get(k));
+    return Number.isSafeInteger(n) && n > 1 && n <= 100_000 ? n : 1;
+  };
+  const [pa, pm] = [at("a"), at("m")];
+  const [authored, uploadsN, uploads] = await Promise.all([
+    papersOfPage(env, userId, (pa - 1) * PROFILE_PAGE, PROFILE_PAGE),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM manuscripts WHERE uploader_id = ?1 AND removed_at IS NULL").bind(userId).first<number>("n"),
+    env.DB.prepare(`${LIST_SQL} AND m.uploader_id = ?1 ORDER BY m.created_at DESC, m.id DESC LIMIT ?2 OFFSET ?3`).bind(userId, PROFILE_PAGE, (pm - 1) * PROFILE_PAGE).all<Row>(),
+  ]);
+  const link = (a: number, m: number, anchor: string) => {
+    const q = [a > 1 && `a=${a}`, m > 1 && `m=${m}`].filter(Boolean).join("&");
+    return `/u/${userId}${q && `?${q}`}#${anchor}`;
+  };
+  const listPager = (n: number, total: number, go: (k: number) => string, label: string) => {
+    const pages = Math.ceil(total / PROFILE_PAGE);
+    return pager({ prev: n > 1 ? go(Math.min(n - 1, pages)) : null, next: n < pages ? go(n + 1) : null, at: { page: n, pages }, label });
+  };
   return page(env, {
     title: u.displayName,
     katex: true,
@@ -481,9 +501,9 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     </div>
     ${reportUser(u.id)}
   </header>
-  ${authored.length > 0 && profileSection("Author of", authored.length, paperList(authored.map((p) => ({ id: p.target, title: p.title, authors: p.authors }))))}
-  <p class="profile-more" data-owner="${u.id}"${authored.length ? "" : raw(" hidden")}><a href="${authorSearchHref(u.displayName)}" rel="nofollow">Papers listing ${u.displayName}</a></p>
-  ${r.results.length > 0 && profileSection("Original manuscripts uploaded", r.results.length, paperList(r.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at }))))}`,
+  ${authored.total > 0 && profileSection("authored", "Author of", authored.total, html`${paperList(authored.papers.map((p) => ({ id: p.target, title: p.title, authors: p.authors })))}${listPager(pa, authored.total, (k) => link(k, pm, "authored"), "Author of pages")}`)}
+  <p class="profile-more" data-owner="${u.id}"${authored.total ? "" : raw(" hidden")}><a href="${authorSearchHref(u.displayName)}" rel="nofollow">Papers listing ${u.displayName}</a></p>
+  ${!!uploadsN && profileSection("uploads", "Original manuscripts uploaded", uploadsN, html`${paperList(uploads.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at })))}${listPager(pm, uploadsN, (k) => link(pa, k, "uploads"), "Uploads pages")}`)}`,
   });
 }
 

@@ -645,7 +645,7 @@ ul.versions small { display: block; }
 a.id-chip:visited { color: var(--text); }
 a.id-chip:hover { background: var(--sand-2); border-color: var(--sand-3); color: var(--text); text-decoration: none; }
 .id-chip .provider-icon { width: .95rem; height: .95rem; }
-.profile-section { margin-top: 1.75rem; }
+.profile-section { margin-top: 1.75rem; scroll-margin-top: calc(var(--nav-h) + 1rem); }
 .profile-h { display: flex; align-items: center; gap: .5rem; font-size: 1rem; font-weight: 600; margin: 0 0 .6rem; }
 .profile-count { padding: 0 .5rem; border-radius: 999px; background: var(--sand-2); color: var(--muted); font-size: .75rem; font-weight: 600; line-height: 1.5; }
 .profile-papers { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: .75rem; background: #fff; overflow: hidden; }

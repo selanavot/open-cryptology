@@ -325,7 +325,7 @@ export async function papersOf(env: Env, userId: string): Promise<PaperOf[]> {
   )
     .bind(userId)
     .all<{ target: string; position: number | null; via: Via; created_at: string; title: string; authors: string | null }>();
-  // Newest paper first: by year, then ePrint number (manuscripts by date, after that year's papers).
+  // Newest paper first: by year, then ePrint number (a year's manuscripts by date, before its papers).
   const key = (t: string) => {
     const m = EPRINT.exec(t);
     return m ? [Number(m[1]), 0, Number(m[2])] : [Number(t.slice(0, 4)), 1, Number(t.slice(5, 10).replace("-", "")) * 10000 + Number(t.split("/")[1])];
@@ -339,6 +339,30 @@ export async function papersOf(env: Env, userId: string): Promise<PaperOf[]> {
     .filter((x) => !seen.has(x.target) && seen.add(x.target))
     .sort((a, b) => order(a.target, b.target))
     .map((x) => ({ target: x.target, title: x.title, authors: parseAuthors(x.authors), position: x.position, via: x.via, createdAt: x.created_at }));
+}
+
+/** One page of papersOf's list, in the same order, and how many there are in all. */
+export async function papersOfPage(env: Env, userId: string, offset: number, limit: number): Promise<{ total: number; papers: Pick<PaperOf, "target" | "title" | "authors">[] }> {
+  const from = `FROM paper_authors a LEFT JOIN papers p ON p.id = a.target
+      WHERE a.user_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1) AND a.removed_at IS NULL
+        AND (p.id IS NOT NULL OR a.target IN (SELECT id FROM manuscripts WHERE removed_at IS NULL))`;
+  const [n, r] = await env.DB.batch([
+    env.DB.prepare(`SELECT COUNT(DISTINCT a.target) AS n ${from}`).bind(userId),
+    // Newest first, as papersOf: year, then ePrint number; a year's manuscripts before its papers, by date.
+    env.DB.prepare(
+      `SELECT a.target,
+              COALESCE(p.title, (SELECT v.title FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS title,
+              COALESCE(p.authors, (SELECT v.authors FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS authors
+         ${from}
+        GROUP BY a.target
+        ORDER BY CAST(substr(a.target, 1, 4) AS INTEGER) DESC, substr(a.target, 5, 1) = '-' DESC,
+                 CASE WHEN substr(a.target, 5, 1) = '-' THEN substr(a.target, 6, 5) END DESC,
+                 CAST(substr(a.target, instr(a.target, '/') + 1) AS INTEGER) DESC
+        LIMIT ?2 OFFSET ?3`,
+    ).bind(userId, limit, offset),
+  ]);
+  const rows = r.results as { target: string; title: string; authors: string | null }[];
+  return { total: (n.results[0] as { n: number }).n, papers: rows.map((x) => ({ target: x.target, title: x.title, authors: parseAuthors(x.authors) })) };
 }
 
 // ---------------------------------------------------------------------------------------------
