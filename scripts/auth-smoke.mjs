@@ -227,7 +227,7 @@ test("upload review queue: maintainers only", async () => {
   const m = new Client();
   await m.login(`maint${RUN}`, MAINT_GHID);
   r = await m.req("/review");
-  check("maintainer: 200", r.status === 200 && /Uploads waiting for review/.test(await r.text()), r.status);
+  check("maintainer: 200", r.status === 200 && /pending, newest first|Nothing is waiting for review/.test(await r.text()), r.status);
   r = await m.req("/review/00000000-0000-0000-0000-000000000000", { method: "POST", form: { action: "approve" }, origin: "https://evil.example" });
   check("cross-site approve refused", r.status === 403, r.status);
   check("queue link on the maintainer's account page", (await (await m.req("/account")).text()).includes('href="/review"'));
@@ -294,11 +294,11 @@ test("Google: sign in first, keeps only the email domain", async () => {
   check("google identity: domain only, no link", gi?.provider === "google" && gi.handle === "example.edu" && gi.url === "", JSON.stringify(gi));
   check("no email address anywhere in /api/me", !JSON.stringify(me.body).includes("@"));
   const page = await (await c.req("/account")).text();
-  check("shown as verified @example.edu", page.includes("verified @example.edu"));
+  check("its email shown to its owner", page.toLowerCase().includes(`qi${RUN}@example.edu`));
   const g = new Client();
   await devGoogle(g, String(2100000000 + RUN), `someone${RUN}@gmail.com`);
   const gp = await (await g.req("/account")).text();
-  check("gmail: shown as just a Google account", gp.includes(">Google account<") && !gp.includes("@gmail.com"));
+  check("gmail: its email shown to its owner", gp.includes(`someone${RUN}@gmail.com`));
 });
 
 test("any first sign-in, then add the others; each one signs in to the same account", async () => {

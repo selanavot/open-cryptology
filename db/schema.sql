@@ -117,7 +117,7 @@ ALTER TABLE papers ADD COLUMN pdf_latest_at TEXT;
 -- A person. Content points at users.id (internal; never shown on a page). A deleted account stays
 -- as a tombstone. The name shown is custom_name, else the name from the person's ORCID, Google or
 -- GitHub account (identities.name); names needn't be unique. The maintainer role isn't stored: it
--- follows MAINTAINER_GITHUB_IDS and the GitHub log-in.
+-- follows MAINTAINER_ACCOUNT_IDS.
 CREATE TABLE IF NOT EXISTS users (
   id            TEXT PRIMARY KEY,            -- random, lowercase base32
   custom_name   TEXT,                        -- the person's own name for themselves, or NULL

@@ -11,8 +11,9 @@
 #   - the live version is older than HEAD. Each deploy is tagged with its commit, so a
 #     checkout that deploys a stale main finds a newer commit live and stops instead of
 #     replacing it. A live version without a tag (deployed by hand) only warns.
-#   - with --ci: db/schema.sql is unchanged since the live commit, unless --schema-applied says
-#     the new statements already ran on production D1. (By hand it only reminds you.)
+#   - with --ci: db/schema.sql's statements are unchanged since the live commit (comments don't
+#     count), unless --schema-applied says the new statements already ran on production D1.
+#     (By hand it only reminds you.)
 # After deploying it checks again: if a deploy of an older commit landed right after ours
 # (two deploys racing), it puts ours back; anything else that replaced ours, it reports.
 # Then, for the site, it loads a few pages; if any returns a server error it puts the
@@ -96,8 +97,10 @@ else
 fi
 
 # Schema changes go to production D1 by hand (db/schema.sql), before the code that needs them.
+# Only the statements count: edits to its -- comments and blank lines don't stop a deploy.
+schema_sql() { git show "$1:db/schema.sql" 2>/dev/null | sed -e 's/--.*$//' -e 's/[[:space:]]*$//' | grep -v '^$'; }
 if [ -n "$live_tag" ] && git cat-file -e "$live_tag^{commit}" 2>/dev/null &&
-  ! git diff --quiet "$live_tag" HEAD -- db/schema.sql; then
+  [ "$(schema_sql "$live_tag")" != "$(schema_sql HEAD)" ]; then
   if [ "$ci" = 1 ] && [ "$schema_applied" = 0 ]; then
     die "db/schema.sql changed since the live version ($live_tag):
 $(git diff --stat "$live_tag" HEAD -- db/schema.sql)

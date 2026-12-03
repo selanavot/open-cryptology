@@ -11,7 +11,7 @@
   exactly `origin/main` and the live version is an older commit. It tags each version with its commit,
   puts ours back if an older deploy lands right after it, and rolls back if pages then return 5xx.
   Never run `wrangler deploy` by hand. If the script refuses, pull; don't `--force` past a newer version.
-- **Schema changes stop the deploy.** If `db/schema.sql` changed since the live commit, the workflow
+- **Schema changes stop the deploy.** If `db/schema.sql`'s statements changed since the live commit (comments don't count), the workflow
   fails without deploying. Apply the new statements to production D1 (additive changes can go first,
   before merging), then run the Deploy workflow by hand with "schema applied" ticked.
 - **Several sessions may share this checkout.** Use a git worktree for larger work, and `git add`
