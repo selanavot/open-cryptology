@@ -36,7 +36,7 @@
 // removal or decision exists without its log entry. The log is append-only.
 import { canonicalId, parseAuthors, toFtsQuery, type Env } from "./db";
 import { html, raw, type Html } from "./html";
-import { reviewNav } from "./ui";
+import { pageTitle, pager, pills, reviewNav, row, rows } from "./ui";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
 import { bibtex } from "./license";
@@ -1334,94 +1334,181 @@ async function findPost(env: Env, req: Request, url: URL, a: Actor): Promise<Res
 
 // --- maintainers
 
+const REVIEW = "/review/authors";
+/** Requests per page (each shows its account's facts), and log events per page. */
+const REQUESTS_PAGE = 20;
+const EVENTS_PAGE = 50;
+type ReviewView = "requests" | "events" | "orcid";
+
 async function reviewPage(env: Env, url: URL): Promise<Response> {
   let q = (url.searchParams.get("target") ?? "").trim().slice(0, 200).replace(/^https?:\/\/[^/]+\//, "");
   while (q.endsWith("/")) q = q.slice(0, -1);
   const done = url.searchParams.get("done");
-  const open = (await env.DB.prepare("SELECT * FROM author_requests WHERE decided_at IS NULL ORDER BY created_at LIMIT 200").all<RequestRow>()).results;
-  const recent = (await env.DB.prepare("SELECT * FROM author_log ORDER BY id DESC LIMIT 100").all<LogFull>()).results;
-  const verified = (await env.DB.prepare("SELECT orcid, verified_at, verified_by FROM orcid_records WHERE verified_at IS NOT NULL ORDER BY verified_at DESC LIMIT 200").all<{ orcid: string; verified_at: string; verified_by: string }>()).results;
-  const orcids = (await env.DB.prepare(`SELECT COUNT(*) AS n, COUNT(*) - COUNT(o.checked_at) AS unread ${ORCID_ACCOUNTS}`).first<{ n: number; unread: number }>()) ?? { n: 0, unread: 0 };
+  const showRaw = url.searchParams.get("show");
+  const view: ReviewView = showRaw === "events" || showRaw === "orcid" ? showRaw : "requests";
+  const pg = Math.max(1, Math.min(10_000, Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
   const lookup = q && (EPRINT.test(q) || MANUSCRIPT.test(q)) ? normTarget(q) : null;
   const lt = lookup ? await loadTarget(env, lookup) : null;
-  const ltLinks = lt ? await authorLinks(env, lt.id) : [];
-  const ltLog = lt ? (await env.DB.prepare("SELECT * FROM author_log WHERE target = ?1 ORDER BY id DESC LIMIT 200").bind(lt.id).all<LogFull>()).results : [];
-  const targets = new Map<string, Target | null>();
-  for (const t of [...open.map((r) => r.target), ...recent.map((e) => e.target)]) if (!targets.has(t)) targets.set(t, t.startsWith("orcid/") ? null : await loadTarget(env, t));
-  const people = await publicUsers(env, [...verified.map((v) => v.verified_by), ...open.map((r) => r.user_id), ...recent.flatMap((e) => [e.user_id, e.by ?? ""]), ...ltLinks.map((l) => l.userId), ...ltLog.flatMap((e) => [e.user_id, e.by ?? ""])].filter(Boolean));
-  const name = (id: string | null) => (id ? html`<a href="/review/users/${id}">${people.get(id)?.displayName ?? id}</a>` : html`the site`);
-  const evidenceOf = async (r: RequestRow) =>
-    (await env.DB.prepare("SELECT evidence FROM author_log WHERE target = ?1 AND user_id = ?2 AND event = 'requested' ORDER BY id DESC LIMIT 1").bind(r.target, r.user_id).first<{ evidence: string | null }>())?.evidence;
-  const history = async (r: RequestRow) =>
-    (await env.DB.prepare("SELECT * FROM author_log WHERE user_id = ?1 AND target = ?2 AND event != 'requested' ORDER BY id DESC LIMIT 20").bind(r.user_id, r.target).all<LogFull>()).results;
+  // Where an action returns to: this page as it is, without the last action's notice.
+  const backUrl = new URL(url);
+  backUrl.searchParams.delete("done");
+  const back = `${REVIEW}${backUrl.search}`;
+  const link = (o: { show?: ReviewView; target?: string; page?: number }) => {
+    const p = new URLSearchParams();
+    if (o.target) p.set("target", o.target);
+    else if (o.show && o.show !== "requests") p.set("show", o.show);
+    if (o.page && o.page > 1) p.set("page", String(o.page));
+    const s = p.toString();
+    return s ? `${REVIEW}?${s}` : REVIEW;
+  };
 
-  const actForm = (action: string, fields: Record<string, string>, label: string, back: string) =>
-    html`<form method="post" action="/review/authors/act" class="mod-act">
-  ${Object.entries(fields).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}
-  <input type="hidden" name="action" value="${action}"><input type="hidden" name="back" value="${back}">
-  <input class="form-control form-control-sm mod-note" name="note" placeholder="Note (optional)" maxlength="500" aria-label="Note">
-  <button class="btn btn-sm btn-outline-dark">${label}</button>
-</form>`;
+  const [openN, verifiedN] = await env.DB.batch([
+    env.DB.prepare("SELECT count(*) AS n FROM author_requests WHERE decided_at IS NULL"),
+    env.DB.prepare("SELECT count(*) AS n FROM orcid_records WHERE verified_at IS NOT NULL"),
+  ]);
+  const nOpen = (openN.results[0] as { n: number } | undefined)?.n ?? 0;
+  const nVerified = (verifiedN.results[0] as { n: number } | undefined)?.n ?? 0;
 
-  const items: Html[] = [];
-  for (const r of open) {
-    const t = targets.get(r.target);
-    const ev = await evidenceOf(r);
-    const h = await history(r);
-    if (r.kind === "orcid") {
-      const e = (ev ? JSON.parse(ev) : {}) as { orcid?: string; orcid_name?: string; works?: number; papers?: { paper: string; title: string; added_by: string }[] };
-      const orcid = r.target.slice("orcid/".length);
-      items.push(html`<li class="mod-item">
-  <div>${name(r.user_id)} asks to verify the ORCID record <a href="https://orcid.org/${orcid}" rel="noopener">${orcid}</a>${e.orcid_name && html` (${e.orcid_name})`} as theirs · ${when(r.created_at)}</div>
-  ${r.note && html`<blockquote class="report-quote">${r.note}</blockquote>`}
-  ${await accountFacts(env, r, null)}
-  <p class="small">${e.works ?? "?"} works on the record; ${e.papers?.length ?? 0} of our papers would link:</p>
-  <ul class="small">${(e.papers ?? []).map((p) => html`<li><a href="/${p.paper}">${p.paper}</a> ${p.title} · added by ${p.added_by === "self" ? "them" : p.added_by}</li>`)}</ul>
-  ${ev && html`<details><summary class="small">Evidence when they asked</summary><pre class="small authors-evidence">${JSON.stringify(JSON.parse(ev), null, 1)}</pre></details>`}
-  ${h.length > 0 && html`<ul class="small">${h.map((x) => html`<li>${when(x.at)} ${x.event}${x.note && html`: ${x.note}`}</li>`)}</ul>`}
-  <div class="mod-actions">${actForm("approve", { id: String(r.id) }, "Verify", "/review/authors")}${actForm("decline", { id: String(r.id) }, "Decline", "/review/authors")}</div>
-</li>`);
-      continue;
+  // The current view's page of rows, and everyone it names.
+  let open: RequestRow[] = [];
+  let log: LogFull[] = [];
+  let verified: { orcid: string; verified_at: string; verified_by: string }[] = [];
+  let links: AuthorLink[] = [];
+  let total = 0;
+  let per = EVENTS_PAGE;
+  if (lookup) {
+    if (lt) {
+      links = await authorLinks(env, lt.id);
+      total = (await env.DB.prepare("SELECT count(*) AS n FROM author_log WHERE target = ?1").bind(lt.id).first<{ n: number }>())?.n ?? 0;
+      log = (await env.DB.prepare("SELECT * FROM author_log WHERE target = ?1 ORDER BY id DESC LIMIT ?2 OFFSET ?3").bind(lt.id, per, (pg - 1) * per).all<LogFull>()).results;
     }
-    items.push(html`<li class="mod-item">
-  <div>${name(r.user_id)} says they're <strong>${t ? authorName(t, r.position) : "?"}</strong> of <a href="/${r.target}">${r.target}</a>${t && html`: ${t.title}`} · ${when(r.created_at)}</div>
-  ${t && html`<div class="small">Authors: ${t.authors.join(", ")}</div>`}
-  ${r.note && html`<blockquote class="report-quote">${r.note}</blockquote>`}
+  } else if (view === "requests") {
+    per = REQUESTS_PAGE;
+    total = nOpen;
+    open = (await env.DB.prepare("SELECT * FROM author_requests WHERE decided_at IS NULL ORDER BY created_at, id LIMIT ?1 OFFSET ?2").bind(per, (pg - 1) * per).all<RequestRow>()).results;
+  } else if (view === "events") {
+    total = (await env.DB.prepare("SELECT count(*) AS n FROM author_log").first<{ n: number }>())?.n ?? 0;
+    log = (await env.DB.prepare("SELECT * FROM author_log ORDER BY id DESC LIMIT ?1 OFFSET ?2").bind(per, (pg - 1) * per).all<LogFull>()).results;
+  } else {
+    total = nVerified;
+    verified = (
+      await env.DB.prepare("SELECT orcid, verified_at, verified_by FROM orcid_records WHERE verified_at IS NOT NULL ORDER BY verified_at DESC, orcid LIMIT ?1 OFFSET ?2")
+        .bind(per, (pg - 1) * per)
+        .all<{ orcid: string; verified_at: string; verified_by: string }>()
+    ).results;
+  }
+  const pages = Math.max(1, Math.ceil(total / per));
+  const targets = new Map<string, Target | null>();
+  for (const t of [...open.map((r) => r.target), ...log.map((e) => e.target)]) if (!targets.has(t)) targets.set(t, t.startsWith("orcid/") ? null : await loadTarget(env, t));
+  const people = await publicUsers(env, [...verified.map((v) => v.verified_by), ...open.map((r) => r.user_id), ...log.flatMap((e) => [e.user_id, e.by ?? ""]), ...links.map((l) => l.userId)].filter(Boolean));
+  const name = (id: string | null) => (id ? html`<a href="/review/users/${id}">${people.get(id)?.displayName ?? id}</a>` : html`the site`);
+  const orcidLink = (orcid: string) => html`<a href="https://orcid.org/${orcid}" rel="noopener">${orcid}</a>`;
+
+  /** A maintainer action: an optional note and the buttons, one per action. */
+  const actForm = (fields: Record<string, string>, buttons: [action: string, label: string][]) =>
+    html`<form method="post" action="${REVIEW}/act" class="mod-act">
+  ${Object.entries(fields).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}<input type="hidden" name="back" value="${back}">
+  <input class="form-control form-control-sm mod-note" name="note" placeholder="Note (optional)" maxlength="500" aria-label="Note">
+  ${buttons.map(([action, label]) => html`<button class="btn btn-sm btn-outline-dark" name="action" value="${action}">${label}</button>`)}
+</form>`;
+  /** An action behind a button, so a list doesn't show a note field on every row. */
+  const behind = (label: string, fields: Record<string, string>, action: string) =>
+    html`<details class="authors-undo"><summary class="settings-link">${label}</summary>${actForm(fields, [[action, label]])}</details>`;
+
+  const requestRow = async (r: RequestRow): Promise<Html> => {
+    const ev = (await env.DB.prepare("SELECT evidence FROM author_log WHERE target = ?1 AND user_id = ?2 AND event = 'requested' ORDER BY id DESC LIMIT 1").bind(r.target, r.user_id).first<{ evidence: string | null }>())
+      ?.evidence;
+    const h = (await env.DB.prepare("SELECT * FROM author_log WHERE user_id = ?1 AND target = ?2 AND event != 'requested' ORDER BY id DESC LIMIT 20").bind(r.user_id, r.target).all<LogFull>()).results;
+    const tail = html`${r.note && html`<blockquote class="report-quote">${r.note}</blockquote>`}
+  ${ev && html`<details><summary class="small">Evidence when they asked</summary><pre class="small authors-evidence">${JSON.stringify(JSON.parse(ev), null, 1)}</pre></details>`}
+  ${h.length > 0 && html`<ul class="small authors-history">${h.map((x) => html`<li>${when(x.at)} ${x.event}${x.note && html`: ${x.note}`}</li>`)}</ul>`}
+  <div class="mod-actions">${actForm({ id: String(r.id) }, [["approve", r.kind === "orcid" ? "Verify" : "Approve"], ["decline", "Decline"]])}</div>`;
+    if (r.kind === "orcid") {
+      const e = (ev ? JSON.parse(ev) : {}) as { orcid_name?: string; works?: number; papers?: { paper: string; title: string; added_by: string }[] };
+      const orcid = r.target.slice("orcid/".length);
+      return row(
+        html`<span class="result-title">ORCID record ${orcidLink(orcid)}${e.orcid_name && html` · ${e.orcid_name}`}</span>
+  <div>${name(r.user_id)} says it's theirs</div>
+  ${await accountFacts(env, r, null)}
+  <p class="small mb-0">${e.works ?? "?"} works on the record; ${e.papers?.length ?? 0} of our papers would link:</p>
+  <ul class="small">${(e.papers ?? []).map((p) => html`<li><a href="/${p.paper}">${p.paper}</a> ${p.title} · added by ${p.added_by === "self" ? "them" : p.added_by}</li>`)}</ul>
+  ${tail}`,
+        "",
+        when(r.created_at),
+      );
+    }
+    const t = targets.get(r.target);
+    return row(
+      html`<a class="result-title tex" href="/${r.target}">${t?.title || r.target}</a>
+  ${t && html`<div class="row-sub">${t.authors.join(", ")}</div>`}
+  <div>${name(r.user_id)} says they're <strong>${t ? authorName(t, r.position) : "?"}</strong></div>
   ${await accountFacts(env, r, t)}
   ${orcidLine(ev)}
-  ${ev && html`<details><summary class="small">Evidence when they asked</summary><pre class="small authors-evidence">${JSON.stringify(JSON.parse(ev), null, 1)}</pre></details>`}
-  ${h.length > 0 && html`<ul class="small">${h.map((e) => html`<li>${when(e.at)} ${e.event}${e.note && html`: ${e.note}`}</li>`)}</ul>`}
-  <div class="mod-actions">${actForm("approve", { id: String(r.id) }, "Approve", "/review/authors")}${actForm("decline", { id: String(r.id) }, "Decline", "/review/authors")}</div>
-</li>`);
+  ${tail}`,
+      "",
+      html`<a class="paperlink" href="${link({ target: r.target })}">${r.target}</a> · ${when(r.created_at)}`,
+    );
+  };
+
+  const logRow = (e: LogFull, withTarget: boolean) =>
+    row(
+      html`${name(e.user_id)} <strong>${e.event.replace(/_/g, " ")}</strong>${e.via && html` (${e.via})`}${e.by && e.by !== e.user_id ? html` by ${name(e.by)}` : ""}${
+        e.evidence && html`<details><summary class="small">Evidence</summary><pre class="small authors-evidence">${JSON.stringify(JSON.parse(e.evidence), null, 1)}</pre></details>`
+      }`,
+      e.note ?? "",
+      html`${withTarget && html`${e.target.startsWith("orcid/") ? html`ORCID ${orcidLink(e.target.slice(6))}` : html`<a class="paperlink" href="${link({ target: e.target })}">${e.target}</a>`} · `}${e.at.slice(0, 16).replace("T", " ")}`,
+    );
+
+  const pagerFor = (o: { show?: ReviewView; target?: string }) =>
+    pager({ prev: pg > 1 ? link({ ...o, page: pg - 1 }) : null, next: pg < pages ? link({ ...o, page: pg + 1 }) : null, at: { page: pg, pages } });
+
+  let body: Html;
+  if (lookup) {
+    body = !lt
+      ? html`<p class="mt-3">No paper ${q}.</p>`
+      : html`<section class="acct-section">
+  <h2 class="acct-h"><a class="tex" href="/${lt.id}">${lt.title || lt.id}</a> <span class="text-muted">· ${lt.id}</span></h2>
+  ${links.length
+    ? rows(links.map((l) => row(html`${name(l.userId)} as <strong>${authorName(lt, l.position)}</strong>`, "", html`${l.via} ·${behind("Remove", { target: lt.id, user: l.userId }, "remove")}`)))
+    : html`<p class="text-muted">No linked authors.</p>`}
+</section>
+<section class="acct-section">
+  <h2 class="acct-h">Log</h2>
+  ${log.length ? rows(log.map((e) => logRow(e, false))) : html`<p class="text-muted">Nothing yet.</p>`}
+  ${pagerFor({ target: lt.id })}
+</section>`;
+  } else if (view === "requests") {
+    const items: Html[] = [];
+    for (const r of open) items.push(await requestRow(r));
+    body = html`${items.length ? rows(items) : html`<p class="mt-3 text-muted">${pg === 1 ? "No open requests." : "No more requests."}</p>`}${pagerFor({ show: "requests" })}`;
+  } else if (view === "events") {
+    body = html`${log.length ? rows(log.map((e) => logRow(e, true))) : html`<p class="mt-3 text-muted">${pg === 1 ? "Nothing yet." : "No more."}</p>`}${pagerFor({ show: "events" })}`;
+  } else {
+    const orcids = (await env.DB.prepare(`SELECT COUNT(*) AS n, COUNT(*) - COUNT(o.checked_at) AS unread ${ORCID_ACCOUNTS}`).first<{ n: number; unread: number }>()) ?? { n: 0, unread: 0 };
+    body = html`<div class="find-head mt-3"><span class="text-muted small">${orcids.n} accounts with ORCID, ${orcids.unread} records never read</span><form method="post" action="${REVIEW}/act" class="mod-act"><input type="hidden" name="back" value="${back}"><button class="btn btn-sm btn-outline-dark" name="action" value="resync">Re-read ORCID records</button></form></div>
+${verified.length
+  ? rows(verified.map((v) => row(orcidLink(v.orcid), html`verified by ${name(v.verified_by)}`, html`${when(v.verified_at)} ·${behind("Unverify", { orcid: v.orcid }, "unverify")}`)))
+  : html`<p class="mt-3 text-muted">${pg === 1 ? "None verified." : "No more."}</p>`}
+${pagerFor({ show: "orcid" })}`;
   }
 
-  const logLine = (e: LogFull) => html`<li>${e.at.slice(0, 16).replace("T", " ")} · ${e.target.startsWith("orcid/") ? html`ORCID <a href="https://orcid.org/${e.target.slice(6)}" rel="noopener">${e.target.slice(6)}</a>` : html`<a href="/review/authors?target=${encodeURIComponent(e.target)}">${e.target}</a>`} · ${name(e.user_id)} · <strong>${e.event}</strong>${e.via && html` (${e.via})`}${e.by && e.by !== e.user_id ? html` by ${name(e.by)}` : ""}${e.note && html` · ${e.note}`}${e.evidence && html`<details><summary>evidence</summary><pre>${JSON.stringify(JSON.parse(e.evidence), null, 1)}</pre></details>`}</li>`;
-
-  return messagePage(
-    env,
-    200,
-    "Authorship",
-    html`${reviewNav()}
-    ${done && html`<p class="upload-notice upload-notice-ok" role="status">Done: ${done}.</p>`}
-    <h5>Requests</h5>
-    ${items.length ? html`<ol class="mod-list">${items}</ol>` : html`<p>No open requests.</p>`}
-    <form method="get" action="/review/authors" class="d-flex gap-2 mt-4">
-      <input class="form-control" name="target" value="${q}" placeholder="Paper (2025/542 or 2026-11-15/3)" aria-label="Look up a paper">
-      <button class="btn btn-outline-dark">Look up</button>
-    </form>
-    ${lt &&
-    html`<h5 class="mt-3"><a href="/${lt.id}">${lt.id}</a>: ${lt.title}</h5>
-    <ul>${ltLinks.map((l) => html`<li>${name(l.userId)} as ${authorName(lt, l.position)} (${l.via}) ${actForm("remove", { target: lt.id, user: l.userId }, "Remove", `/review/authors?target=${lt.id}`)}</li>`)}</ul>
-    <ul class="small">${ltLog.map(logLine)}</ul>`}
-    <h5 class="mt-4">ORCID records the maintainers verified</h5>
-    ${verified.length
-      ? html`<ul class="small">${verified.map((v) => html`<li><a href="https://orcid.org/${v.orcid}" rel="noopener">${v.orcid}</a> · ${when(v.verified_at)} by ${name(v.verified_by)} ${actForm("unverify", { orcid: v.orcid }, "Unverify", "/review/authors")}</li>`)}</ul>`
-      : html`<p class="small">None.</p>`}
-    <p class="small">${orcids.n} accounts with ORCID, ${orcids.unread} records never read ${actForm("resync", {}, "Re-read ORCID records", "/review/authors")}</p>
-    <h5 class="mt-4">Recent events</h5>
-    <ul class="small">${recent.map(logLine)}</ul>`,
-    NO_STORE,
-  );
+  return page(env, {
+    title: "Authorship",
+    width: "list",
+    ...NO_STORE,
+    body: html`<div class="authors-review">${reviewNav()}
+${pageTitle(
+  "Authorship",
+  html`<form method="get" action="${REVIEW}" class="find-search"><input class="form-control form-control-sm" name="target" value="${q}" placeholder="2025/542" aria-label="Look up a paper"><button class="btn btn-sm btn-outline-dark">Look up</button></form>`,
+)}
+${done && html`<p class="upload-notice upload-notice-ok" role="status">Done: ${done}.</p>`}
+${pills("Authorship", [
+  { href: link({ show: "requests" }), label: "Requests", count: nOpen, current: !lookup && view === "requests" },
+  { href: link({ show: "events" }), label: "Events", current: !lookup && view === "events" },
+  { href: link({ show: "orcid" }), label: "Verified ORCID records", count: nVerified, current: !lookup && view === "orcid" },
+])}
+${body}</div>`,
+  });
 }
 
 /** A request that came from an ORCID check: what the record says, in a line. */
@@ -1501,7 +1588,7 @@ async function reviewAct(env: Env, req: Request, a: Actor): Promise<Response> {
   const field = (k: string) => String(form.get(k) ?? "").trim();
   const note = field("note").slice(0, 500);
   const backRaw = field("back");
-  const back = /^\/review\/authors(\?target=[\w/-]+)?$/.test(backRaw) ? backRaw : "/review/authors";
+  const back = /^\/review\/authors(\?[\w/=&%.-]*)?$/.test(backRaw) ? backRaw : "/review/authors";
   let result = "nothing changed";
   const id = Number(field("id"));
   if (field("action") === "approve" && id) result = (await decide(env, a.user.id, id, "approved", note)) ? "approved" : result;

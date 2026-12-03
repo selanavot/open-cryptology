@@ -841,6 +841,17 @@ a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underli
 .authors-ask { display: grid; gap: .5rem; margin-top: .35rem; max-width: 32rem; }
 .authors-ask .btn { justify-self: start; }
 .authors-claim .acct-main > .btn, .authors-claim .acct-main > form { align-self: flex-start; }
+.authors-facts, .authors-history { list-style: none; padding: 0; margin: .15rem 0 .4rem; color: var(--muted); }
+.authors-facts strong { color: var(--text); }
+.authors-review .mod-actions { margin: .4rem 0 .2rem; }
+.authors-review .mod-act { flex-wrap: wrap; max-width: 100%; }
+.authors-review .mod-note { flex: 0 1 14rem; min-width: 8rem; }
+.authors-review .find-head .btn { white-space: nowrap; }
+.authors-undo { display: inline-block; margin-left: .3rem; }
+.authors-undo > summary { list-style: none; }
+.authors-undo > summary::-webkit-details-marker { display: none; }
+.authors-undo[open] > summary { display: none; }
+.authors-undo[open] { display: block; margin: .3rem 0 0; white-space: normal; }
 .cm-body { font-size: .95rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: break-word; margin: .1rem 0 .15rem; }
 .cm-body .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; white-space: normal; }
 .cm-body-gone { color: var(--muted); font-style: italic; }
