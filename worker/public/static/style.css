@@ -411,9 +411,7 @@ span.authorName { font-style: italic; }
 @media (max-width: 575.98px) { .upload-cta { margin-left: -.5rem; margin-right: -.5rem; padding: .75rem; border-left-width: 4px; } }
 .attribution { overflow-wrap: anywhere; margin-bottom: .5rem; }
 
-/* ---------- message pages */
-.message { max-width: 48rem; padding: .5rem 0; }
-.message h3 { overflow-wrap: anywhere; }
+/* ---------- forms */
 .contact-form { display: grid; gap: 1rem; max-width: 36rem; margin-top: 1.5rem; }
 .contact-form .form-label { font-weight: 500; }
 .page-narrow .contact-form { max-width: none; }
@@ -1106,7 +1104,7 @@ a.cm-sev:hover { text-decoration: underline; }
 /* ---------- shared page pieces (ui.ts): columns from page({ width }), title, pills, rows, pager */
 .page-narrow { max-width: 42rem; margin: 0 auto; }
 .page-list { max-width: 62rem; margin: 0 auto; }
-.page-title { font-size: 1.8rem; font-weight: 650; line-height: 1.25; margin: .25rem 0 .5rem; }
+.page-title { font-size: 1.8rem; font-weight: 650; line-height: 1.25; margin: .25rem 0 .5rem; overflow-wrap: break-word; }
 @media (max-width: 575.98px) { .page-title { font-size: 1.45rem; } }
 .page-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .pills { display: flex; flex-wrap: wrap; gap: .15rem; margin: .6rem 0 0 -.5rem; font-size: .88rem; }
