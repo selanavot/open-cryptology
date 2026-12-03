@@ -7,6 +7,7 @@
 import type { Env } from "./db";
 import { html, type Html } from "./html";
 import { page } from "./layout";
+import { pageTitle } from "./ui";
 
 export interface Level {
   key: string;
@@ -78,13 +79,13 @@ export function severityPage(env: Env): Response {
     description: `How ${env.SITE_NAME} rates the issues readers raise on papers: Critical, High, Medium and Low. Far from final; tell us what you think.`,
     canonical: "https://opencryptology.org/severity",
     cache: "public, max-age=300", // short while the levels are still changing
+    width: "narrow",
     body: severityBody(),
   });
 }
 
 export function severityBody(): Html {
-  return html`<section class="message severity-page">
-  <h3>Severity of issues</h3>
+  return html`${pageTitle("Severity of issues")}
   <p class="severity-draft">A first draft, far from final. <a href="/contact">Tell us</a> what you think.</p>
 
   <p>An Issue’s severity is determined by how it affects the paper’s contribution. In particular, it
@@ -96,6 +97,5 @@ export function severityBody(): Html {
     <p>${l.short} For example:</p>
     <ul>${l.examples.map((e) => html`<li>${e}</li>`)}</ul>
   </div>`,
-  )}
-</section>`;
+  )}`;
 }
