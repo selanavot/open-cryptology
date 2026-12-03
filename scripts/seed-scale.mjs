@@ -153,7 +153,12 @@ for (let i = 0; i < 150000; i++) insVote.run(pick(commentIds), pick(people), rnd
 const edited = hotPosts[1];
 for (let i = 0; i < 400; i++) insRev.run(edited, iso(T0 + i * 60_000), sentence(30));
 db.prepare("UPDATE comments SET edited_at = ? WHERE id = ?").run(iso(T0 + 400 * 60_000), edited);
-for (let i = 0; i < 300; i++) insReport.run(String(pick(commentIds)), pick(people), "snapshot", when());
+const commentText = q("SELECT title, body FROM comments WHERE id = ?");
+for (let i = 0; i < 300; i++) {
+  const id = pick(commentIds);
+  const { title, body } = commentText.get(id);
+  insReport.run(String(id), pick(people), JSON.stringify({ title, body }), when());
+}
 db.exec("COMMIT");
 
 const n = (t) => db.prepare(`SELECT count(*) AS n FROM ${t}`).get().n;
