@@ -11,9 +11,9 @@
 // comments and replies have none. Location and the like are for the text, not fields. Threads from before
 // titles (2026-11) have none, and Issues from before severities have none until edited.
 // An Issue is open or closed (issue_state). Its poster and the paper's verified authors (authors.ts;
-// maintainers too) open and close it, possibly
-// posting it closed already (a problem a later version fixed); nothing else changes it: not new
-// versions, not edits. Each change is an event reply in the Issue's thread (column event, the note
+// maintainers too) open and close it, possibly posting it closed already (a problem a later version
+// fixed); once an author or a maintainer has changed its state, only they change it. Nothing else
+// changes it: not new versions, not edits. Each change is an event reply in the Issue's thread (column event, the note
 // as its body), pinned to the current version, shown as one line ("@alice closed this"); deleting
 // one erases the note but keeps the line. Agreeing or disagreeing is for replies.
 // Every comment has up and down votes; pages show the sum, never who voted.
@@ -264,6 +264,7 @@ const ERRORS = {
   bad_state: [400, 'state is "open" or "closed", and only Issues have one.'],
   not_issue: [400, "Only an Issue has a state."],
   not_poster: [403, "Only the Issue's poster or the paper's verified authors can close or reopen it."],
+  authors_decide: [403, "The paper's authors or a maintainer changed this Issue's state; only they can change it now."],
   unchanged: [409, "That's its status already."],
 } as const;
 
@@ -382,8 +383,9 @@ export async function editComment(
   return null;
 }
 
-/** Close or reopen an Issue (its poster, the paper's verified authors, or a maintainer). The change becomes an event reply under
- *  the Issue, pinned to the current version, with the note (if any) as its text. Returns its id. */
+/** Close or reopen an Issue (its poster, the paper's verified authors, or a maintainer; once an
+ *  author or a maintainer has changed its state, only they can). The change becomes an event reply under the Issue, pinned to
+ *  the current version, with the note (if any) as its text. Returns its id. */
 export async function setIssueState(
   env: Env,
   user: User,
@@ -395,7 +397,14 @@ export async function setIssueState(
   if (c.reply_to != null || c.kind !== "issue") return { error: "not_issue" };
   const st = f.state.trim().toLowerCase();
   if (!ISSUE_STATES.includes(st as IssueState)) return { error: "bad_state" };
-  if (c.owner !== user.id && user.role !== "maintainer" && !(await authorIds(env, c.target)).has(user.id)) return { error: "not_poster" };
+  const authors = await authorIds(env, c.target);
+  const mod = user.role === "maintainer";
+  if (c.owner !== user.id && !mod && !authors.has(user.id)) return { error: "not_poster" };
+  if (!mod && !authors.has(user.id)) {
+    const { results } = await env.DB.prepare("SELECT DISTINCT user_id FROM comments WHERE reply_to = ?1 AND event LIKE 'state:%'").bind(c.id).all<{ user_id: string }>();
+    const people = await publicUsers(env, results.map((r) => r.user_id));
+    if (results.some((r) => authors.has(r.user_id) || people.get(r.user_id)?.role === "maintainer")) return { error: "authors_decide" };
+  }
   const note = cleanBody(f.note ?? "");
   if (note.length > MAX_BODY) return { error: "too_long" };
   if (st === c.issue_state) return { error: "unchanged" };
@@ -609,17 +618,26 @@ const EVENT_TEXT: Record<string, string> = {
 
 /** An Issue's line under its title, in words: "High issue · Open". The severity links to what the
  *  level means; the history page shows it alone. Next to the state is its toggle, hidden: app.js
- *  shows it (and hides the word) to the poster, the paper's authors and maintainers. A click asks first (app.js). */
-function issueLine(severity: string | null, c?: Pick<Row, "issue_state">): Html {
+ *  shows it (and hides the word) to the poster, the paper's authors and maintainers, but not to
+ *  the poster once an author or a maintainer changed the state (data-locked). A click asks first
+ *  (app.js). */
+function issueLine(severity: string | null, c?: Pick<Row, "issue_state">, locked = false): Html {
   const l = severityLevel(severity);
   const sev = l
     ? html`<a class="cm-sev-word cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${l.label} issue</a>`
     : html`<span class="cm-sev-word">${KIND_LABEL.issue}</span>`;
   if (!c) return html`<div class="cm-issue-line">${sev}</div>`;
   const st = c.issue_state === "closed" ? "closed" : "open";
-  return html`<div class="cm-issue-line">${sev}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}" data-st="state">${STATE_LABEL[st]}</span><span class="cm-st-ctl" data-ctl="poster" hidden><span class="cm-seg cm-st-seg" role="group" aria-label="State">${ISSUE_STATES.map(
+  return html`<div class="cm-issue-line">${sev}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}" data-st="state">${STATE_LABEL[st]}</span><span class="cm-st-ctl" data-ctl="poster"${locked ? " data-locked" : ""} hidden><span class="cm-seg cm-st-seg" role="group" aria-label="State">${ISSUE_STATES.map(
     (x) => html`<button type="button" class="cm-st-${x}" data-status="state" data-to="${x}" aria-pressed="${x === st ? "true" : "false"}">${STATE_LABEL[x]}</button>`,
   )}</span></span></div>`;
+}
+
+/** Whether an author or a maintainer has changed this Issue's state (then only they can). */
+function lockedForPoster(t: Thread, c: Row): boolean {
+  return t.rows.some(
+    (x) => x.reply_to === c.id && x.event?.startsWith("state:") && (t.authors?.has(x.user_id) || t.people.get(x.user_id)?.role === "maintainer"),
+  );
 }
 
 /** A post's title: the header line says who, the title what (an Issue's line under it).
@@ -802,7 +820,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
   ${gutter}
   <div class="cm-content">
     <div class="cm-head">${live ? html`<a class="cm-name" href="/u/${live.id}">${live.displayName}</a>${flairs(t, live)}` : html`<span class="cm-name cm-name-gone">deleted user</span>`}<span class="cm-dot">·</span>${time}${c.edited_at && !deleted ? html`<span class="cm-dot">·</span><a class="cm-edited" href="/comments/${c.id}/history" rel="nofollow" title="${day(c.edited_at)}: see earlier versions">edited</a>` : ""}${versionNote(t, c, parent)}</div>
-    ${deleted ? html`<div class="cm-body cm-body-gone">Comment deleted</div>` : html`${post && c.title ? postTitle(c.title) : ""}${issue ? issueLine(c.severity, c) : ""}<div class="cm-body tex">${bodyHtml(c.body, t)}</div>
+    ${deleted ? html`<div class="cm-body cm-body-gone">Comment deleted</div>` : html`${post && c.title ? postTitle(c.title) : ""}${issue ? issueLine(c.severity, c, lockedForPoster(t, c)) : ""}<div class="cm-body tex">${bodyHtml(c.body, t)}</div>
     ${actions()}`}
     ${inner}${more?.get(c.id) ? html`<a class="cm-more" href="/${t.target}?thread=${c.id}#comment-${c.id}">${more.get(c.id)} more ${more.get(c.id) === 1 ? "reply" : "replies"}</a>` : ""}
   </div>
@@ -833,6 +851,7 @@ const PAGE_ERRORS: Record<string, string> = {
   bad_state: "Couldn’t do that. Try again.",
   not_issue: "Couldn’t do that. Try again.",
   not_poster: "You can’t do that.",
+  authors_decide: "The authors or a maintainer changed this; only they can change it now.",
   unchanged: "Nothing changed.",
 };
 
