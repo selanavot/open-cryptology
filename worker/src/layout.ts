@@ -2,6 +2,7 @@ import { TURNSTILE_JS, turnstileOn } from "./turnstile";
 import type { Env } from "./db";
 import { html, raw, type Html, type Val } from "./html";
 import { loginDialog } from "./login";
+import { pageTitle } from "./ui";
 
 const KATEX = "https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.1";
 const KATEX_SRI = {
@@ -236,7 +237,8 @@ export function messagePage(
     status,
     cache: status >= 500 ? "no-store" : "public, max-age=60",
     noindex: status >= 400,
-    body: html`<section class="message"><h3>${title}</h3>${body}</section>`,
+    width: "narrow",
+    body: html`${pageTitle(title)}${body}`,
     ...extra,
   });
 }
