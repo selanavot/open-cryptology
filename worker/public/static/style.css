@@ -416,6 +416,7 @@ span.authorName { font-style: italic; }
 .message h3 { overflow-wrap: anywhere; }
 .contact-form { display: grid; gap: 1rem; max-width: 36rem; margin-top: 1.5rem; }
 .contact-form .form-label { font-weight: 500; }
+.page-narrow .contact-form { max-width: none; }
 
 /* Home: the letter is the main column; search + papers missing a PDF sit on the right. */
 .home-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; padding: .5rem 1rem; }
@@ -428,8 +429,6 @@ span.authorName { font-style: italic; }
 .home-letter { max-width: 42rem; font-size: 1.05rem; line-height: 1.65; }
 .home-letter p { margin: 0 0 1rem; }
 .home-letter strong { font-weight: 600; }
-.contact-page { max-width: 36rem; }
-.contact-page .contact-form { margin-top: 1rem; }
 .home-side .eprintCardHeader { margin: 0; padding: .5rem; }
 .home-side .eprintCardHeader h3 { font-size: 1.25rem; }
 .home-side .eprintCardContent { padding: .5rem 0 0; }
