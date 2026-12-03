@@ -5,6 +5,7 @@
 #   - .dev.vars copied from the main checkout (a copy, so edits stay in the worktree);
 #   - the main checkout's local D1/R2/KV state (worker/.wrangler/state) instead of an empty one.
 #     DEV_STATE=copy uses a private copy instead, for tests that write (uploads set pdf_key).
+#   - the local D1 brought up to db/schema.sql first (scripts/dev-migrate.mjs).
 # Extra arguments go to wrangler dev (e.g. --port 8788).
 # LOCAL_DEV=1 tells the Worker it runs locally: wrangler dev hands it the production host (the
 # routes in wrangler.jsonc), so the host alone can't tell (index.ts keeps local runs on http).
@@ -31,4 +32,5 @@ if [ "$main" != "$root" ]; then
     echo "dev: using the main checkout's local state ($state); DEV_STATE=copy for a private copy" >&2
   fi
 fi
+node "$root/scripts/dev-migrate.mjs" "${persist[1]:-$root/worker/.wrangler/state}" || true
 exec npx --no-install wrangler dev --var LOCAL_DEV:1 ${persist[@]+"${persist[@]}"} "$@"
