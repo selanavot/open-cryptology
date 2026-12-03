@@ -1101,3 +1101,8 @@ ol.rows > li { display: flex; gap: .25rem 1.5rem; justify-content: space-between
 .row-meta { flex: none; font-size: .82rem; color: var(--muted); white-space: nowrap; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1rem 0 .4rem; font-size: .9rem; }
 .pager-at { color: var(--muted); font-size: .82rem; }
+
+/* ---------- maintainers' upload review (review.ts) */
+.review-decide { display: flex; gap: .4rem; margin-top: .3rem; }
+.row-meta .review-decide { justify-content: flex-end; }
+.review-checks { white-space: pre-wrap; word-break: break-all; font-size: .8rem; margin: .3rem 0 0; }

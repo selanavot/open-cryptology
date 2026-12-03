@@ -3,13 +3,13 @@ import { publishUpload } from "./publish";
 import { resavedBy } from "./verify";
 import { coverageChanged } from "./years";
 import { html } from "./html";
-import { reviewNav } from "./ui";
-import { messagePage } from "./layout";
+import { pageTitle, pager, reviewNav, row, rows } from "./ui";
+import { hasTex, messagePage, page } from "./layout";
 import { isAuthFailure, redirect303, requireUser } from "./auth";
 import { openReportCount } from "./moderation";
 
 // Maintainer review of uploads that couldn't be verified automatically.
-// /review lists every pending upload (newest first); /review/<uploadId> shows one. Pending uploads
+// /review lists pending uploads (newest first, in pages); /review/<uploadId> shows one. Pending uploads
 // trigger a (throttled) summary email linking to /review (quarantine.ts). Only maintainers get in:
 // accounts logged in with a GitHub id listed in MAINTAINER_GITHUB_IDS (auth.ts). Logged-out
 // visitors are sent to log in first. Approve / Reject are same-origin POSTs, so link scanners in
@@ -21,6 +21,7 @@ interface UploadRow {
   r2_key: string;
   sha256: string;
   size: number;
+  uploader: string | null;
   created_at: string;
   status: string;
   checks: string | null;
@@ -53,53 +54,68 @@ function checkSummary(checks: string | null): string {
 
 const NO_STORE = { cache: "no-store", noindex: true } as const;
 
-/** All pending uploads, newest first, with links to review each one. */
+const PER_PAGE = 50;
+const when = (iso: string): string => `${iso.slice(0, 16).replace("T", " ")} UTC`;
+const mb = (size: number): string => `${(size / 1e6).toFixed(1)} MB`;
+const via = (uploader: string | null): string => (uploader === "api" ? "agent" : "web form");
+
+/** Approve / Reject buttons for one pending upload. */
+const decide = (id: string) =>
+  html`<form method="post" action="/review/${id}" class="review-decide">
+  <button class="btn btn-outline-dark btn-sm" name="action" value="approve">Approve</button>
+  <button class="btn btn-outline-dark btn-sm" name="action" value="reject">Reject</button>
+</form>`;
+
+/** Pending uploads, newest first, PER_PAGE at a time. */
 async function reviewIndex(env: Env, url: URL): Promise<Response> {
-  const r = await env.DB.prepare(
-    `SELECT u.id, u.paper_id, u.size, u.created_at, u.checks, u.uploader, p.title, (p.pdf_key IS NOT NULL) AS has_pdf
-       FROM uploads u LEFT JOIN papers p ON p.id = u.paper_id
-      WHERE u.status = 'pending' ORDER BY u.created_at DESC LIMIT 500`,
-  ).all<{ id: string; paper_id: string; size: number; created_at: string; checks: string | null; uploader: string | null; title: string | null; has_pdf: number }>();
-  const rows = r.results ?? [];
+  const pg = Math.max(1, Math.floor(Number(url.searchParams.get("page")) || 1));
+  const [total, r, reports] = await Promise.all([
+    env.DB.prepare("SELECT count(*) AS n FROM uploads WHERE status = 'pending'").first<number>("n"),
+    env.DB.prepare(
+      `SELECT u.id, u.paper_id, u.size, u.created_at, u.checks, u.uploader, p.title, (p.pdf_key IS NOT NULL) AS has_pdf
+         FROM uploads u LEFT JOIN papers p ON p.id = u.paper_id
+        WHERE u.status = 'pending' ORDER BY u.created_at DESC, u.id LIMIT ?1 OFFSET ?2`,
+    ).bind(PER_PAGE, (pg - 1) * PER_PAGE)
+      .all<{ id: string; paper_id: string; size: number; created_at: string; checks: string | null; uploader: string | null; title: string | null; has_pdf: number }>(),
+    openReportCount(env),
+  ]);
+  const ups = r.results ?? [];
+  const pages = Math.max(1, Math.ceil((total ?? 0) / PER_PAGE));
+  const link = (n: number) => (n > 1 ? `/review?page=${n}` : "/review");
   const done = url.searchParams.get("done");
   const action = url.searchParams.get("action");
-  const reports = await openReportCount(env);
-  return messagePage(
-    env,
-    200,
-    "Uploads waiting for review",
-    html`${reviewNav(reports)}
-    ${done && /^\d{4}\/\d+$/.test(done) && (action === "approved" || action === "rejected")
-      ? html`<p class="upload-notice upload-notice-ok" role="status">Upload for <a href="/${done}">${done}</a> ${action}.</p>`
-      : ""}
-    <p>${rows.length === 0 ? "Nothing is waiting for review." : `${rows.length}${rows.length === 500 ? "+" : ""} pending, newest first.`}</p>
-    <ol class="review-list">
-      ${rows.map(
-        (u) => html`<li style="margin-bottom:1em">
-        <a href="/review/${u.id}"><strong>${u.paper_id}</strong></a> ${u.title ?? "(paper not in the mirror)"}
-        ${u.has_pdf ? html`<strong>(paper already has a PDF now)</strong>` : ""}<br>
-        <span class="small">${u.created_at.slice(0, 16).replace("T", " ")} UTC · ${(u.size / 1e6).toFixed(1)} MB ·
-        ${u.uploader === "api" ? "agent API" : "web form"} · ${checkSummary(u.checks)}</span><br>
-        <span class="small"><a href="/review/${u.id}">Review</a> · <a href="/review/${u.id}/file" target="_blank" rel="noopener">PDF ↗</a> ·
-        <a href="/${u.paper_id}" target="_blank" rel="noopener">paper page ↗</a> ·
-        <a href="${env.ORIGIN_BASE}/${u.paper_id}" target="_blank" rel="noopener">ePrint ↗</a></span>
-        <form method="post" action="/review/${u.id}" style="display:inline">
-          <input type="hidden" name="back" value="list">
-          <button class="btn btn-sm btn-outline-dark" name="action" value="approve">Approve</button>
-          <button class="btn btn-sm btn-outline-dark" name="action" value="reject">Reject</button>
-        </form>
-      </li>`,
-      )}
-    </ol>
-    <h4 class="mt-4">Remove an original manuscript</h4>
-    <p class="small text-muted">Hides it and deletes its content; the id is never reused.</p>
-    <form method="post" action="/manuscripts/remove" class="d-flex gap-2" id="ms-remove">
-      <input class="form-control" name="id" placeholder="2026-11-15/3 or its link" required aria-label="Original manuscript to remove">
-      <button class="btn btn-outline-dark">Remove</button>
-    </form>
-    <label class="acct-check mt-2"><input type="checkbox" name="revoke" value="yes" form="ms-remove"> Also disconnect the uploader’s agents (if an agent posted it)</label>`,
-    NO_STORE,
-  );
+  return page(env, {
+    title: "Uploads",
+    status: 200,
+    ...NO_STORE,
+    width: "list",
+    katex: hasTex(...ups.map((u) => u.title)),
+    body: html`${reviewNav(reports)}
+${pageTitle("Uploads")}
+${done && /^\d{4}\/\d+$/.test(done) && (action === "approved" || action === "rejected")
+  ? html`<p class="upload-notice upload-notice-ok" role="status">Upload for <a href="/${done}">${done}</a> ${action}.</p>`
+  : ""}
+<p class="small text-muted">${total ? `${total} pending, newest first` : "Nothing is waiting for review."}</p>
+${ups.length > 0 &&
+rows(
+  ups.map((u) =>
+    row(
+      html`<a class="result-title tex" href="/review/${u.id}">${u.title ?? u.paper_id}</a>${u.has_pdf ? html` <span class="small text-muted">· has a PDF now</span>` : ""}`,
+      html`${checkSummary(u.checks)} · <a href="/review/${u.id}/file" target="_blank" rel="noopener">PDF ↗</a> · <a href="${env.ORIGIN_BASE}/${u.paper_id}" target="_blank" rel="noopener">ePrint ↗</a>`,
+      html`<div><a class="paperlink" href="/${u.paper_id}">${u.paper_id}</a> · ${u.created_at.slice(0, 10)} · ${mb(u.size)} · ${via(u.uploader)}</div>${decide(u.id)}`,
+    ),
+  ),
+)}
+${pager({ prev: pg > 1 ? link(pg - 1) : null, next: pg < pages ? link(pg + 1) : null, at: { page: pg, pages }, label: "Uploads pages" })}
+<details class="review-more mt-4">
+  <summary class="small">Remove an original manuscript</summary>
+  <form method="post" action="/manuscripts/remove" class="d-flex gap-2 mt-2" id="ms-remove">
+    <input class="form-control form-control-sm" name="id" placeholder="2026-11-15/3 or its link" required aria-label="Original manuscript to remove">
+    <button class="btn btn-outline-dark btn-sm">Remove</button>
+  </form>
+  <label class="acct-check mt-2"><input type="checkbox" name="revoke" value="yes" form="ms-remove"> Also disconnect the uploader’s agents</label>
+</details>`,
+  });
 }
 
 export async function handleReview(req: Request, env: Env, url: URL): Promise<Response> {
@@ -116,11 +132,9 @@ export async function handleReview(req: Request, env: Env, url: URL): Promise<Re
   const m = REVIEW_RE.exec(url.pathname)!;
   const uploadId = m[1];
   const form = isPost ? await req.formData() : null;
-  /** Approve/reject from the list page: go back to it. */
-  const backToList = (paperId: string, action: string) =>
-    form?.get("back") === "list"
-      ? new Response(null, { status: 303, headers: { location: `/review?done=${encodeURIComponent(paperId)}&action=${action}`, "cache-control": "no-store" } })
-      : null;
+  /** After approving or rejecting: back to the list, which says what was done. */
+  const done = (paperId: string, action: string) =>
+    new Response(null, { status: 303, headers: { location: `/review?done=${encodeURIComponent(paperId)}&action=${action}`, "cache-control": "no-store" } });
 
   const up = await env.DB.prepare("SELECT * FROM uploads WHERE id = ?1").bind(uploadId).first<UploadRow>();
   if (!up) return messagePage(env, 404, "Upload not found", html`<p>No such upload.</p>`, { cache: "no-store", noindex: true });
@@ -154,36 +168,31 @@ export async function handleReview(req: Request, env: Env, url: URL): Promise<Re
         ).bind(up.id, p.id, up.sha256).run();
       await env.PDFS.delete(up.r2_key);
       await coverageChanged(url.origin, p.id);
-      return backToList(p.id, "approved") ?? messagePage(env, 200, "Approved", html`<p>The PDF for <a href="/${p.id}">${p.id}</a> is now live.</p><p><a href="/review">All pending uploads</a></p>`, { cache: "no-store", noindex: true });
+      return done(p.id, "approved");
     }
     if (action === "reject") {
       await env.PDFS.delete(up.r2_key);
       await env.DB.prepare("UPDATE uploads SET status = 'rejected' WHERE id = ?1").bind(up.id).run();
       await coverageChanged(url.origin, p.id);
-      return backToList(p.id, "rejected") ?? messagePage(env, 200, "Rejected", html`<p>The upload for <a href="/${p.id}">${p.id}</a> was deleted.</p><p><a href="/review">All pending uploads</a></p>`, { cache: "no-store", noindex: true });
+      return done(p.id, "rejected");
     }
     return messagePage(env, 400, "Unknown action", html`<p>Choose approve or reject.</p>`, { cache: "no-store", noindex: true });
   }
 
   const authors = parseAuthors(p.authors);
-  const fileHref = `/review/${up.id}/file`;
-  return messagePage(
-    env,
-    200,
-    `Review upload for ${p.id}`,
-    html`<p><strong>${p.title}</strong><br>${authors.join(", ")}</p>
-    <p class="small">Uploaded ${up.created_at.slice(0, 16).replace("T", " ")} UTC · ${(up.size / 1e6).toFixed(1)} MB · status <strong>${up.status}</strong><br>
-    Automatic check: ${checkSummary(up.checks)} <code>${up.checks ?? ""}</code></p>
-    <p><a class="btn btn-outline-dark" href="${fileHref}" target="_blank" rel="noopener">Open the uploaded PDF ↗</a>
-    <a class="btn btn-outline-dark" href="/${p.id}" target="_blank" rel="noopener">Paper page ↗</a>
-    <a class="btn btn-outline-dark" href="${env.ORIGIN_BASE}/${p.id}" target="_blank" rel="noopener">ePrint page ↗</a></p>
-    ${up.status === "pending"
-      ? html`<form method="post" action="/review/${up.id}" class="d-flex gap-2">
-      <button class="btn btn-outline-dark" name="action" value="approve">Approve: publish it</button>
-      <button class="btn btn-outline-dark" name="action" value="reject">Reject: delete it</button>
-    </form>`
-      : html`<p>This upload was already ${up.status}.</p>`}
-    <p class="small"><a href="/review">All pending uploads</a></p>`,
-    { cache: "no-store", noindex: true },
-  );
+  return page(env, {
+    title: `Upload for ${p.id}`,
+    status: 200,
+    ...NO_STORE,
+    width: "narrow",
+    katex: hasTex(p.title),
+    body: html`${reviewNav(await openReportCount(env))}
+${pageTitle(html`Upload for <a href="/${p.id}">${p.id}</a>`)}
+<div class="mb-2"><div class="result-title tex">${p.title}</div>${authors.length ? html`<div class="row-sub">${authors.join(", ")}</div>` : ""}</div>
+<p class="small text-muted mb-1">${when(up.created_at)} · ${mb(up.size)} · ${via(up.uploader)}${up.status !== "pending" ? ` · ${up.status}` : p.pdf_key ? " · paper has a PDF now" : ""}</p>
+<p class="small mb-1">${checkSummary(up.checks)}</p>
+${up.checks ? html`<details class="small mb-2"><summary class="text-muted">Check report</summary><pre class="review-checks">${up.checks}</pre></details>` : ""}
+<p class="small"><a href="/review/${up.id}/file" target="_blank" rel="noopener">Uploaded PDF ↗</a> · <a href="${env.ORIGIN_BASE}/${p.id}" target="_blank" rel="noopener">ePrint ↗</a></p>
+${up.status === "pending" ? decide(up.id) : ""}`,
+  });
 }
