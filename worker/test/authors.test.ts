@@ -679,3 +679,45 @@ test("a person unlinks a paper from their page of papers, with or without ORCID"
   await t.form("/authors/find", { action: "remove", paper: "2024/100" }, bob);
   assert.ok(links(t).find((l) => l.target === "2024/100" && l.user_id === bob.id)!.removed_at);
 });
+
+test("a profile's lists come 20 at a time, in papersOf's order, each paging on its own", async () => {
+  const t = await setup();
+  const me = await t.person({ name: "Pat Paged" });
+  // 41 links: ePrint papers across years and numbers (2 vs 10 sorts by number), and manuscripts,
+  // which come before their year's papers, newest day first, then by that day's number.
+  const ids = [
+    ...Array.from({ length: 36 }, (_, i) => `${2020 + (i % 4)}/${i * 7 + 2}`),
+    "2023-03-01/2", "2023-03-01/10", "2023-11-30/1", "2021-01-05/1", "2022-06-01/3",
+  ];
+  for (const [i, id] of ids.entries()) {
+    if (id.includes("-")) {
+      t.d1.run("INSERT INTO manuscripts (id, day, num, uploader_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)", id, id.slice(0, 10), Number(id.split("/")[1]), me.id, `${id.slice(0, 10)}T00:00:${String(i).padStart(2, "0")}Z`);
+      t.d1.run("INSERT INTO manuscript_versions (manuscript_id, v, title, authors, abstract, format, sha256, size, created_at) VALUES (?1, 1, ?2, '[\"Pat Paged\"]', '', 'md', '', 0, '2026-01-01')", id, `Manuscript ${id}`);
+    } else t.paper(id, ["Pat Paged"]);
+    t.d1.run("INSERT INTO paper_authors (target, user_id, position, via, created_at) VALUES (?1, ?2, 0, 'maintainer', '2026-01-01')", id, me.id);
+  }
+  // A second, linked account's duplicate link counts once.
+  const other = await t.person();
+  t.d1.run("UPDATE users SET merged_into = ?1 WHERE id = ?2", me.id, other.id);
+  t.d1.run("INSERT INTO paper_authors (target, user_id, position, via, created_at) VALUES ('2020/2', ?1, 0, 'maintainer', '2026-01-01')", other.id);
+
+  const { papersOf } = await import("../src/authors");
+  const expected = (await papersOf(t.env, me.id)).map((p) => p.target);
+  assert.equal(expected.length, ids.length);
+  const seen: string[] = [];
+  for (const a of [1, 2, 3]) {
+    const page = await t.text(`/u/${me.id}${a > 1 ? `?a=${a}` : ""}`);
+    const authored = page.slice(page.indexOf('id="authored"'), page.indexOf("</section>", page.indexOf('id="authored"')));
+    seen.push(...[...authored.matchAll(/class="profile-paper-id">([^<]+)</g)].map((m) => m[1]));
+    assert.match(authored, /Author of <span class="profile-count">41<\/span>/);
+    assert.match(authored, new RegExp(`<span class="pager-at">${a} of 3</span>`));
+  }
+  assert.deepEqual(seen, expected);
+
+  // Uploads page by themselves, keeping the other list's page.
+  const p2 = await t.text(`/u/${me.id}?a=2`);
+  assert.match(p2, /Original manuscripts uploaded <span class="profile-count">5<\/span>/);
+  assert.doesNotMatch(p2.slice(p2.indexOf('id="uploads"')), /class="pager"/);
+  assert.match(p2, new RegExp(`href="/u/${me.id}\\?a=3#authored" rel="next"`));
+  assert.match(p2, new RegExp(`href="/u/${me.id}#authored" rel="prev"`));
+});
