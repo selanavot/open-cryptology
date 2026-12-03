@@ -1101,3 +1101,10 @@ ol.rows > li { display: flex; gap: .25rem 1.5rem; justify-content: space-between
 .row-meta { flex: none; font-size: .82rem; color: var(--muted); white-space: nowrap; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1rem 0 .4rem; font-size: .9rem; }
 .pager-at { color: var(--muted); font-size: .82rem; }
+/* A form that opens inside an .acct-card row, a row's buttons on the right, and a card's own heading
+   (the bots on /account/bots). */
+.card-form { display: grid; gap: .6rem; max-width: 30rem; margin: .6rem 0 .25rem; }
+.card-form label { display: grid; gap: .2rem; font-size: .85rem; font-weight: 600; }
+.card-form .btn { justify-self: start; }
+.card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; margin: 0; flex: none; }
+.acct-main > .acct-h { margin: 0; }
