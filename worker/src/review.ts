@@ -11,7 +11,7 @@ import { openReportCount } from "./moderation";
 // Maintainer review of uploads that couldn't be verified automatically.
 // /review lists pending uploads (newest first, in pages); /review/<uploadId> shows one. Pending uploads
 // trigger a (throttled) summary email linking to /review (quarantine.ts). Only maintainers get in:
-// accounts logged in with a GitHub id listed in MAINTAINER_GITHUB_IDS (auth.ts). Logged-out
+// accounts whose id is listed in MAINTAINER_ACCOUNT_IDS (auth.ts). Logged-out
 // visitors are sent to log in first. Approve / Reject are same-origin POSTs, so link scanners in
 // email clients can't trigger them.
 

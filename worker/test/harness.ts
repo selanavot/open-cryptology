@@ -132,7 +132,7 @@ export class FakeR2 {
 }
 
 export const ORIGIN = "https://opencryptology.test";
-export const MAINTAINER_GITHUB_ID = "4242";
+export const MAINTAINER_ID = "maintainer42";
 
 export interface Who {
   id: string;
@@ -156,7 +156,7 @@ export async function testWorker(over: Partial<Env> = {}) {
     SPONSOR_URL: "https://github.com/sponsors/example",
     ISSUES_URL: "https://github.com/example/open-cryptology/issues",
     ORIGIN_BASE: "https://eprint.iacr.org",
-    MAINTAINER_GITHUB_IDS: MAINTAINER_GITHUB_ID,
+    MAINTAINER_ACCOUNT_IDS: MAINTAINER_ID,
     REQUIRE_ACCESS: "0",
     CONTACT_TO: "maintainer@example.test",
     CONTACT_FROM: "contact@example.test",
@@ -194,9 +194,9 @@ export async function testWorker(over: Partial<Env> = {}) {
     return `__Host-oc_session=${tok}`;
   }
 
-  /** A signed-in person; `orcid` adds an ORCID sign-in, `maintainer` a maintainer GitHub sign-in. */
+  /** A signed-in person; `orcid` adds an ORCID sign-in; `maintainer` makes it the maintainer account. */
   async function person(o: { name?: string; orcid?: string; maintainer?: boolean } = {}): Promise<Who> {
-    const id = nextId("u");
+    const id = o.maintainer ? MAINTAINER_ID : nextId("u");
     d1.run("INSERT INTO users (id, created_at) VALUES (?1, ?2)", id, now());
     const ident = (provider: string, pid: string, url: string) =>
       d1.run(
@@ -204,8 +204,7 @@ export async function testWorker(over: Partial<Env> = {}) {
         provider, pid, id, url, o.name ?? `Person ${id}`, now(),
       );
     if (o.orcid) ident("orcid", o.orcid, `https://orcid.org/${o.orcid}`);
-    if (o.maintainer) ident("github", MAINTAINER_GITHUB_ID, "https://github.com/maint");
-    if (!o.orcid && !o.maintainer) ident("google", `g-${id}`, "");
+    if (!o.orcid) ident("google", `g-${id}`, "");
     return { id, cookie: await session(id) };
   }
 

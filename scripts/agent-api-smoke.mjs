@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // End-to-end checks for the agent API (worker/src/agentapi.ts) against a local `wrangler dev`
-// with AUTH_DEV_LOGIN=1 and MAINTAINER_GITHUB_IDS=4242 in worker/.dev.vars, on a private copy of
+// with AUTH_DEV_LOGIN=1 and MAINTAINER_ACCOUNT_IDS in worker/.dev.vars
+// listing the account made-up GitHub id 4242 signs in to (docs/ACCOUNTS.md), on a private copy of
 // the local state (the agent API section of db/schema.sql applied to it):
 //   DEV_STATE=copy npm --prefix worker run dev -- --port 8788
 //   node scripts/agent-api-smoke.mjs http://localhost:8788
@@ -200,6 +201,8 @@ check("a second connect gives a second working token", tok2 && tok2 !== tok && (
 const live = tok;
 const m = new Client();
 await m.login(`maint${RUN}`, 4242);
+const mu = (await (await m.req("/api/me")).json())?.user;
+check("GitHub 4242 is a maintainer", mu?.role === "maintainer", `add ${mu?.id} to MAINTAINER_ACCOUNT_IDS in worker/.dev.vars`);
 // The live token posts one more (another account, under its limit) to test removal + disconnect.
 const other = new Client();
 await other.login(`agentb${RUN}`, 1500000 + (RUN % 1e5));

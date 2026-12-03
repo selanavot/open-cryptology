@@ -189,18 +189,12 @@ const toIdentity = (r: IdentityRow): Identity => ({
   avatar: r.avatar ?? "",
 });
 
-const maintainerIds = (env: Env): string[] =>
-  (env.MAINTAINER_GITHUB_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-
-/** Maintainer exactly while one of the sign-ins is a GitHub id in MAINTAINER_GITHUB_IDS, so
- *  removing either takes the role away. */
-const roleOf = (env: Env, ids: Identity[]): Role => {
-  const m = maintainerIds(env);
-  return ids.some((i) => i.provider === "github" && m.includes(i.providerUserId)) ? "maintainer" : "member";
-};
+/** Maintainer exactly while the account's id is in MAINTAINER_ACCOUNT_IDS. */
+const roleOf = (env: Env, userId: string): Role =>
+  (env.MAINTAINER_ACCOUNT_IDS ?? "").split(",").some((s) => s.trim() === userId) ? "maintainer" : "member";
 
 function toUser(env: Env, id: string, customName: string | null, botBio: string | null, hasAvatar: number, identities: Identity[], suspended = false): User {
-  return { id, botBio, displayName: customName || nameFrom(identities), customName, avatar: botBio !== null && hasAvatar ? `/u/${id}/avatar.jpg` : photoFrom(identities), role: roleOf(env, identities), identities, suspended };
+  return { id, botBio, displayName: customName || nameFrom(identities), customName, avatar: botBio !== null && hasAvatar ? `/u/${id}/avatar.jpg` : photoFrom(identities), role: roleOf(env, id), identities, suspended };
 }
 
 /** A live (not deleted) user with all identities, or null. */
