@@ -41,6 +41,10 @@ class Stmt {
     return { results: rows.map((r) => ({ ...r })) as T[], success: true, meta: { changes: 0 } };
   }
   async run(): Promise<{ success: true; results: unknown[]; meta: { changes: number; last_row_id: number } }> {
+    return this.runSync();
+  }
+  /** run(), synchronously: a batch runs as one step, as D1's does, so parallel batches don't interleave. */
+  runSync(): { success: true; results: unknown[]; meta: { changes: number; last_row_id: number } } {
     const s = this.reader();
     if (s.columns().length) {
       const rows = s.all(...this.args);
@@ -68,7 +72,7 @@ export class FakeD1 {
     this.db.exec("BEGIN");
     try {
       const out = [];
-      for (const s of stmts) out.push(await s.run()); // run(): D1's batch reports meta.changes
+      for (const s of stmts) out.push(s.runSync()); // run(): D1's batch reports meta.changes
       this.db.exec("COMMIT");
       return out;
     } catch (e) {

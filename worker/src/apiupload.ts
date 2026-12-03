@@ -1,5 +1,5 @@
-import { canonicalId, confirmCurrent, eprintSize, getPaper, knownCopy, parseAuthors, STALE_AFTER_UPLOAD, type Env } from "./db";
-import { paperVersionEvent } from "./events";
+import { canonicalId, confirmCurrent, eprintSize, getPaper, knownCopy, parseAuthors, type Env } from "./db";
+import { publishUpload } from "./publish";
 import { coverageChanged } from "./years";
 import { pendingDuplicate, queueForReview } from "./quarantine";
 import { activeContentScan, API_LIMITS, ipHash, overLimit, reviewQueueFull, scanPdf } from "./uploadguard";
@@ -116,28 +116,16 @@ export async function apiUpload(env: Env, req: Request, url: URL, year: number, 
     return j(202, { status: "queued_for_review", id, sha256: sha, size: buf.byteLength, check: report, message: queuedMsg(false) });
   }
 
-  const now = new Date().toISOString();
-  const stamp = now.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-  const key = `pdf/${id}/upload-${stamp}.pdf`;
-  await env.PDFS.put(key, buf, {
-    httpMetadata: { contentType: "application/pdf" },
-    customMetadata: { paper_id: id, sha256: sha, source: "upload-api" },
+  // Null: a parallel upload of this same file won; it's live too.
+  await publishUpload(env, {
+    paperId: id, body: buf, sha, size: buf.byteLength, source: "upload-api",
+    also: (v) => [
+      env.DB.prepare(
+        `INSERT INTO uploads (id, paper_id, r2_key, sha256, size, uploader, created_at, status, checks, ip_hash)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'api', ?6, 'accepted', ?7, ?8)`,
+      ).bind(crypto.randomUUID(), id, v.key, sha, buf.byteLength, v.at, JSON.stringify(report), ip),
+    ],
   });
-  await env.DB.batch([
-    env.DB.prepare(
-      `UPDATE papers SET pdf_key = ?1, pdf_sha256 = ?2, pdf_size = ?3, pdf_source = 'upload',
-         pdf_source_date = ?4, pdf_maybe_stale = ${STALE_AFTER_UPLOAD} WHERE id = ?5`,
-    ).bind(key, sha, buf.byteLength, now, id),
-    env.DB.prepare(
-      `INSERT INTO uploads (id, paper_id, r2_key, sha256, size, uploader, created_at, status, checks, ip_hash)
-       VALUES (?1, ?2, ?3, ?4, ?5, 'api', ?6, 'accepted', ?7, ?8)`,
-    ).bind(crypto.randomUUID(), id, key, sha, buf.byteLength, now, JSON.stringify(report), ip),
-    env.DB.prepare(
-      `INSERT OR IGNORE INTO versions (paper_id, stamp, r2_key, sha256, size, source, source_url, captured_at, added_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, 'upload', NULL, ?6, ?6)`,
-    ).bind(id, stamp, key, sha, buf.byteLength, now),
-    paperVersionEvent(env, id, stamp, now),
-  ]);
   await coverageChanged(url.origin, id);
   // Same rule as STALE_AFTER_UPLOAD: the paper stays outdated when ePrint's known current PDF has
   // another size. Say so, so the uploader isn't left thinking the flag is our bug.

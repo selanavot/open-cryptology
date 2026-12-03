@@ -1,9 +1,9 @@
 import { pendingDuplicate, queueForReview } from "./quarantine";
-import { paperVersionEvent } from "./events";
+import { publishUpload } from "./publish";
 import { activeContentScan, ipHash, overLimit, scanPdf } from "./uploadguard";
 import { verifyPdf } from "./verify";
 import { turnstileOk, turnstileWidget } from "./turnstile";
-import { canonicalId, confirmCurrent, eprintSize, getPaper, getSources, getVersion, getVersions, knownCopy, parseAuthors, STALE_AFTER_UPLOAD, type Env, type Paper } from "./db";
+import { canonicalId, confirmCurrent, eprintSize, getPaper, getSources, getVersion, getVersions, knownCopy, parseAuthors, type Env, type Paper } from "./db";
 import { coverageChanged } from "./years";
 import { versionJson, versionsList } from "./versions";
 import { html, safeUrl, type Html } from "./html";
@@ -493,31 +493,18 @@ export async function handleUpload(
   const report = await verifyPdf(buf, p.title, parseAuthors(p.authors));
   if (rawActive && !report.active) report.active = rawActive;
   if (report.active) report.ok = false;
-  const now = new Date().toISOString();
   const uploadId = crypto.randomUUID();
   if (report.ok) {
-    // Published immediately, under a per-upload key (never overwrites an earlier copy).
-    const stamp = now.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-    const key = `pdf/${id}/upload-${stamp}.pdf`;
-    await env.PDFS.put(key, buf, {
-      httpMetadata: { contentType: "application/pdf" },
-      customMetadata: { paper_id: id, sha256: sha, source: "upload" },
+    // Published immediately (publish.ts). Null: a parallel upload of this same file won; it's live too.
+    await publishUpload(env, {
+      paperId: id, body: buf, sha, size: buf.byteLength, source: "upload",
+      also: (v) => [
+        env.DB.prepare(
+          `INSERT INTO uploads (id, paper_id, r2_key, sha256, size, uploader, created_at, status, checks, ip_hash)
+           VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, 'accepted', ?7, ?8)`,
+        ).bind(uploadId, id, v.key, sha, buf.byteLength, v.at, JSON.stringify(report), ip),
+      ],
     });
-    await env.DB.batch([
-      env.DB.prepare(
-        `UPDATE papers SET pdf_key = ?1, pdf_sha256 = ?2, pdf_size = ?3, pdf_source = 'upload',
-           pdf_source_date = ?4, pdf_maybe_stale = ${STALE_AFTER_UPLOAD} WHERE id = ?5`,
-      ).bind(key, sha, buf.byteLength, now, id),
-      env.DB.prepare(
-        `INSERT INTO uploads (id, paper_id, r2_key, sha256, size, uploader, created_at, status, checks, ip_hash)
-         VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, 'accepted', ?7, ?8)`,
-      ).bind(uploadId, id, key, sha, buf.byteLength, now, JSON.stringify(report), ip),
-      env.DB.prepare(
-        `INSERT OR IGNORE INTO versions (paper_id, stamp, r2_key, sha256, size, source, source_url, captured_at, added_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'upload', NULL, ?6, ?6)`,
-      ).bind(id, stamp, key, sha, buf.byteLength, now),
-      paperVersionEvent(env, id, stamp, now),
-    ]);
     await coverageChanged(url.origin, id);
     const latest = eprintSize(p);
     return uploadRedirect(url, id, latest != null && latest !== buf.byteLength ? "live_differs" : "live");

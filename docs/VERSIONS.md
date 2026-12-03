@@ -48,6 +48,8 @@ CDX digests), `size`, `source` (`github-mirror` | `wayback` | `upload`), `source
 
 - R2 keys: the first mirrored copy keeps its key `pdf/YYYY/NNNN.pdf` (not moved; it gets a
   version row pointing at it). Further versions: `pdf/YYYY/NNNN/<stamp>.pdf`.
+  Uploads: `pdf/YYYY/NNNN/upload-<stamp>-<random>.pdf` (older ones without the suffix); two uploads
+  in the same second get consecutive stamps (`worker/src/publish.ts`).
 - `papers.pdf_key` stays the default PDF = the latest version.
 - Versions are labelled by capture date ("copy captured 2024-03-02"), not ePrint version
   numbers, which public copies don't tell us. A Wayback version is dated by the earliest capture

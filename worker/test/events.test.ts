@@ -93,8 +93,6 @@ test("uploads: paper.version when a copy goes live, not while it waits for revie
   assert.equal((await page(t)).events.length, 1);
   const mod = await t.person({ maintainer: true });
   const up = t.d1.rows<{ id: string }>("SELECT id FROM uploads WHERE status = 'pending'")[0].id;
-  // (uploads in the same second would share a stamp: date the first copy earlier)
-  t.d1.run("UPDATE versions SET stamp = '20250101T000000Z', r2_key = 'pdf/old.pdf'");
   await t.form(`/review/${up}`, { action: "approve" }, mod);
   const evs = (await all(t)).map((e) => e.type);
   assert.deepEqual(evs, ["paper.version", "paper.version"]);
