@@ -1,6 +1,7 @@
 import type { Env } from "./db";
 import { html } from "./html";
 import { page } from "./layout";
+import { pageTitle } from "./ui";
 
 /** /privacy: what the site stores. Keep it in step with auth.ts and docs/ACCOUNTS.md. */
 export function privacyPage(env: Env): Response {
@@ -9,12 +10,13 @@ export function privacyPage(env: Env): Response {
     description: `What ${env.SITE_NAME} stores about you.`,
     canonical: "https://opencryptology.org/privacy",
     cache: "public, max-age=3600",
-    body: html`<section class="message privacy">
-  <h3>Privacy</h3>
+    width: "narrow",
+    body: html`<article class="tou">
+  ${pageTitle("Privacy")}
   <p>${env.SITE_NAME} is a non-commercial site run by one person. It keeps as little about you as it
   can, and it doesn't sell or share anything with advertisers.</p>
 
-  <h4>Reading the site</h4>
+  <h2>Reading the site</h2>
   <p>You don't need an account to read or download papers. The site uses Cloudflare Web Analytics,
   which counts page views without cookies, and Cloudflare (our host) keeps its usual short-lived
   request logs. We also keep a record of each request for about three months: the address you
@@ -23,7 +25,7 @@ export function privacyPage(env: Env): Response {
   name shown on your account. We use it to understand how the site is used, by people and by the AI
   assistants they send, and to tell readers from crawlers.</p>
 
-  <h4>Accounts</h4>
+  <h2>Accounts</h2>
   <p>You sign in with GitHub, Google or ORCID. We never see your password, and we don't keep the
   access the sign-in grants: it is used only while you sign in, to read who you are. For each sign-in we keep:</p>
   <ul>
@@ -39,36 +41,36 @@ export function privacyPage(env: Env): Response {
   a personal one like gmail.com). Profile photos are loaded from GitHub or Google when shown; we
   don't keep copies.</p>
 
-  <h4>Original manuscripts</h4>
+  <h2>Original manuscripts</h2>
   <p>What you post is public right away, with your name and photo shown as the uploader, and it stays
   public as described in the <a href="/terms">terms</a>. We keep each version you post, with when you posted
   it.</p>
   <p>Authors' ORCID iDs are shown with their names; their emails are never shown.</p>
 
-  <h4>Comments</h4>
+  <h2>Comments</h2>
   <p>Comments are public right away, with your name and photo, and we keep when you posted and last
   edited them. Editing replaces the text, and earlier versions stay public in the comment's edit history.
   Deleting a comment erases its text and earlier versions; maintainers can hide one instead, keeping the text.
   A report keeps who sent it and a copy of what was reported. Votes on comments are kept with your account so you can change them; pages
   show only the totals, never who voted, and your votes are deleted with your account.</p>
 
-  <h4>Cookies</h4>
+  <h2>Cookies</h2>
   <p>Only when you sign in: a session cookie that keeps you signed in, a cookie with your display name
   so pages can show it, and a short-lived cookie during sign-in itself. We store only a hash of the
   session. Sessions end after 30 days without use, and after 180 days at most. There are no
   tracking or advertising cookies.</p>
 
-  <h4>Contact form and uploads</h4>
+  <h2>Contact form and uploads</h2>
   <p>Messages sent with the contact form are emailed to the maintainer, with your email address if you
   choose to give one. The form uses Cloudflare Turnstile to block spam. For paper uploads we keep a
   salted hash of your IP address to limit abuse, never the address itself.</p>
 
-  <h4>Deleting your account</h4>
+  <h2>Deleting your account</h2>
   <p>You can delete your account on its <a href="/account">account page</a>. That removes your sign-ins
   and sessions right away. What you posted stays, credited to “deleted user”.</p>
 
   <p>Questions: use the <a href="/contact">contact form</a>.</p>
   <p class="text-muted small">Last updated 14 November 2026.</p>
-</section>`,
+</article>`,
   });
 }
