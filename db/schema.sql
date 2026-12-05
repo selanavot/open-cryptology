@@ -514,3 +514,17 @@ CREATE TABLE IF NOT EXISTS bot_workflows (
   created_by     TEXT NOT NULL               -- the maintainer
 );
 CREATE UNIQUE INDEX IF NOT EXISTS bot_workflows_workflow ON bot_workflows(repository, workflow);
+
+-- agent reads (2026-12): worker/src/agentreads.ts. Run on an existing database with:
+--   sed -n '/^-- agent reads (2026-12)/,$p' db/schema.sql
+-- (idempotent). One row per ePrint paper, day and address that an AI assistant fetched it from
+-- (ChatGPT-User, Claude-User...): what agents read, for the homepage and /eprint/agents.
+-- reader is the IP address (an IPv6 one by its /64). The cron deletes rows older than 35 days.
+CREATE TABLE IF NOT EXISTS agent_reads (
+  paper_id  TEXT NOT NULL,                   -- '2024/123'
+  day       TEXT NOT NULL,                   -- 'YYYY-MM-DD' (UTC)
+  reader    TEXT NOT NULL,
+  agent     TEXT NOT NULL,                   -- reqlog.ts clientOf: chatgpt, claude, openai-sandbox, ...
+  PRIMARY KEY (paper_id, day, reader)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS agent_reads_day ON agent_reads(day, paper_id);

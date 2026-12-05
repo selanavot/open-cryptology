@@ -6,6 +6,7 @@ import { missingCard, yearStats } from "./years";
 import { ogImage, siteOrigin } from "./seo";
 import { searchManuscripts } from "./manuscripts";
 import { nameQuery, peopleRows, searchPeople } from "./people";
+import { mostReadThisWeek } from "./agentreads";
 
 export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
 export const fmtInt = (n: number): string => n.toLocaleString("en-US");
@@ -61,7 +62,7 @@ ${ys.map((y, i) => { const bh = Math.max(1, Math.round((y.total / max) * h)); re
 
 // The letter is Sela's (drafted together on 2026-11-16, rewritten 2026-12-02); don't reword it without asking.
 export async function homePage(env: Env, url: URL): Promise<Response> {
-  const years = await yearStats(env, url.origin);
+  const [years, reading] = await Promise.all([yearStats(env, url.origin), mostReadThisWeek(env, 3)]);
   const papers = years.reduce((n, y) => n + y.total, 0);
   const body = html`<div class="hm">
   <article class="home-letter hm-letter">
@@ -92,6 +93,11 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
       <span class="hm-item-sub">${fmtInt(papers)} papers, readable by agents</span>
       ${yearBars(years)}
     </a>
+    ${reading.length > 0 &&
+    html`<a class="hm-item" href="/eprint/agents">
+      <span class="hm-item-title">What agents are reading</span>
+      <ol class="hm-reads">${reading.map((p) => html`<li class="tex">${p.title || p.id}</li>`)}</ol>
+    </a>`}
     <a class="hm-item" href="/contact">
       <span class="hm-item-title">Get in touch</span>
       <span class="hm-item-sub">Report a problem or help out</span>

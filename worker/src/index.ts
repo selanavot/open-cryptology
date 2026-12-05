@@ -24,6 +24,7 @@ import { handleAgentApi, isAgentApiPath } from "./agentapi";
 import { handleComments, isCommentsPath } from "./comments";
 import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
+import { agentsPage, pruneAgentReads, recordAgentRead } from "./agentreads";
 import { handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
 
@@ -181,6 +182,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return searchPage(env, url);
     case "/eprint":
       return eprintPage(env, url);
+    case "/eprint/agents":
+      return agentsPage(env, url);
     case "/api/search":
       return apiSearch(env, url);
     case "/missing":
@@ -245,7 +248,8 @@ export default {
     const https = u.protocol === "https:" && !local;
     try {
       const res = bodyTooLarge(req, u.pathname) ?? (await route(req, env, ctx));
-      logRequest(env, req, u, res.status, Date.now() - t0, res);
+      const line = logRequest(env, req, u, res.status, Date.now() - t0, res);
+      ctx.waitUntil(recordAgentRead(env, line).catch((e) => console.error("agent read", e instanceof Error ? e.message : String(e))));
       if (req.method === "HEAD" && res.body) return withBaseHeaders(new Response(null, res), https);
       return withBaseHeaders(res, https);
     } catch (e) {
@@ -277,5 +281,11 @@ export default {
     );
     // Review emails are throttled per upload; this sends one for uploads queued since the last.
     if (env.SITE_URL) ctx.waitUntil(notifyReview(env, env.SITE_URL));
+    ctx.waitUntil(
+      pruneAgentReads(env).then(
+        (n) => console.log("agent reads pruned", n),
+        (e) => console.error("agent reads prune failed", e instanceof Error ? e.message : String(e)),
+      ),
+    );
   },
 } satisfies ExportedHandler<Env>;
