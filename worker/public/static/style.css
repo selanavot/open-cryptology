@@ -943,11 +943,18 @@ a.cm-menu-item { text-decoration: none; }
 .cm-seg span:hover { background: var(--sand); color: var(--text); }
 .cm-seg input:checked + span { font-weight: 750; }
 .cm-seg input:focus-visible + span { box-shadow: inset 0 0 0 .15rem var(--focus); }
-.cm-severity-help {
+.cm-severity-help, .help-q {
   display: inline-flex; align-items: center; justify-content: center; width: 1.1rem; height: 1.1rem; border: 1px solid var(--border);
   border-radius: 50%; font-size: .68rem; font-weight: 700; color: var(--muted); text-decoration: none;
 }
-.cm-severity-help:hover { color: var(--text); border-color: var(--text); }
+.cm-severity-help:hover, .help-q:hover, .help-q:focus-visible { color: var(--text); border-color: var(--text); }
+/* "?" with its explanation in data-tip, shown on hover, tap or keyboard focus (no JS) */
+.help-q { position: relative; cursor: help; vertical-align: .15em; margin-left: .3rem; outline: none; }
+.help-q[data-tip]:hover::after, .help-q[data-tip]:focus::after {
+  content: attr(data-tip); position: absolute; left: -.6rem; top: calc(100% + .4rem); z-index: 10;
+  width: max-content; max-width: min(17rem, 80vw); padding: .45rem .6rem; border-radius: .35rem; background: var(--text); color: #fff;
+  font-size: .8rem; font-weight: 400; line-height: 1.35; text-align: left; white-space: normal;
+}
 .cm-flair-issue { color: #8f2a1c; background: #fbe9e4; }
 .cm-post-title { font-size: 1.02rem; font-weight: 650; line-height: 1.35; margin: .15rem 0 .2rem; overflow-wrap: break-word; }
 .cm-post-title > .cm-flair { display: inline-block; margin-right: .45rem; vertical-align: .12em; }
