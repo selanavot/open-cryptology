@@ -48,7 +48,7 @@ test("people's and agents' reads are counted per address and day; the homepage l
 
   clearPopularCache();
   const home = await t.text("/");
-  const popular = home.match(/<h2 id="hm-popular">Popular papers<span class="help-q"[^>]* data-tip="Most read in the last 7 days[^"]*">\?<\/span><\/h2>([\s\S]*?)<\/section>/)![1];
+  const popular = home.match(/<section class="eprintCard hm-popular" id="hm-popular">\s*<div class="eprintCardHeader"><h3>Popular papers<span class="help-q"[^>]* data-tip="Most read in the last 7 days[^"]*">\?<\/span><\/h3><\/div>([\s\S]*?)<\/section>/)![1];
   assert.deepEqual([...popular.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
   assert.match(popular, /<ol class="rows">[\s\S]*<div class="row-sub">Alan Turing<\/div>/);
   assert.doesNotMatch(popular, /\d+ (reads|visits)/);
@@ -66,7 +66,7 @@ test("the homepage shows ten popular papers, then ten more per Show more", async
   t.paper("2025/900", ["Grace Hopper"]);
   t.d1.run("INSERT INTO paper_reads (paper_id, day, reader, client) VALUES ('2025/900', ?1, 'x', 'person')", today);
   clearPopularCache();
-  const section = (p: string) => p.match(/<section class="hm-popular"[\s\S]*?<\/section>/)![0];
+  const section = (p: string) => p.match(/<section class="eprintCard hm-popular"[\s\S]*?<\/section>/)![0];
   const rowsOf = (s: string) => [...s.matchAll(/<li( hidden)?><div class="row-main"><a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => ({ id: m[2], hidden: !!m[1] }));
 
   const first = section(await t.text("/"));

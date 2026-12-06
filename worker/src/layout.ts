@@ -10,7 +10,7 @@ const KATEX_SRI = {
   js: "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE",
   autoRender: "sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz",
 };
-const ASSET_VER = "126";
+const ASSET_VER = "128";
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": [
@@ -200,7 +200,7 @@ export function metaList(items: Html[]): Html | "" {
 }
 
 /** ePrint-style card: centred h3 header with the gradient underline, then content. */
-export function card(title: string, content: Val, cls = "", id = ""): Html {
+export function card(title: Val, content: Val, cls = "", id = ""): Html {
   return html`<section class="eprintCard ${cls}"${id ? html` id="${id}"` : ""}>
   <div class="eprintCardHeader"><h3>${title}</h3></div>
   <div class="eprintCardContent">${content}</div>

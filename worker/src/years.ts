@@ -231,7 +231,7 @@ export async function missingCard(env: Env, origin: string): Promise<{ card: Htm
     ${focus ? "Can you upload a missing one?" : "No paper is waiting for an upload now. Thank you for helping!"}</p>
   ${yearTiles(years, shown?.year ?? null, "true")}
   ${shown && homeGrid(years, shown, cells)}`;
-  return { card: card("Papers by year", content, "home-missing"), tex: false, gapsYear: (focus ?? shown)?.year ?? new Date().getUTCFullYear() };
+  return { card: card("ePrint papers by year", content, "home-missing"), tex: false, gapsYear: (focus ?? shown)?.year ?? new Date().getUTCFullYear() };
 }
 
 /** /__grid/YYYY: the homepage card's grid for another year (HTML fragment, fetched by app.js). */

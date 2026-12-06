@@ -665,22 +665,28 @@ a.id-chip:hover { background: var(--sand-2); border-color: var(--sand-3); color:
 a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 
 
-/* homepage: the letter, with a short list of where to go beside it (phones: below it) */
-.hm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding: .5rem 1rem; }
-/* wide screens: letter and list stay side by side, centred, instead of drifting apart */
-@media (min-width: 992px) { .hm { grid-template-columns: minmax(0, 42rem) 18rem; justify-content: center; gap: 4rem; } }
-.hm-nav { align-self: start; border-top: 1px solid #eee7d6; }
+/* homepage: the letter and popular papers; beside them, where to go and the ePrint papers by year
+   (phones: one column) */
+.hm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; padding: .5rem 1rem; }
+/* wide screens: the two columns stay side by side, centred, instead of drifting apart */
+@media (min-width: 992px) { .hm { grid-template-columns: minmax(0, 40rem) 23rem; justify-content: center; gap: 3.5rem; } }
+.hm-main, .hm-side { min-width: 0; }
+.hm-side { align-self: start; }
+.hm-nav { border-top: 1px solid #eee7d6; margin-bottom: 1.5rem; }
 .hm-item { display: block; padding: .85rem 0; border-bottom: 1px solid #eee7d6; color: var(--text); text-decoration: none; }
 .hm-item:hover, .hm-item:visited { color: var(--text); }
 .hm-item-title { display: block; font-weight: 600; }
 .hm-item-title::after { content: " \2192"; color: var(--muted); }
 .hm-item:hover .hm-item-title { text-decoration: underline; text-underline-offset: 3px; }
 .hm-item-sub { display: block; color: var(--muted); font-size: .9rem; margin-top: .1rem; }
-.hm-bars { margin: .6rem 0 0; }
-.hm-bars svg { display: block; width: 100%; height: 40px; fill: #e0b94a; }
-.hm-bars figcaption { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); margin-top: .2rem; }
-.hm-popular { grid-column: 1 / -1; }
-.hm-popular h2 { font-size: 1.15rem; font-weight: 650; margin: 0 0 .5rem; }
+.hm-popular { margin-top: 1.5rem; }
+.hm .eprintCardHeader h3 { font-size: 1.25rem; }
+.hm-popular .eprintCardContent { padding: .75rem .75rem 0; }
+.hm-side .eprintCardHeader { margin: 0; padding: .6rem; }
+.hm-side .eprintCardContent { padding: .75rem 0 0; }
+/* 8 year tiles a row, so the years fill whole rows */
+.hm-side .year-tiles { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.hm-side .yt-year { font-size: .74rem; }
 .hm-more { display: inline-block; margin-top: .6rem; font-size: .9rem; }
 
 
