@@ -679,8 +679,12 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .hm-bars { margin: .6rem 0 0; }
 .hm-bars svg { display: block; width: 100%; height: 40px; fill: #e0b94a; }
 .hm-bars figcaption { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); margin-top: .2rem; }
+.hm-popular .hm-item-title { font-size: 1rem; margin: 0; }
+.hm-popular .hm-item-title::after { content: none; }
 .hm-reads { margin: .3rem 0 0; padding-left: 1.2rem; color: var(--muted); font-size: .85rem; line-height: 1.3; }
-.hm-reads li { margin-top: .25rem; }
+.hm-reads li { margin-top: .3rem; }
+.hm-reads a { color: var(--text); text-decoration: none; }
+.hm-reads a:hover { text-decoration: underline; text-underline-offset: 2px; }
 
 
 .hm-latest-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }

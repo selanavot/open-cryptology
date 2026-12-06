@@ -167,7 +167,7 @@ export function dataPoint(line: Record<string, unknown>): AnalyticsEngineDataPoi
   };
 }
 
-/** Logs the request and returns its line (for agentreads.ts). */
+/** Logs the request and returns its line (for popular.ts). */
 export function logRequest(env: Env, req: Request, u: URL, status: number, ms: number, res?: Response): Record<string, unknown> {
   const line = requestLine(req, u, status, ms, res);
   console.log(line);
