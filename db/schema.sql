@@ -514,3 +514,17 @@ CREATE TABLE IF NOT EXISTS bot_workflows (
   created_by     TEXT NOT NULL               -- the maintainer
 );
 CREATE UNIQUE INDEX IF NOT EXISTS bot_workflows_workflow ON bot_workflows(repository, workflow);
+
+-- paper reads (2026-12): worker/src/popular.ts. Run on an existing database with:
+--   sed -n '/^-- paper reads (2026-12)/,$p' db/schema.sql
+-- (idempotent). One row per ePrint paper, day and address that read it (a person, or an AI
+-- assistant reading for one): the homepage's popular papers. reader is the IP address (an IPv6
+-- one by its /64). The cron deletes rows older than 35 days. Never shown, not even as counts.
+CREATE TABLE IF NOT EXISTS paper_reads (
+  paper_id  TEXT NOT NULL,                   -- '2024/123'
+  day       TEXT NOT NULL,                   -- 'YYYY-MM-DD' (UTC)
+  reader    TEXT NOT NULL,
+  client    TEXT NOT NULL,                   -- 'person', or the agent (reqlog.ts clientOf): chatgpt, claude, ...
+  PRIMARY KEY (paper_id, day, reader)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS paper_reads_day ON paper_reads(day, paper_id);

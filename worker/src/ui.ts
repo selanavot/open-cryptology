@@ -32,9 +32,10 @@ export function shortAuthors(authors: string[]): string {
   return authors.length > 4 ? `${authors.slice(0, 3).join(", ")} and ${authors.length - 3} more` : authors.join(", ");
 }
 
-/** A list row: title (and a line under it) on the left, small grey details on the right. */
-export function row(main: Val, sub: Val, meta: Val): Html {
-  return html`<li><div class="row-main">${main}${sub ? html`<div class="row-sub">${sub}</div>` : ""}</div><div class="row-meta">${meta}</div></li>\n`;
+/** A list row: title (and a line under it) on the left, small grey details on the right.
+ *  `hidden` rows wait for a "Show more" (app.js). */
+export function row(main: Val, sub: Val, meta: Val, o: { hidden?: boolean } = {}): Html {
+  return html`<li${o.hidden ? html` hidden` : ""}><div class="row-main">${main}${sub ? html`<div class="row-sub">${sub}</div>` : ""}</div><div class="row-meta">${meta}</div></li>\n`;
 }
 
 /** A row for an ePrint paper: title and authors, then its id and `status` (a link or text). */

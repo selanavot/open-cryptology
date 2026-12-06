@@ -1023,6 +1023,22 @@
   }, function () { /* the search link stays */ });
 })();
 
+// "Show more" under a list with hidden rows (the homepage's popular papers): show the next
+// data-step rows in place instead of loading the link (which shows them without JS).
+(function () {
+  document.querySelectorAll("a.hm-more[data-step]").forEach(function (more) {
+    more.addEventListener("click", function (ev) {
+      var list = more.parentElement.querySelector("ol.rows");
+      if (!list) return;
+      ev.preventDefault();
+      var next = list.querySelectorAll(":scope > li[hidden]");
+      var step = Number(more.getAttribute("data-step")) || 10;
+      for (var i = 0; i < next.length && i < step; i++) next[i].hidden = false;
+      if (next.length <= step) more.remove();
+    });
+  });
+})();
+
 // The ⋯ menus on the "Your papers" page close when you click elsewhere.
 (function () {
   if (!document.querySelector(".find-menu")) return;

@@ -167,7 +167,8 @@ export function dataPoint(line: Record<string, unknown>): AnalyticsEngineDataPoi
   };
 }
 
-export function logRequest(env: Env, req: Request, u: URL, status: number, ms: number, res?: Response): void {
+/** Logs the request and returns its line (for popular.ts). */
+export function logRequest(env: Env, req: Request, u: URL, status: number, ms: number, res?: Response): Record<string, unknown> {
   const line = requestLine(req, u, status, ms, res);
   console.log(line);
   try {
@@ -175,4 +176,5 @@ export function logRequest(env: Env, req: Request, u: URL, status: number, ms: n
   } catch (e) {
     console.error("traffic data point", e instanceof Error ? e.message : String(e));
   }
+  return line;
 }

@@ -679,6 +679,9 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .hm-bars { margin: .6rem 0 0; }
 .hm-bars svg { display: block; width: 100%; height: 40px; fill: #e0b94a; }
 .hm-bars figcaption { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); margin-top: .2rem; }
+.hm-popular { grid-column: 1 / -1; }
+.hm-popular h2 { font-size: 1.15rem; font-weight: 650; margin: 0 0 .5rem; }
+.hm-more { display: inline-block; margin-top: .6rem; font-size: .9rem; }
 
 
 .hm-latest-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
@@ -1117,6 +1120,7 @@ ol.rows > li { display: flex; gap: .25rem 1.5rem; justify-content: space-between
 ol.rows > li:nth-child(even) { background: var(--sand); }
 ol.rows > li:hover { background: var(--sand-2); }
 @media (max-width: 575.98px) { ol.rows > li { flex-direction: column; padding: .6rem .5rem; margin: 0 -.5rem; } }
+ol.rows > li[hidden] { display: none; }
 .row-main { min-width: 0; }
 .row-main .result-title { font-weight: 600; }
 .row-sub { font-size: .88rem; color: var(--muted); margin-top: .15rem; }
