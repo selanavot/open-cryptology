@@ -48,7 +48,7 @@ test("people's and agents' reads are counted per address and day; the homepage l
 
   clearPopularCache();
   const home = await t.text("/");
-  const popular = home.match(/<h2 id="hm-popular">Popular papers<\/h2>([\s\S]*?)<\/section>/)![1];
+  const popular = home.match(/<h2 id="hm-popular">Popular papers<span class="help-q"[^>]* data-tip="Most read in the last 7 days[^"]*">\?<\/span><\/h2>([\s\S]*?)<\/section>/)![1];
   assert.deepEqual([...popular.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
   assert.match(popular, /<ol class="rows">[\s\S]*<div class="row-sub">Alan Turing<\/div>/);
   assert.doesNotMatch(popular, /\d+ (reads|visits)/);

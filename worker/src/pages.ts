@@ -62,6 +62,9 @@ ${ys.map((y, i) => { const bh = Math.max(1, Math.round((y.total / max) * h)); re
 
 const POPULAR_STEP = 10;
 const POPULAR_MAX = 50;
+// How popular.ts ranks them, in one line.
+const POPULAR_TIP =
+  "Most read in the last 7 days, by people who followed a link here and by AI assistants reading for someone. Each reader counts once a day.";
 
 // The letter is Sela's (drafted together on 2026-11-16, rewritten 2026-12-02); don't reword it without asking.
 export async function homePage(env: Env, url: URL): Promise<Response> {
@@ -106,7 +109,7 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   </nav>
   ${popular.length > 0 &&
   html`<section class="hm-popular" aria-labelledby="hm-popular">
-    <h2 id="hm-popular">Popular papers</h2>
+    <h2 id="hm-popular">Popular papers<span class="help-q" tabindex="0" role="note" aria-label="${POPULAR_TIP}" data-tip="${POPULAR_TIP}">?</span></h2>
     ${rows(popular.map((p, i) =>
       row(html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`, shortAuthors(parseAuthors(p.authors)), html`<a class="paperlink" href="/${p.id}">${p.id}</a>`, { hidden: i >= shown }),
     ))}
