@@ -1,8 +1,8 @@
 import { homeData, parseAuthors, search, toFtsQuery, type Env, type ListItem, type SearchHit } from "./db";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
 import { pager, row, rows, shortAuthors } from "./ui";
-import { categoryBadge, hasTex, messagePage, page } from "./layout";
-import { missingCard, yearStats } from "./years";
+import { card, categoryBadge, hasTex, messagePage, page } from "./layout";
+import { missingCard } from "./years";
 import { ogImage, siteOrigin } from "./seo";
 import { searchManuscripts } from "./manuscripts";
 import { nameQuery, peopleRows, searchPeople } from "./people";
@@ -48,73 +48,59 @@ function resultItem(p: ListItem, hit?: SearchHit): Html {
 
 // ---------------------------------------------------------------------------- home
 
-/** Papers per year, oldest to newest, as a small bar chart. */
-function yearBars(years: { year: number; total: number }[]): Html {
-  const ys = [...years].sort((a, b) => a.year - b.year);
-  if (!ys.length) return html``;
-  const max = Math.max(...ys.map((y) => y.total));
-  const w = 6, gap = 2, h = 48;
-  const width = ys.length * (w + gap) - gap;
-  return html`<figure class="hm-bars"><svg viewBox="0 0 ${width} ${h}" preserveAspectRatio="none" role="img" aria-label="ePrint papers per year, ${ys[0].year} to ${ys[ys.length - 1].year}">
-${ys.map((y, i) => { const bh = Math.max(1, Math.round((y.total / max) * h)); return html`<rect x="${i * (w + gap)}" y="${h - bh}" width="${w}" height="${bh}" rx="1"><title>${y.year}: ${fmtInt(y.total)} papers</title></rect>`; })}
-</svg><figcaption><span>${ys[0].year}</span><span>${ys[ys.length - 1].year}</span></figcaption></figure>`;
-}
-
 const POPULAR_STEP = 10;
 const POPULAR_MAX = 50;
 // How popular.ts ranks them, in one line.
 const POPULAR_TIP =
   "Most read in the last 7 days, by people who followed a link here and by AI assistants reading for someone. Each reader counts once a day.";
 
-// The letter is Sela's (drafted together on 2026-11-16, rewritten 2026-12-02); don't reword it without asking.
+// The letter is Sela's (drafted together on 2026-11-16, rewritten 2026-12-02, trimmed
+// by Sela 2026-12-05); don't reword it without asking.
 export async function homePage(env: Env, url: URL): Promise<Response> {
-  const [years, popular] = await Promise.all([yearStats(env, url.origin), popularPapers(env, POPULAR_MAX)]);
+  const [{ card: byYear }, popular] = await Promise.all([missingCard(env, url.origin), popularPapers(env, POPULAR_MAX)]);
   // ?popular=20 shows 20 (the "Show more" link without JS; with JS, app.js reveals rows in place)
   const asked = Number.parseInt(url.searchParams.get("popular") ?? "", 10);
   const shown = Number.isFinite(asked) ? Math.min(POPULAR_MAX, Math.max(POPULAR_STEP, asked)) : POPULAR_STEP;
-  const papers = years.reduce((n, y) => n + y.total, 0);
-  const body = html`<div class="hm">
-  <article class="home-letter hm-letter">
+  const letter = html`  <article class="home-letter hm-letter">
     <p>Hello cryptographers!</p>
-    <p>We’re building a place to discuss results, old and new.</p>
     <p>We think research is more useful when discussion continues past the one-and-done
-    publication snapshot, and when results are easy to find. Crowdsourcing and AI agents finally
-    make this feasible.</p>
+    publication snapshot, and when results are easy to find.</p>
     <p>Currently, Open Cryptology does three things:</p>
     <p><strong>1. Discussion.</strong> Every ePrint paper and original manuscript has a place for
-    discussion. Ask a question, flag an issue, or leave a comment for the next reader.</p>
-    <p><strong>2. Original manuscripts.</strong> Share a result or an approach you tried that didn’t
-    work. Agent-generated work is especially welcome. Manuscripts get a citable link immediately,
-    and you can post a new version whenever you have one.</p>
+    discussion.</p>
+    <p><strong>2. Original manuscripts.</strong> Agent-generated work is especially welcome.
+    Manuscripts get a citable link immediately.</p>
     <p><strong>3. An ePrint mirror.</strong> Agents are more useful with access to prior work, but
     the Cryptology ePrint Archive blocks them from fetching PDFs. This site doubles as a
     non-commercial mirror that gives them access.</p>
     <p>This platform is in very early beta. Ideas on how to make it better, or any interest in
     helping shape it, are much appreciated.</p>
-  </article>
+  </article>`;
+  // the letter, then popular papers (the column that grows); beside them, where to go and the
+  // ePrint papers by year (phones: all of it in one column, in that order)
+  const tip = html`<span class="help-q" tabindex="0" role="note" aria-label="${POPULAR_TIP}" data-tip="${POPULAR_TIP}">?</span>`;
+  const body = html`<div class="hm">
+  <div class="hm-main">
+  ${letter}
+  ${popular.length > 0 &&
+  card(html`Popular papers${tip}`, html`${rows(popular.map((p, i) =>
+    row(html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`, shortAuthors(parseAuthors(p.authors)), html`<a class="paperlink" href="/${p.id}">${p.id}</a>`, { hidden: i >= shown }),
+  ))}
+    ${popular.length > shown && html`<a class="hm-more" href="/?popular=${shown + POPULAR_STEP}#hm-popular" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}`, "hm-popular", "hm-popular")}
+  </div>
+  <aside class="hm-side">
   <nav class="hm-nav" aria-label="Open Cryptology">
     <a class="hm-item" href="/manuscripts">
       <span class="hm-item-title">Original manuscripts</span>
       <span class="hm-item-sub">Share ideas openly, citable at once</span>
     </a>
-    <a class="hm-item" href="/eprint">
-      <span class="hm-item-title">ePrint mirror</span>
-      <span class="hm-item-sub">${fmtInt(papers)} papers, readable by agents</span>
-      ${yearBars(years)}
-    </a>
     <a class="hm-item" href="/contact">
       <span class="hm-item-title">Get in touch</span>
-      <span class="hm-item-sub">Report a problem or help out</span>
+      <span class="hm-item-sub">It’s early beta: ideas, and help shaping it, are very welcome</span>
     </a>
   </nav>
-  ${popular.length > 0 &&
-  html`<section class="hm-popular" aria-labelledby="hm-popular">
-    <h2 id="hm-popular">Popular papers<span class="help-q" tabindex="0" role="note" aria-label="${POPULAR_TIP}" data-tip="${POPULAR_TIP}">?</span></h2>
-    ${rows(popular.map((p, i) =>
-      row(html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`, shortAuthors(parseAuthors(p.authors)), html`<a class="paperlink" href="/${p.id}">${p.id}</a>`, { hidden: i >= shown }),
-    ))}
-    ${popular.length > shown && html`<a class="hm-more" href="/?popular=${shown + POPULAR_STEP}#hm-popular" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}
-  </section>`}
+  ${byYear}
+  </aside>
 </div>`;
   return page(env, {
     title: env.SITE_NAME,
