@@ -60,9 +60,15 @@ ${ys.map((y, i) => { const bh = Math.max(1, Math.round((y.total / max) * h)); re
 </svg><figcaption><span>${ys[0].year}</span><span>${ys[ys.length - 1].year}</span></figcaption></figure>`;
 }
 
+const POPULAR_STEP = 10;
+const POPULAR_MAX = 50;
+
 // The letter is Sela's (drafted together on 2026-11-16, rewritten 2026-12-02); don't reword it without asking.
 export async function homePage(env: Env, url: URL): Promise<Response> {
-  const [years, popular] = await Promise.all([yearStats(env, url.origin), popularPapers(env, 5)]);
+  const [years, popular] = await Promise.all([yearStats(env, url.origin), popularPapers(env, POPULAR_MAX)]);
+  // ?popular=20 shows 20 (the "Show more" link without JS; with JS, app.js reveals rows in place)
+  const asked = Number.parseInt(url.searchParams.get("popular") ?? "", 10);
+  const shown = Number.isFinite(asked) ? Math.min(POPULAR_MAX, Math.max(POPULAR_STEP, asked)) : POPULAR_STEP;
   const papers = years.reduce((n, y) => n + y.total, 0);
   const body = html`<div class="hm">
   <article class="home-letter hm-letter">
@@ -101,7 +107,10 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   ${popular.length > 0 &&
   html`<section class="hm-popular" aria-labelledby="hm-popular">
     <h2 id="hm-popular">Popular papers</h2>
-    ${rows(popular.map((p) => row(html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`, shortAuthors(parseAuthors(p.authors)), html`<a class="paperlink" href="/${p.id}">${p.id}</a>`)))}
+    ${rows(popular.map((p, i) =>
+      row(html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`, shortAuthors(parseAuthors(p.authors)), html`<a class="paperlink" href="/${p.id}">${p.id}</a>`, { hidden: i >= shown }),
+    ))}
+    ${popular.length > shown && html`<a class="hm-more" href="/?popular=${shown + POPULAR_STEP}#hm-popular" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}
   </section>`}
 </div>`;
   return page(env, {

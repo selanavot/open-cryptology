@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testWorker } from "./harness";
-import { eprintIdOf, prunePaperReads, readerOf } from "../src/popular";
+import { clearPopularCache, eprintIdOf, prunePaperReads, readerOf } from "../src/popular";
 
 const chatgpt = (ip: string) => ({ "user-agent": "Mozilla/5.0 AppleWebKit/537.36; compatible; ChatGPT-User/1.0; +https://openai.com/bot", "cf-connecting-ip": ip });
 const browser = (ip: string) => ({ "user-agent": "Mozilla/5.0 (Macintosh)", "accept-language": "en", "sec-fetch-site": "none", "cf-connecting-ip": ip });
@@ -46,11 +46,40 @@ test("people's and agents' reads are counted per address and day; the homepage l
     "2025/200 2001:db8:0:0::/64 chatgpt",
   ]);
 
+  clearPopularCache();
   const home = await t.text("/");
   const popular = home.match(/<h2 id="hm-popular">Popular papers<\/h2>([\s\S]*?)<\/section>/)![1];
   assert.deepEqual([...popular.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
   assert.match(popular, /<ol class="rows">[\s\S]*<div class="row-sub">Alan Turing<\/div>/);
   assert.doesNotMatch(popular, /\d+ (reads|visits)/);
+});
+
+test("the homepage shows ten popular papers, then ten more per Show more", async () => {
+  const t = await testWorker();
+  const today = new Date().toISOString().slice(0, 10);
+  for (let i = 1; i <= 25; i++) {
+    const id = `2025/${String(i).padStart(3, "0")}`;
+    t.paper(id, ["Ada Lovelace"]);
+    // paper i has 30 - i readers, so 2025/001 is the most read; one read alone isn't listed
+    for (let r = 0; r < 30 - i; r++) t.d1.run("INSERT INTO paper_reads (paper_id, day, reader, client) VALUES (?1, ?2, ?3, 'chatgpt')", id, today, `198.51.100.${r}`);
+  }
+  t.paper("2025/900", ["Grace Hopper"]);
+  t.d1.run("INSERT INTO paper_reads (paper_id, day, reader, client) VALUES ('2025/900', ?1, 'x', 'person')", today);
+  clearPopularCache();
+  const section = (p: string) => p.match(/<section class="hm-popular"[\s\S]*?<\/section>/)![0];
+  const rowsOf = (s: string) => [...s.matchAll(/<li( hidden)?><div class="row-main"><a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => ({ id: m[2], hidden: !!m[1] }));
+
+  const first = section(await t.text("/"));
+  const r1 = rowsOf(first);
+  assert.equal(r1.length, 25, "all 25 papers with two reads are in the page; 2025/900 is not");
+  assert.deepEqual(r1.filter((r) => !r.hidden).map((r) => r.id), Array.from({ length: 10 }, (_, i) => `2025/${String(i + 1).padStart(3, "0")}`));
+  assert.match(first, /<a class="hm-more" href="\/\?popular=20#hm-popular" rel="nofollow" data-step="10">Show more<\/a>/);
+
+  // without JS, the link shows ten more; at the end there is no link
+  assert.equal(rowsOf(section(await t.text("/?popular=20"))).filter((r) => !r.hidden).length, 20);
+  const all = section(await t.text("/?popular=30"));
+  assert.equal(rowsOf(all).filter((r) => !r.hidden).length, 25);
+  assert.doesNotMatch(all, /Show more/);
 });
 
 test("old rows are pruned by the cron", async () => {

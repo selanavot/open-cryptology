@@ -85,22 +85,28 @@ export interface PopularPaper {
   authors: string; // JSON, as in papers
 }
 
-// The homepage asks for the same few papers on every render: keep them a few minutes per isolate.
+// The homepage asks for the same papers on every render: keep them a few minutes per isolate.
 let cache: { at: number; papers: PopularPaper[] } | null = null;
+const MAX = 50;
+/** For tests: forget the cached list. */
+export function clearPopularCache(): void {
+  cache = null;
+}
 
-/** The papers read most over the last 7 days (today included), most read first. */
-export async function popularPapers(env: Env, limit = 5): Promise<PopularPaper[]> {
+/** Up to `limit` (≤ 50) papers read most over the last 7 days (today included), most read first.
+ *  A paper needs two reads to be listed. */
+export async function popularPapers(env: Env, limit = 10): Promise<PopularPaper[]> {
   if (cache && Date.now() - cache.at < 10 * 60e3) return cache.papers.slice(0, limit);
   const since = new Date(Date.now() - 6 * 86400e3).toISOString().slice(0, 10);
   try {
     const { results } = await env.DB.prepare(
       `SELECT p.id, p.title, p.authors FROM
-         (SELECT paper_id, COUNT(*) AS n FROM paper_reads WHERE day >= ?1 GROUP BY paper_id ORDER BY n DESC LIMIT 20) r
+         (SELECT paper_id, COUNT(*) AS n FROM paper_reads WHERE day >= ?1 GROUP BY paper_id HAVING n >= 2 ORDER BY n DESC LIMIT ?2) r
        JOIN papers p ON p.id = r.paper_id
        WHERE p.withdrawn = 0 AND p.title IS NOT NULL
-       ORDER BY r.n DESC, p.id DESC LIMIT 10`,
+       ORDER BY r.n DESC, p.id DESC LIMIT ?3`,
     )
-      .bind(since)
+      .bind(since, MAX + 10, MAX)
       .all<PopularPaper>();
     cache = { at: Date.now(), papers: results };
     return results.slice(0, limit);
