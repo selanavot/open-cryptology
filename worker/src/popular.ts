@@ -82,6 +82,7 @@ export async function prunePaperReads(env: Env): Promise<number> {
 export interface PopularPaper {
   id: string;
   title: string | null;
+  authors: string; // JSON, as in papers
 }
 
 // The homepage asks for the same few papers on every render: keep them a few minutes per isolate.
@@ -93,7 +94,7 @@ export async function popularPapers(env: Env, limit = 5): Promise<PopularPaper[]
   const since = new Date(Date.now() - 6 * 86400e3).toISOString().slice(0, 10);
   try {
     const { results } = await env.DB.prepare(
-      `SELECT p.id, p.title FROM
+      `SELECT p.id, p.title, p.authors FROM
          (SELECT paper_id, COUNT(*) AS n FROM paper_reads WHERE day >= ?1 GROUP BY paper_id ORDER BY n DESC LIMIT 20) r
        JOIN papers p ON p.id = r.paper_id
        WHERE p.withdrawn = 0 AND p.title IS NOT NULL

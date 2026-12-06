@@ -1,6 +1,6 @@
 import { homeData, parseAuthors, search, toFtsQuery, type Env, type ListItem, type SearchHit } from "./db";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
-import { pager } from "./ui";
+import { pager, row, rows, shortAuthors } from "./ui";
 import { categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard, yearStats } from "./years";
 import { ogImage, siteOrigin } from "./seo";
@@ -93,16 +93,16 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
       <span class="hm-item-sub">${fmtInt(papers)} papers, readable by agents</span>
       ${yearBars(years)}
     </a>
-    ${popular.length > 0 &&
-    html`<section class="hm-item hm-popular" aria-labelledby="hm-popular">
-      <h2 class="hm-item-title" id="hm-popular">Popular papers</h2>
-      <ol class="hm-reads">${popular.map((p) => html`<li><a class="tex" href="/${p.id}">${p.title}</a></li>`)}</ol>
-    </section>`}
     <a class="hm-item" href="/contact">
       <span class="hm-item-title">Get in touch</span>
       <span class="hm-item-sub">Report a problem or help out</span>
     </a>
   </nav>
+  ${popular.length > 0 &&
+  html`<section class="hm-popular" aria-labelledby="hm-popular">
+    <h2 id="hm-popular">Popular papers</h2>
+    ${rows(popular.map((p) => row(html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`, shortAuthors(parseAuthors(p.authors)), html`<a class="paperlink" href="/${p.id}">${p.id}</a>`)))}
+  </section>`}
 </div>`;
   return page(env, {
     title: env.SITE_NAME,
