@@ -11,6 +11,8 @@ import type { Env } from "../src/db";
 import { randomId, sha256hex } from "../src/auth";
 
 const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "db", "schema.sql");
+/** The TEXT database's schema (db/text-schema.sql): `new FakeD1(TEXT_SCHEMA)`. */
+export const TEXT_SCHEMA = join(dirname(SCHEMA), "text-schema.sql");
 
 type Val = SQLInputValue;
 const toVal = (v: unknown): Val => (v === undefined ? null : typeof v === "boolean" ? (v ? 1 : 0) : (v as Val));
@@ -62,8 +64,8 @@ class Stmt {
 
 export class FakeD1 {
   readonly db = new DatabaseSync(":memory:");
-  constructor() {
-    this.db.exec(readFileSync(SCHEMA, "utf8"));
+  constructor(schema = SCHEMA) {
+    this.db.exec(readFileSync(schema, "utf8"));
   }
   prepare(sql: string): Stmt {
     return new Stmt(this.db, sql);

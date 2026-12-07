@@ -1,5 +1,6 @@
 import { homeData, parseAuthors, search, toFtsQuery, type Env, type ListItem, type SearchHit } from "./db";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
+import { apiFulltext, wantsFulltext } from "./fulltext";
 import { pager, row, rows, shortAuthors } from "./ui";
 import { card, categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard } from "./years";
@@ -250,6 +251,8 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
 }
 
 export async function apiSearch(env: Env, url: URL): Promise<Response> {
+  const fq = url.searchParams.get("q") ?? "";
+  if (wantsFulltext(fq)) return apiFulltext(env, url, fq, false);
   const sp = searchParams(url);
   const origin = url.origin;
   const id = idFromQuery(sp.q);

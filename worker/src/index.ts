@@ -14,6 +14,7 @@ import { apiSearch, eprintPage, homePage, json, notFound, searchPage } from "./p
 import { privacyPage } from "./privacy";
 import { severityPage } from "./severity";
 import { llmsTxt, robotsTxt } from "./text";
+import { apiFulltext, serveText } from "./fulltext";
 import { indexNowKeyFile, pingIndexNow } from "./indexnow";
 import { siteOrigin, sitemap } from "./seo";
 import { handleAuth, isAuthPath } from "./auth";
@@ -28,9 +29,10 @@ import { prunePaperReads, recordPaperRead } from "./popular";
 import { handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
 
-// /YYYY/NNNN, optional trailing slash, .pdf, /upload, or /versions/<stamp>.pdf (one stored
-// version, stamp = capture time YYYYMMDDThhmmssZ). Numbers may be zero-padded.
-const PAPER_RE = /^\/(\d{4})\/(\d{1,6})(\.pdf|\/upload|\/|\/versions\/(\d{8}T\d{6}Z)\.pdf|\/versions\/?)?$/;
+// /YYYY/NNNN, optional trailing slash, .pdf, .md (the PDF's text; /text redirects there),
+// /upload, or /versions/<stamp>.pdf (one stored version, stamp = capture time YYYYMMDDThhmmssZ).
+// Numbers may be zero-padded.
+const PAPER_RE = /^\/(\d{4})\/(\d{1,6})(\.pdf|\.md|\/text\/?|\/upload|\/|\/versions\/(\d{8}T\d{6}Z)\.pdf|\/versions\/?)?$/;
 const API_PAPER_RE = /^\/api\/papers\/(\d{4})\/(\d{1,6})\/?$/;
 const API_UPLOAD_RE = /^\/api\/upload\/(\d{4})\/(\d{1,6})\/?$/;
 const YEAR_RE = /^\/(\d{4})\/?$/;
@@ -116,6 +118,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return servePdf(env, req, year, num, ctx, pm[4]);
     }
     if (suffix.startsWith("/versions")) return redirect(url, `/${id}#versions`, 302);
+    if (suffix === ".md") {
+      if (path !== `/${id}.md`) return redirect(url, `/${id}.md`);
+      return serveText(env, url, year, num);
+    }
+    if (suffix.startsWith("/text")) return redirect(url, `/${id}.md`, 302);
     if (suffix === ".pdf") {
       if (path !== `/${id}.pdf`) return redirect(url, `/${id}.pdf`);
       return servePdf(env, req, year, num, ctx);
@@ -184,6 +191,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return eprintPage(env, url);
     case "/api/search":
       return apiSearch(env, url);
+    case "/api/fulltext":
+      return apiFulltext(env, url, url.searchParams.get("q") ?? "", true);
     case "/missing":
       return missingPage(env, url);
     case "/api/missing":
