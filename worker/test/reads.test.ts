@@ -84,6 +84,7 @@ test("paper pages, the paper JSON and /popular show reads in 24-hour windows up 
   t.paper("2025/100", ["Ada Lovelace"]);
   t.paper("2025/200", ["Alan Turing"]);
   t.paper("2025/300", ["Grace Hopper"]);
+  t.d1.run("UPDATE papers SET submitted = '2025-01-01'");
   // the hour starting k hours before the windows' end: k = 1..24 is the last window, 25..48 the one before
   const end = windowsEnd();
   const h = (k: number) => hourOf(end - k * 3600e3);
@@ -121,4 +122,24 @@ test("paper pages, the paper JSON and /popular show reads in 24-hour windows up 
   // the split is over the wave's week, not the day: left out
   assert.match(day, /<span class="reads-n" title="3 full-paper reads, last 24 h">3<\/span>/);
   assert.equal([...day.matchAll(/<g class="rc-day">/g)].length, windows(7).length);
+});
+
+test("a new paper's chart starts on the day it was submitted", async () => {
+  const t = await testWorker();
+  t.paper("2026/900", ["Ada Lovelace"]);
+  t.paper("2026/901", ["Alan Turing"]);
+  const end = windowsEnd();
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  t.d1.run("UPDATE papers SET submitted = ?1 WHERE id = '2026/900'", day(end - 3 * DAY_MS));
+  t.d1.run("UPDATE papers SET submitted = ?1 WHERE id = '2026/901'", day(end - 1));
+  t.d1.run("INSERT INTO paper_hourly_reads (paper_id, hour, people, ai) VALUES ('2026/900', ?1, 0, 5), ('2026/901', ?1, 1, 0)", hourOf(end - 3600e3));
+  // from the first window that ends after its day began
+  const start = Date.parse(`${day(end - 3 * DAY_MS)}T00:00:00Z`);
+  const shown = windows(90).filter((e) => e > start);
+  assert.ok(shown.length >= 3 && shown.length < windows(90).length);
+  assert.equal([...(await t.text("/2026/900")).matchAll(/<g class="rc-day">/g)].length, shown.length);
+  // submitted today: the last two windows, a line rather than a dot
+  const json = (await (await t.get("/api/papers/2026/901")).json()) as { reads: { from: string; per_24h: number[] } };
+  assert.deepEqual(json.reads.per_24h, [0, 1]);
+  assert.equal(json.reads.from, new Date(end - 2 * DAY_MS).toISOString());
 });

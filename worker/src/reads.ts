@@ -94,7 +94,8 @@ export interface Reads {
   ai: number;
 }
 
-/** Reads of each paper in `ids` in the last `n` 24-hour windows (see windows). */
+/** Reads of each paper in `ids` in the last `n` 24-hour windows (see windows), from the one its
+ *  submission day ends in: a new paper's chart doesn't start with a long flat line. */
 export async function readsOf(env: Env, ids: string[], n = CHART_WINDOWS, now = Date.now()): Promise<Map<string, Reads>> {
   const out = new Map<string, Reads>();
   if (!ids.length) return out;
@@ -102,11 +103,16 @@ export async function readsOf(env: Env, ids: string[], n = CHART_WINDOWS, now = 
   for (const id of ids) out.set(id, { ends, counts: ends.map(() => 0), total: 0, ai: 0 });
   if (!ends.length) return out;
   const end = ends[ends.length - 1];
-  const { results } = await env.DB.prepare(
-    `SELECT paper_id, hour, people, ai FROM paper_hourly_reads WHERE paper_id IN (${ids.map((_, i) => `?${i + 3}`).join(",")}) AND hour >= ?1 AND hour < ?2`,
-  )
-    .bind(hourOf(ends[0] - DAY_MS), hourOf(end), ...ids)
-    .all<{ paper_id: string; hour: string; people: number; ai: number }>();
+  const [{ results }, submitted] = await Promise.all([
+    env.DB.prepare(
+      `SELECT paper_id, hour, people, ai FROM paper_hourly_reads WHERE paper_id IN (${ids.map((_, i) => `?${i + 3}`).join(",")}) AND hour >= ?1 AND hour < ?2`,
+    )
+      .bind(hourOf(ends[0] - DAY_MS), hourOf(end), ...ids)
+      .all<{ paper_id: string; hour: string; people: number; ai: number }>(),
+    env.DB.prepare(`SELECT id, substr(submitted, 1, 10) AS day FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND submitted IS NOT NULL`)
+      .bind(...ids)
+      .all<{ id: string; day: string }>(),
+  ]);
   for (const r of results) {
     const o = out.get(r.paper_id);
     // the window holding this hour, counted back from the last
@@ -116,6 +122,15 @@ export async function readsOf(env: Env, ids: string[], n = CHART_WINDOWS, now = 
     o.counts[i] += r.people + r.ai;
     o.total += r.people + r.ai;
     o.ai += r.ai;
+  }
+  for (const { id, day } of submitted.results) {
+    const o = out.get(id), start = Date.parse(`${day}T00:00:00Z`);
+    if (!o || !(start > ends[0] - DAY_MS)) continue;
+    // from the first window that ends after the paper's day began (the last two at least: a line, not a dot)
+    const first = ends.findIndex((e) => e > start);
+    const k = Math.max(0, Math.min(first < 0 ? ends.length : first, ends.length - 2));
+    o.ends = ends.slice(k);
+    o.counts = o.counts.slice(k);
   }
   return out;
 }
