@@ -26,7 +26,7 @@ import { handleComments, isCommentsPath } from "./comments";
 import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
 import { prunePaperReads, recordPaperRead } from "./popular";
-import { countReads, popularPage } from "./reads";
+import { countReads, popularPage, READS_CRON } from "./reads";
 import { handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
 
@@ -274,7 +274,17 @@ export default {
       ), https);
     }
   },
-  async scheduled(_ctrl: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(ctrl: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // Every hour, just after it ends: count paper reads (reads.ts), so they are never an hour behind.
+    if (ctrl.cron === READS_CRON) {
+      ctx.waitUntil(
+        countReads(env).then(
+          (days) => console.log("reads counted", days.join(" ")),
+          (e) => console.error("reads count failed", e instanceof Error ? e.message : String(e)),
+        ),
+      );
+      return;
+    }
     // The metadata harvest runs on GitHub Actions; this emails the maintainer if it stops succeeding.
     ctx.waitUntil(
       checkHarvestStaleness(env).then(
@@ -291,14 +301,9 @@ export default {
     );
     // Review emails are throttled per upload; this sends one for uploads queued since the last.
     if (env.SITE_URL) ctx.waitUntil(notifyReview(env, env.SITE_URL));
-    // Count finished days of reads for good (reads.ts) before old paper reads are pruned.
+    // Old read events (the hourly counts are kept for good).
     ctx.waitUntil(
-      countReads(env)
-        .then(
-          (days) => console.log("reads counted", days.join(" ")),
-          (e) => console.error("reads count failed", e instanceof Error ? e.message : String(e)),
-        )
-        .then(() => prunePaperReads(env))
+      prunePaperReads(env)
         .then(
           (n) => console.log("paper reads pruned", n),
           (e) => console.error("paper reads prune failed", e instanceof Error ? e.message : String(e)),

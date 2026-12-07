@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testWorker } from "./harness";
 import { eprintIdOf, paperRead, prunePaperReads, readerOf } from "../src/popular";
-import { clearRankCache, countReads, isoDay } from "../src/reads";
+import { clearRankCache, countReads, hourOf, windowsEnd } from "../src/reads";
 
 // Claude Code fetches from people's own machines, unverified (a ChatGPT-User line would need Cloudflare's verification).
 const claude = (ip: string) => ({ "user-agent": "Claude-User (claude-code/2.0; +https://support.anthropic.com/)", "cf-connecting-ip": ip });
@@ -62,7 +62,7 @@ test("people's and agents' reads are counted per address and day; the homepage l
   await t.get("/2025/300.pdf", undefined, { "user-agent": "curl/8", "cf-connecting-ip": "192.0.2.3" });
   await t.get("/2025/999.pdf", undefined, { ...browser("192.0.2.4"), referer: "https://t.co/" });
   await t.settle();
-  const rows = await t.d1.prepare("SELECT paper_id, reader, client FROM paper_reads ORDER BY paper_id, reader").all<{ paper_id: string; reader: string; client: string }>();
+  const rows = await t.d1.prepare("SELECT paper_id, reader, client FROM read_events ORDER BY paper_id, reader").all<{ paper_id: string; reader: string; client: string }>();
   assert.deepEqual(rows.results.map((r) => `${r.paper_id} ${r.reader} ${r.client}`), [
     "2025/100 192.0.2.1 person",
     "2025/100 192.0.2.5 person",
@@ -71,8 +71,8 @@ test("people's and agents' reads are counted per address and day; the homepage l
     "2025/200 2001:db8:0:0::/64 claude",
   ]);
 
-  // the homepage shows finished days: move today's reads to yesterday and count them
-  t.d1.run("UPDATE paper_reads SET day = ?1", isoDay(-1));
+  // the homepage counts up to the top of the hour: move the reads an hour back and count them
+  t.d1.run("UPDATE read_events SET at = ?1", new Date(Date.now() - 3600e3).toISOString());
   await countReads(t.env);
   clearRankCache();
   const home = await t.text("/");
@@ -87,8 +87,8 @@ test("the homepage shows ten popular papers, then ten more per Show more", async
   for (let i = 1; i <= 25; i++) {
     const id = `2025/${String(i).padStart(3, "0")}`;
     t.paper(id, ["Ada Lovelace"]);
-    // paper i has 30 - i reads yesterday, so 2025/001 is the most read
-    t.d1.run("INSERT INTO paper_daily_reads (paper_id, day, people, ai) VALUES (?1, ?2, 0, ?3)", id, isoDay(-1), 30 - i);
+    // paper i has 30 - i reads in the last hour counted, so 2025/001 is the most read
+    t.d1.run("INSERT INTO paper_hourly_reads (paper_id, hour, people, ai) VALUES (?1, ?2, 0, ?3)", id, hourOf(windowsEnd() - 3600e3), 30 - i);
   }
   clearRankCache();
   const section = (p: string) => p.match(/<section class="eprintCard hm-popular"[\s\S]*?<\/section>/)![0];
@@ -109,6 +109,6 @@ test("the homepage shows ten popular papers, then ten more per Show more", async
 
 test("old rows are pruned by the cron", async () => {
   const t = await testWorker();
-  t.d1.run("INSERT INTO paper_reads (paper_id, day, reader, client) VALUES ('2025/100', '2020-01-01', 'x', 'person'), ('2025/100', ?1, 'y', 'person')", new Date().toISOString().slice(0, 10));
+  t.d1.run("INSERT INTO read_events (paper_id, reader, at, client) VALUES ('2025/100', 'x', '2020-01-01T10:00:00.000Z', 'person'), ('2025/100', 'y', ?1, 'person')", new Date().toISOString());
   assert.equal(await prunePaperReads(t.env), 1);
 });

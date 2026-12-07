@@ -1,11 +1,12 @@
 // Reads: how often each ePrint paper's PDF or text is opened, by people and by AI assistants reading
-// for someone, as one number. Best effort. popular.ts records one paper_reads row per paper, day and
-// address (people only when they came by a link; no crawlers, no unverified "assistants" from
-// hosting networks). Once a day is over, the cron counts its rows into paper_daily_reads, kept for
-// good (paper_reads keeps 35 days), leaving out assistants that read more than BULK papers from one
-// address that day: scripts bulk-downloading (in OpenAI's sandboxes, say). People aren't capped, nor
-// is ChatGPT, whose verified addresses are shared by many people. Charts, /popular and the
-// homepage read paper_daily_reads, so they run up to yesterday.
+// for someone, as one number. Best effort. popular.ts records a read_events row each time an
+// address reads a paper, once per 24 hours (people only when they came by a link; no crawlers, no
+// unverified "assistants" from hosting networks). Every hour the cron counts the rows into
+// paper_hourly_reads, kept for good (read_events keeps 35 days), leaving out assistants that read
+// more than BULK papers from one address in a day (UTC): scripts bulk-downloading (in OpenAI's
+// sandboxes, say). People aren't capped, nor is ChatGPT, whose verified addresses are shared by many
+// people. Charts, /popular and the homepage count in 24-hour windows ending at the top of the
+// current hour, so they are never more than an hour behind and never show a partial day.
 import { parseAuthors, type Env } from "./db";
 import { html, raw, type Html } from "./html";
 import { hasTex, page } from "./layout";
@@ -14,13 +15,18 @@ import { pageTitle, pager, pills, row, rows, shortAuthors } from "./ui";
 
 /** The first day reads were recorded. */
 export const SINCE = "2026-11-27";
-/** Days a chart covers at most. */
-export const CHART_DAYS = 90;
+/** 24-hour windows a chart covers at most. */
+export const CHART_WINDOWS = 90;
+/** The cron that counts reads, as in wrangler.jsonc: every hour, just after it ends. */
+export const READS_CRON = "2 * * * *";
 /** More papers than this from one assistant address in a day is bulk downloading. */
 export const BULK = 20;
 
-const DAY_MS = 86400e3;
+const HOUR_MS = 3600e3;
+export const DAY_MS = 86400e3;
 export const isoDay = (offset = 0, now = Date.now()): string => new Date(now + offset * DAY_MS).toISOString().slice(0, 10);
+/** An hour's bucket: "2026-12-07T17" (UTC). */
+export const hourOf = (ms: number): string => new Date(ms).toISOString().slice(0, 13);
 
 /** The days from `from` to `to`, both included. */
 export function daysBetween(from: string, to: string): string[] {
@@ -29,78 +35,84 @@ export function daysBetween(from: string, to: string): string[] {
   return out;
 }
 
-/** Days from..to, both included (YYYY-MM-DD). */
-export interface Period {
-  from: string;
-  to: string;
-}
+/** Where windows end: the top of the current hour (the hour under way isn't counted yet). */
+export const windowsEnd = (now = Date.now()): number => Math.floor(now / HOUR_MS) * HOUR_MS;
 
-/** The days a chart or ranking of the last `days` days covers: up to yesterday, never before SINCE. */
-export function span(days: number, now = Date.now()): Period {
-  const from = isoDay(-days, now);
-  return { from: from < SINCE ? SINCE : from, to: isoDay(-1, now) };
+/** The 24-hour windows of the last `n` that start on or after SINCE, oldest first, by their end. */
+export function windows(n: number, now = Date.now()): number[] {
+  const end = windowsEnd(now);
+  const k = Math.min(n, Math.floor((end - Date.parse(`${SINCE}T00:00:00Z`)) / DAY_MS));
+  return Array.from({ length: Math.max(0, k) }, (_, i) => end - (k - 1 - i) * DAY_MS);
 }
 
 // ---------------------------------------------------------------------------- counting (cron)
 
-/** Counts finished days of paper_reads into paper_daily_reads: yesterday again (late writes) and
- *  any day of the last 35 not counted yet. Returns the days counted. */
+const ALWAYS = "client IN ('person', 'chatgpt')";
+/** A day's reads that count (?1 the day, ?2 the next, ?3 BULK), by paper and hour. */
+const COUNTED = `FROM read_events WHERE at >= ?1 AND at < ?2 AND (${ALWAYS} OR reader NOT IN (
+    SELECT reader FROM read_events WHERE at >= ?1 AND at < ?2 AND NOT ${ALWAYS} GROUP BY reader HAVING COUNT(*) > ?3))`;
+/** Counts one day of read_events into paper_hourly_reads, writing only what changed. */
+export const COUNT_DAY = [
+  `DELETE FROM paper_hourly_reads WHERE hour >= ?1 AND hour < ?2 AND (paper_id, hour) NOT IN (SELECT paper_id, substr(at, 1, 13) ${COUNTED})`,
+  `INSERT INTO paper_hourly_reads (paper_id, hour, people, ai)
+   SELECT paper_id, substr(at, 1, 13) AS h, SUM(client = 'person'), SUM(client != 'person') ${COUNTED}
+   GROUP BY paper_id, h
+   ON CONFLICT (paper_id, hour) DO UPDATE SET people = excluded.people, ai = excluded.ai
+   WHERE people != excluded.people OR ai != excluded.ai`,
+];
+
+/** Counts read_events into paper_hourly_reads: today and yesterday again (a busy address can turn
+ *  out to be bulk downloading later in its day), and any day of the last 35 not counted yet.
+ *  Returns the days counted. */
 export async function countReads(env: Env, now = Date.now()): Promise<string[]> {
-  const yesterday = isoDay(-1, now);
-  if (yesterday < SINCE) return [];
+  const today = isoDay(0, now);
+  if (today < SINCE) return [];
   const first = isoDay(-35, now) < SINCE ? SINCE : isoDay(-35, now);
-  const candidates = daysBetween(first, isoDay(-2, now));
-  // days with reads and no counts yet (one indexed lookup each)
+  const candidates = isoDay(-2, now) >= first ? daysBetween(first, isoDay(-2, now)) : [];
+  // days with reads and no counts yet (indexed lookups)
   const state = candidates.length
     ? await env.DB.batch(candidates.map((d) => env.DB.prepare(
-        "SELECT EXISTS (SELECT 1 FROM paper_daily_reads WHERE day = ?1) AS done, EXISTS (SELECT 1 FROM paper_reads WHERE day = ?1) AS reads",
-      ).bind(d)))
+        "SELECT EXISTS (SELECT 1 FROM paper_hourly_reads WHERE hour >= ?1 AND hour < ?2) AS done, EXISTS (SELECT 1 FROM read_events WHERE at >= ?1 AND at < ?2) AS reads",
+      ).bind(d, isoDay(1, Date.parse(d)))))
     : [];
   const days = [...candidates.filter((_, i) => {
     const s = state[i].results[0] as { done: number; reads: number };
     return !s.done && s.reads;
-  }), yesterday];
-  await env.DB.batch(days.flatMap((d) => [
-    env.DB.prepare("DELETE FROM paper_daily_reads WHERE day = ?1").bind(d),
-    env.DB.prepare(
-      `INSERT INTO paper_daily_reads (paper_id, day, people, ai)
-       SELECT paper_id, day, SUM(client = 'person'), SUM(client != 'person') FROM paper_reads
-       WHERE day = ?1 AND (client IN ('person', 'chatgpt') OR reader NOT IN (SELECT reader FROM paper_reads WHERE day = ?1 AND client NOT IN ('person', 'chatgpt') GROUP BY reader HAVING COUNT(*) > ?2))
-       GROUP BY paper_id`,
-    ).bind(d, BULK),
-  ]));
+  }), ...(isoDay(-1, now) >= SINCE ? [isoDay(-1, now)] : []), today];
+  await env.DB.batch(days.flatMap((d) => COUNT_DAY.map((q) => env.DB.prepare(q).bind(d, isoDay(1, Date.parse(d)), BULK))));
   return days;
 }
 
 // ---------------------------------------------------------------------------- reading
 
 export interface Reads {
-  /** One count per day. */
-  days: string[];
+  /** Each 24-hour window by its end (ms), oldest first, and its count. */
+  ends: number[];
   counts: number[];
   total: number;
   /** Of the total, by AI assistants. */
   ai: number;
 }
 
-/** Daily reads of each paper in `ids` over the last `days` days (see span). */
-export async function readsOf(env: Env, ids: string[], days = CHART_DAYS, now = Date.now()): Promise<Map<string, Reads>> {
+/** Reads of each paper in `ids` in the last `n` 24-hour windows (see windows). */
+export async function readsOf(env: Env, ids: string[], n = CHART_WINDOWS, now = Date.now()): Promise<Map<string, Reads>> {
   const out = new Map<string, Reads>();
   if (!ids.length) return out;
-  const { from, to } = span(days, now);
-  const all = from <= to ? daysBetween(from, to) : [];
-  const at = new Map(all.map((d, i) => [d, i]));
-  for (const id of ids) out.set(id, { days: all, counts: all.map(() => 0), total: 0, ai: 0 });
-  if (!all.length) return out;
+  const ends = windows(n, now);
+  for (const id of ids) out.set(id, { ends, counts: ends.map(() => 0), total: 0, ai: 0 });
+  if (!ends.length) return out;
+  const end = ends[ends.length - 1];
   const { results } = await env.DB.prepare(
-    `SELECT paper_id, day, people, ai FROM paper_daily_reads WHERE paper_id IN (${ids.map((_, i) => `?${i + 3}`).join(",")}) AND day >= ?1 AND day <= ?2`,
+    `SELECT paper_id, hour, people, ai FROM paper_hourly_reads WHERE paper_id IN (${ids.map((_, i) => `?${i + 3}`).join(",")}) AND hour >= ?1 AND hour < ?2`,
   )
-    .bind(from, to, ...ids)
-    .all<{ paper_id: string; day: string; people: number; ai: number }>();
+    .bind(hourOf(ends[0] - DAY_MS), hourOf(end), ...ids)
+    .all<{ paper_id: string; hour: string; people: number; ai: number }>();
   for (const r of results) {
     const o = out.get(r.paper_id);
-    const i = at.get(r.day);
-    if (!o || i === undefined) continue;
+    // the window holding this hour, counted back from the last
+    const back = Math.floor((end - Date.parse(`${r.hour}:00:00Z`) - 1) / DAY_MS);
+    const i = ends.length - 1 - back;
+    if (!o || i < 0) continue;
     o.counts[i] += r.people + r.ai;
     o.total += r.people + r.ai;
     o.ai += r.ai;
@@ -126,17 +138,16 @@ export function clearRankCache(): void {
   rankCache.clear();
 }
 
-/** The papers read most over the last `days` days, most first (up to 500). */
+/** The papers read most in the last `days` 24-hour windows, most first (up to 500). */
 export async function ranking(env: Env, days: number, now = Date.now()): Promise<Array<{ id: string; n: number }>> {
   const c = rankCache.get(days);
   if (c && now - c.at < 10 * 60e3) return c.rows;
-  const { from, to } = span(days, now);
-  if (from > to) return [];
+  const end = windowsEnd(now);
   const { results } = await env.DB.prepare(
-    `SELECT paper_id AS id, SUM(people + ai) AS n FROM paper_daily_reads WHERE day >= ?1 AND day <= ?2
+    `SELECT paper_id AS id, SUM(people + ai) AS n FROM paper_hourly_reads WHERE hour >= ?1 AND hour < ?2
      GROUP BY paper_id ORDER BY n DESC, paper_id DESC LIMIT ?3`,
   )
-    .bind(from, to, RANK_MAX)
+    .bind(hourOf(end - days * DAY_MS), hourOf(end), RANK_MAX)
     .all<{ id: string; n: number }>();
   rankCache.set(days, { at: now, rows: results });
   return results;
@@ -148,6 +159,10 @@ const fmtInt = (n: number): string => n.toLocaleString("en-US");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "2026-12-04" → "Dec 4" */
 export const shortDay = (d: string): string => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
+/** The day a window ending at `end` mostly covers: "Dec 7" for one ending Dec 7, 17:00 or Dec 8, 00:00. */
+const endDay = (end: number): string => shortDay(new Date(end - 1).toISOString());
+/** "24 h to Dec 7, 17:00 UTC" */
+const windowName = (end: number): string => `24 h to ${shortDay(new Date(end).toISOString())}, ${new Date(end).toISOString().slice(11, 16)} UTC`;
 
 /** "AI 96% · people 4%" */
 export function split(r: Reads): string {
@@ -195,14 +210,14 @@ export interface ChartOpts {
   height: number;
   /** The top of the y scale (to share one scale between charts); default: from the counts. */
   max?: number;
-  /** Axes: a labelled top gridline, the baseline and the first and last days. */
+  /** Axes: a labelled top gridline, the baseline and the first and last windows' days. */
   axes?: boolean;
-  /** Fill the last this many days darker (the paper page's "this week"). */
+  /** Fill the last this many windows darker (the paper page's "this week"). */
   recent?: number;
   label: string;
 }
 
-/** Reads per day as a wave, each day's count in its tooltip. Static SVG; hover is CSS. */
+/** Reads per 24 hours as a wave, each window's count in its tooltip. Static SVG; hover is CSS. */
 export function readsChart(r: Reads, o: ChartOpts): Html {
   const top = niceMax(o.max ?? Math.max(1, ...r.counts));
   const left = o.axes ? 4 + 6.2 * String(fmtInt(top)).length : 2;
@@ -218,10 +233,10 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
   const line = wave(pts);
   const base = topPad + h;
   const area = `${line}L${x(n - 1).toFixed(1)},${base}L${x(0).toFixed(1)},${base}Z`;
-  const days = r.days.map((d, i) => {
+  const days = r.ends.map((end, i) => {
     const x0 = Math.max(left, x(i) - step / 2), x1 = Math.min(left + w, x(i) + step / 2);
     const v = r.counts[i];
-    return `<g class="rc-day"><title>${shortDay(d)}: ${fmtInt(v)} read${v === 1 ? "" : "s"}</title><rect x="${x0.toFixed(1)}" y="0" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${base}" fill="transparent"/><line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${topPad}" y2="${base}"/><circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${o.axes ? 2.8 : 2}"/></g>`;
+    return `<g class="rc-day"><title>${windowName(end)}: ${fmtInt(v)} read${v === 1 ? "" : "s"}</title><rect x="${x0.toFixed(1)}" y="0" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${base}" fill="transparent"/><line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${topPad}" y2="${base}"/><circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${o.axes ? 2.8 : 2}"/></g>`;
   });
   // the recent days: the same area, darker, from the first of them on
   const recent = o.recent && n > o.recent
@@ -230,8 +245,8 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
   const axes = o.axes
     ? `<line class="rc-grid" x1="${left}" x2="${left + w}" y1="${topPad}" y2="${topPad}"/><line class="rc-base" x1="${left}" x2="${left + w}" y1="${base}" y2="${base}"/>` +
       `<text x="${left - 4}" y="${topPad + 3.5}" text-anchor="end">${fmtInt(top)}</text><text x="${left - 4}" y="${base + 3.5}" text-anchor="end">0</text>` +
-      `<text x="${left}" y="${o.height - 2}">${shortDay(r.days[0])}</text>` +
-      (n > 1 ? `<text x="${left + w}" y="${o.height - 2}" text-anchor="end">${shortDay(r.days[n - 1])}</text>` : "")
+      `<text x="${left}" y="${o.height - 2}">${endDay(r.ends[0])}</text>` +
+      (n > 1 ? `<text x="${left + w}" y="${o.height - 2}" text-anchor="end">${endDay(r.ends[n - 1])}</text>` : "")
     : "";
   return html`<svg class="reads-chart${o.axes ? "" : " spark"}" viewBox="0 0 ${o.width} ${o.height}" width="${o.width}" height="${o.height}" role="img" aria-label="${o.label}">${raw(
     `${axes}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>${days.join("")}`,
@@ -241,15 +256,15 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
 
 const WEEK = 7;
 
-/** The paper page's block: all its reads and this week's, keyed to the chart's light and dark fill
- *  (the AI/people split on hover), then the chart. */
+/** The paper page's block: all its reads and the last 7 × 24 hours', keyed to the chart's light and
+ *  dark fill (the AI/people split on hover), then the chart. */
 export function readsBlock(r: Reads): Html {
-  const week = r.days.length > WEEK ? r.counts.slice(-WEEK).reduce((a, b) => a + b, 0) : null;
+  const week = r.ends.length > WEEK ? r.counts.slice(-WEEK).reduce((a, b) => a + b, 0) : null;
   const stat = (n: number, label: string, key: string) =>
     html`<span class="rs"><strong>${fmtInt(n)}</strong><span class="rs-label"><i class="rs-key ${key}"></i>${label}</span></span>`;
   return html`<div class="paper-reads">
       <a class="paper-reads-head" href="/popular" title="${split(r)} · best effort">${stat(r.total, `full-paper read${r.total === 1 ? "" : "s"}`, "all")}${week !== null && stat(week, "this week", "week")}</a>
-      ${readsChart(r, { width: 260, height: 78, axes: true, recent: week !== null ? WEEK : undefined, label: `Full-paper reads per day: ${fmtInt(r.total)} since ${shortDay(r.days[0])}${week !== null ? `, ${fmtInt(week)} in the last ${WEEK} days` : ""}` })}
+      ${readsChart(r, { width: 260, height: 78, axes: true, recent: week !== null ? WEEK : undefined, label: `Full-paper reads per 24 hours: ${fmtInt(r.total)} since ${endDay(r.ends[0] - DAY_MS)}${week !== null ? `, ${fmtInt(week)} in the last ${WEEK} days` : ""}` })}
     </div>`;
 }
 
@@ -263,10 +278,10 @@ export interface ReadPaper {
   reads: Reads;
 }
 
-/** The papers read most over the last `days` days, `limit` from `offset`, each with its daily
- *  reads over at least a week (for the row's wave), and how many are ranked in all. */
-export async function mostRead(env: Env, days: number, offset: number, limit: number): Promise<{ count: number; papers: ReadPaper[]; max: number; period: Period }> {
-  const period = span(days);
+/** The papers read most in the last `days` × 24 hours, `limit` from `offset`, each with its reads
+ *  per 24 hours over at least a week (for the row's wave), and how many are ranked in all. */
+export async function mostRead(env: Env, days: number, offset: number, limit: number): Promise<{ count: number; papers: ReadPaper[]; max: number; period: number }> {
+  const period = days;
   let ranked: Array<{ id: string; n: number }> = [];
   try {
     ranked = await ranking(env, days);
@@ -292,23 +307,23 @@ export async function mostRead(env: Env, days: number, offset: number, limit: nu
 }
 
 /** A list row for a read paper: title and authors, then its id, its wave and its reads. */
-export function readRow(p: ReadPaper, max: number, period: Period, o: { hidden?: boolean } = {}): Html {
-  const when = period.from === period.to ? shortDay(period.to) : `${shortDay(period.from)} – ${shortDay(period.to)}`;
-  // the AI/people split is over the wave's days: say it only when those are the period's
-  const ai = p.reads.total && p.reads.days[0] === period.from ? ` · ${split(p.reads)}` : "";
+export function readRow(p: ReadPaper, max: number, days: number, o: { hidden?: boolean } = {}): Html {
+  const when = days === 1 ? "last 24 h" : `last ${days} days`;
+  // the AI/people split is over the wave's windows: say it only when those are the period's
+  const ai = p.reads.total && p.reads.ends.length <= days ? ` · ${split(p.reads)}` : "";
   return row(
     html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`,
     p.authors.length ? shortAuthors(p.authors) : "",
-    html`<a class="paperlink" href="/${p.id}">${p.id}</a>${readsChart(p.reads, { width: 96, height: 24, max, label: `Reads per day of ${p.id}` })}<span class="reads-n" title="${fmtInt(p.n)} full-paper read${p.n === 1 ? "" : "s"}, ${when}${ai}">${fmtInt(p.n)}</span>`,
+    html`<a class="paperlink" href="/${p.id}">${p.id}</a>${readsChart(p.reads, { width: 96, height: 24, max, label: `Reads per 24 hours of ${p.id}` })}<span class="reads-n" title="${fmtInt(p.n)} full-paper read${p.n === 1 ? "" : "s"}, ${when}${ai}">${fmtInt(p.n)}</span>`,
     o,
   );
 }
 
 const PER_PAGE = 20;
-// Reads were first recorded on Nov 27, 2026: add Month (30) and longer once there is that much.
+// In 24-hour windows. Reads were first recorded on Nov 27, 2026: add Month (30) and longer once there is that much.
 const PERIODS: Array<[number, string]> = [[1, "Day"], [7, "Week"]];
 const DEFAULT_PERIOD = 7;
-/** Each row's wave covers at least this many days, so a one-day ranking still shows a trend. */
+/** Each row's wave covers at least this many windows, so a one-day ranking still shows a trend. */
 const ROW_CHART_DAYS = 7;
 
 /** /popular: the papers read most, each with its wave on one shared scale. */

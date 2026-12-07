@@ -4,26 +4,35 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testWorker } from "./harness";
-import { clearRankCache, countReads, daysBetween, isoDay, niceMax, readsChart, shortDay, SINCE, span } from "../src/reads";
+import { clearRankCache, countReads, DAY_MS, daysBetween, hourOf, niceMax, readsChart, shortDay, windows, windowsEnd } from "../src/reads";
 import { paperRead } from "../src/popular";
 
-test("days, spans and scales", () => {
+test("windows end at the top of the hour, never before SINCE; scales", () => {
   assert.deepEqual(daysBetween("2026-12-30", "2027-01-02"), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
-  const now = Date.parse("2027-01-10T12:00:00Z");
-  assert.deepEqual(span(7, now), { from: "2027-01-03", to: "2027-01-09" });
-  assert.deepEqual(span(90, now), { from: SINCE, to: "2027-01-09" });
+  const now = Date.parse("2027-01-10T12:34:00Z");
+  const end = Date.parse("2027-01-10T12:00:00Z");
+  assert.equal(windowsEnd(now), end);
+  assert.deepEqual(windows(3, now), [end - 2 * DAY_MS, end - DAY_MS, end]);
+  // Nov 27 00:00 to Jan 10 12:00 holds 44 whole windows
+  const all = windows(90, now);
+  assert.equal(all.length, 44);
+  assert.equal(new Date(all[0]).toISOString(), "2026-11-28T12:00:00.000Z");
   assert.deepEqual([0, 1, 3, 10, 11, 129, 775].map(niceMax), [1, 1, 5, 10, 20, 200, 1000]);
 });
 
-test("the chart labels its scale and days, and each day's count is in its tooltip", () => {
-  const svg = readsChart({ days: ["2026-12-03", "2026-12-04"], counts: [100, 129], total: 229, ai: 200 }, { width: 260, height: 78, axes: true, label: "x" }).value;
+test("the chart labels its scale and days, and each window's count is in its tooltip", () => {
+  const ends = [Date.parse("2026-12-03T17:00:00Z"), Date.parse("2026-12-04T17:00:00Z")];
+  const svg = readsChart({ ends, counts: [100, 129], total: 229, ai: 200 }, { width: 260, height: 78, axes: true, label: "x" }).value;
   assert.match(svg, />200<\/text>/);
   assert.match(svg, />0<\/text>/);
   assert.match(svg, />Dec 3<\/text>.*>Dec 4<\/text>/);
-  assert.match(svg, /<title>Dec 4: 129 reads<\/title>/);
-  const spark = readsChart({ days: ["2026-12-03"], counts: [1], total: 1, ai: 1 }, { width: 96, height: 24, label: "x" }).value;
+  assert.match(svg, /<title>24 h to Dec 4, 17:00 UTC: 129 reads<\/title>/);
+  // a window ending at midnight is the day before's
+  const midnight = readsChart({ ends: [Date.parse("2026-12-05T00:00:00Z")], counts: [1], total: 1, ai: 1 }, { width: 260, height: 78, axes: true, label: "x" }).value;
+  assert.match(midnight, />Dec 4<\/text>/);
+  const spark = readsChart({ ends: [ends[0]], counts: [1], total: 1, ai: 1 }, { width: 96, height: 24, label: "x" }).value;
   assert.doesNotMatch(spark, /<text/);
-  assert.match(spark, /<title>Dec 3: 1 read<\/title>/);
+  assert.match(spark, /<title>24 h to Dec 3, 17:00 UTC: 1 read<\/title>/);
 });
 
 test("a faked assistant doesn't count: ChatGPT must be verified, others must be off hosting networks", () => {
@@ -36,68 +45,80 @@ test("a faked assistant doesn't count: ChatGPT must be verified, others must be 
   assert.equal(paperRead(line({ agent: "meta", botCategory: "AI Crawler", asOrg: "Meta Platforms" })), null);
 });
 
-const add = (t: Awaited<ReturnType<typeof testWorker>>, paper: string, day: string, n: number, client = "chatgpt", reader = client) => {
-  for (let i = 0; i < n; i++) t.d1.run("INSERT INTO paper_reads (paper_id, day, reader, client) VALUES (?1, ?2, ?3, ?4)", paper, day, `${reader}-${i}`, client);
+const add = (t: Awaited<ReturnType<typeof testWorker>>, paper: string, at: string, n: number, client = "chatgpt", reader = client) => {
+  for (let i = 0; i < n; i++) t.d1.run("INSERT INTO read_events (paper_id, reader, at, client) VALUES (?1, ?2, ?3, ?4)", paper, `${reader}-${i}`, `${at}:00.000Z`, client);
 };
 
-test("the cron counts finished days, people and AI, leaves bulk downloads out, and redoes yesterday", async () => {
+test("the cron counts reads by hour, people and AI, leaves bulk downloads out, and redoes today and yesterday", async () => {
   const t = await testWorker();
-  const now = Date.parse("2026-12-20T05:00:00Z");
-  add(t, "2025/100", "2026-12-10", 3);
-  add(t, "2025/100", "2026-12-10", 1, "claude");
-  add(t, "2025/100", "2026-12-10", 5, "person");
-  add(t, "2025/100", "2026-12-19", 2);
-  add(t, "2025/100", "2026-12-20", 7); // today: not over yet
+  const now = Date.parse("2026-12-20T05:30:00Z");
+  add(t, "2025/100", "2026-12-10T08:15", 3);
+  add(t, "2025/100", "2026-12-10T08:15", 1, "claude");
+  add(t, "2025/100", "2026-12-10T08:40", 5, "person");
+  add(t, "2025/100", "2026-12-19T23:10", 2);
+  add(t, "2025/100", "2026-12-20T04:05", 7);
   // a sandbox address downloading 25 papers on the 19th is left out; ChatGPT's busy shared address
   // and a person reading as many are not
-  for (let i = 1; i <= 25; i++) t.d1.run("INSERT INTO paper_reads (paper_id, day, reader, client) VALUES (?1, '2026-12-19', 'bulk', 'openai-sandbox'), (?1, '2026-12-19', 'pool', 'chatgpt'), (?1, '2026-12-19', 'reader', 'person')", `2025/${200 + i}`);
-  const counted = await countReads(t.env, now);
-  assert.ok(counted.includes("2026-12-10") && counted.includes("2026-12-19") && !counted.includes("2026-12-20"));
-  const rows = () => t.d1.rows<{ paper_id: string; day: string; people: number; ai: number }>("SELECT paper_id, day, people, ai FROM paper_daily_reads WHERE paper_id IN ('2025/100', '2025/201') ORDER BY paper_id, day").map((r) => `${r.paper_id} ${r.day} ${r.people} ${r.ai}`);
-  assert.deepEqual(rows(), ["2025/100 2026-12-10 5 4", "2025/100 2026-12-19 0 2", "2025/201 2026-12-19 1 1"]);
+  for (let i = 1; i <= 25; i++) {
+    t.d1.run("INSERT INTO read_events (paper_id, reader, at, client) VALUES (?1, 'bulk', '2026-12-19T10:00:00.000Z', 'openai-sandbox'), (?1, 'pool', '2026-12-19T10:00:00.000Z', 'chatgpt'), (?1, 'reader', '2026-12-19T10:00:00.000Z', 'person')", `2025/${200 + i}`);
+  }
+  assert.deepEqual(await countReads(t.env, now), ["2026-12-10", "2026-12-19", "2026-12-20"]);
+  const rows = (ids = "'2025/100', '2025/201'") => t.d1.rows<{ paper_id: string; hour: string; people: number; ai: number }>(`SELECT paper_id, hour, people, ai FROM paper_hourly_reads WHERE paper_id IN (${ids}) ORDER BY paper_id, hour`).map((r) => `${r.paper_id} ${r.hour} ${r.people} ${r.ai}`);
+  assert.deepEqual(rows(), ["2025/100 2026-12-10T08 5 4", "2025/100 2026-12-19T23 0 2", "2025/100 2026-12-20T04 0 7", "2025/201 2026-12-19T10 1 1"]);
   // a late read of yesterday is picked up on the next run; days already counted stay as they are
-  add(t, "2025/100", "2026-12-19", 1, "person", "late");
-  t.d1.run("DELETE FROM paper_reads WHERE day = '2026-12-10'");
-  assert.deepEqual(await countReads(t.env, now), ["2026-12-19"]);
-  assert.deepEqual(rows(), ["2025/100 2026-12-10 5 4", "2025/100 2026-12-19 1 2", "2025/201 2026-12-19 1 1"]);
+  add(t, "2025/100", "2026-12-19T23:50", 1, "person", "late");
+  t.d1.run("DELETE FROM read_events WHERE at < '2026-12-11'");
+  assert.deepEqual(await countReads(t.env, now), ["2026-12-19", "2026-12-20"]);
+  assert.deepEqual(rows(), ["2025/100 2026-12-10T08 5 4", "2025/100 2026-12-19T23 1 2", "2025/100 2026-12-20T04 0 7", "2025/201 2026-12-19T10 1 1"]);
+  // an assistant address that turns out to bulk-download later in its day drops out of what it read before
+  for (let i = 1; i <= 5; i++) add(t, `2025/${300 + i}`, "2026-12-20T01:00", 1, "claude", "slow");
+  await countReads(t.env, now);
+  assert.deepEqual(rows("'2025/301'"), ["2025/301 2026-12-20T01 0 1"]);
+  for (let i = 6; i <= 21; i++) add(t, `2025/${300 + i}`, "2026-12-20T05:00", 1, "claude", "slow");
+  await countReads(t.env, now);
+  assert.deepEqual(rows("'2025/301'"), []);
 });
 
-test("paper pages, the paper JSON and /popular show reads up to yesterday", async () => {
+test("paper pages, the paper JSON and /popular show reads in 24-hour windows up to the top of the hour", async () => {
   const t = await testWorker();
   t.paper("2025/100", ["Ada Lovelace"]);
   t.paper("2025/200", ["Alan Turing"]);
   t.paper("2025/300", ["Grace Hopper"]);
-  const [d3, d2, d1, today] = [isoDay(-3), isoDay(-2), isoDay(-1), isoDay(0)];
+  // the hour starting k hours before the windows' end: k = 1..24 is the last window, 25..48 the one before
+  const end = windowsEnd();
+  const h = (k: number) => hourOf(end - k * 3600e3);
   t.d1.run(
-    "INSERT INTO paper_daily_reads (paper_id, day, people, ai) VALUES ('2025/200', ?1, 2, 40), ('2025/200', ?2, 0, 10), ('2025/200', ?3, 3, 0), ('2025/100', ?2, 1, 3), ('2025/300', ?4, 0, 30)",
-    d3, d2, d1, today,
+    "INSERT INTO paper_hourly_reads (paper_id, hour, people, ai) VALUES ('2025/200', ?1, 2, 40), ('2025/200', ?2, 0, 10), ('2025/200', ?3, 3, 0), ('2025/100', ?2, 1, 3), ('2025/300', ?4, 0, 30)",
+    h(60), h(30), h(2), h(0),
   );
 
   const p200 = await t.text("/2025/200");
   // all its reads and the last week's (all three days here), keyed to the chart's fills
   assert.match(p200, /<a class="paper-reads-head" href="\/popular" title="AI 91% · people 9% · best effort"><span class="rs"><strong>55<\/strong><span class="rs-label"><i class="rs-key all"><\/i>full-paper reads<\/span><\/span><span class="rs"><strong>55<\/strong><span class="rs-label"><i class="rs-key week"><\/i>this week<\/span><\/span><\/a>/);
   assert.match(p200, /<path class="rc-area rc-recent" d="[^"]+" clip-path="url\(#rc-recent\)"\/>/);
-  assert.ok(p200.includes(`<title>${shortDay(d1)}: 3 reads</title>`));
-  assert.doesNotMatch(await t.text("/2025/300"), /paper-reads/, "no block without reads before today");
+  const iso = new Date(end).toISOString();
+  assert.ok(p200.includes(`<title>24 h to ${shortDay(iso)}, ${iso.slice(11, 16)} UTC: 3 reads</title>`));
+  assert.doesNotMatch(await t.text("/2025/300"), /paper-reads/, "the hour under way isn't counted yet");
 
-  const json = (await (await t.get("/api/papers/2025/100")).json()) as { reads: { total: number; ai: number; to: string; by_day: Record<string, number> } };
-  assert.deepEqual(json.reads.by_day, { [d2]: 4 });
+  const json = (await (await t.get("/api/papers/2025/100")).json()) as { reads: { total: number; ai: number; to: string; per_24h: number[] } };
+  assert.deepEqual(json.reads.per_24h.slice(-2), [4, 0]);
+  assert.equal(json.reads.per_24h.reduce((a, b) => a + b), 4);
   assert.equal(json.reads.total, 4);
   assert.equal(json.reads.ai, 3);
-  assert.equal(json.reads.to, d1);
+  assert.equal(json.reads.to, iso);
   assert.equal(((await (await t.get("/api/papers/2025/300")).json()) as { reads: unknown }).reads, null);
 
   clearRankCache();
   const pop = await t.text("/popular");
   assert.deepEqual([...pop.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
-  assert.match(pop, /<span class="reads-n" title="55 full-paper reads, [A-Z][a-z]{2} \d+ – [A-Z][a-z]{2} \d+ · AI 91% · people 9%">55<\/span>/);
+  assert.match(pop, /<span class="reads-n" title="55 full-paper reads, last 7 days · AI 91% · people 9%">55<\/span>/);
   assert.match(pop, /<a href="\/popular\?days=1">Day<\/a>/);
   assert.match(pop, /<a href="\/popular" aria-current="page">Week<\/a>/);
-  // yesterday alone: only 2025/200 was read; its wave still covers the week
+  // the last 24 hours: only 2025/200 was read; its wave still covers the week
   const day = await t.text("/popular?days=1");
   assert.match(day, /aria-current="page">Day/);
   assert.deepEqual([...day.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200"]);
   // the split is over the wave's week, not the day: left out
-  assert.match(day, /<span class="reads-n" title="3 full-paper reads, [A-Z][a-z]{2} \d+">3<\/span>/);
-  assert.equal([...day.matchAll(/<g class="rc-day">/g)].length, Math.min(7, daysBetween(SINCE, d1).length));
+  assert.match(day, /<span class="reads-n" title="3 full-paper reads, last 24 h">3<\/span>/);
+  assert.equal([...day.matchAll(/<g class="rc-day">/g)].length, windows(7).length);
 });

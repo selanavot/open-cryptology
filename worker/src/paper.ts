@@ -619,10 +619,10 @@ export async function apiPaper(
     versions: versions.map((v) => versionJson(origin, id, v, p.pdf_key)),
     other_sources: sources.map((s) => ({ kind: s.kind, url: s.url, captured_at: s.captured_at, size: s.size })),
     bibtex: bibtex(p, env.ORIGIN_BASE),
-    // Best effort: reads of the PDF or text per day by people and AI assistants (each address once a day; crawlers and
-    // bulk downloads left out), up to yesterday.
+    // Best effort: reads of the PDF or text by people and AI assistants per 24 hours, oldest first,
+    // up to the top of the hour (each address once a day; crawlers and bulk downloads left out).
     reads: reads
-      ? { total: reads.total, ai: reads.ai, from: reads.days[0], to: reads.days[reads.days.length - 1], by_day: Object.fromEntries(reads.days.flatMap((d, i) => (reads.counts[i] ? [[d, reads.counts[i]]] : []))) }
+      ? { total: reads.total, ai: reads.ai, from: new Date(reads.ends[0] - 86400e3).toISOString(), to: new Date(reads.ends[reads.ends.length - 1]).toISOString(), per_24h: reads.counts }
       : null,
   }, 200, p.withdrawn ? "public, max-age=3600" : "public, max-age=600");
 }

@@ -27,7 +27,7 @@
     { "pattern": "opencryptology.org", "custom_domain": true },
     { "pattern": "www.opencryptology.org", "custom_domain": true }
   ],
-  "triggers": { "crons": ["17 */4 * * *"] },
+  "triggers": { "crons": ["17 */4 * * *", "2 * * * *"] },
   // Workers Logs: keeps console output for 7 days, including the one line per request that
   // logRequest (src/reqlog.ts) writes. Cloudflare's automatic invocation logs stay off: they would
   // double the number of log events and add little that the request line doesn't already hold.

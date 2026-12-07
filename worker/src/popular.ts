@@ -1,9 +1,9 @@
 // Paper reads: each time a person (who came by a link, see cameBy) or an AI assistant reading for
 // one (reqlog.ts clientOf: "person", "agent") opens an ePrint paper's full text — its PDF, a stored
-// version or its Markdown, not the abstract page or JSON — one row per paper, day and address goes
-// in paper_reads, so one busy reader counts once a day however many requests it sends. reads.ts
-// counts them per day for paper pages, /popular and the homepage. Rows older than KEEP_DAYS are
-// pruned by the cron.
+// version or its Markdown, not the abstract page or JSON — a read_events row goes in, at most one per
+// paper and address in 24 hours, so a busy reader counts once a day however many requests it sends.
+// reads.ts counts them hourly for paper pages, /popular and the homepage. Rows older than KEEP_DAYS
+// are pruned by the cron.
 import type { Env } from "./db";
 import { paperOf } from "./reqlog";
 
@@ -73,7 +73,7 @@ export function linkArrival(line: Record<string, unknown>): { day: string; reade
 }
 
 /**
- * The paper_reads row for a logged request (reqlog.ts requestLine), or null if it isn't a read.
+ * The read for a logged request (reqlog.ts requestLine), or null if it isn't one.
  * ifArrived: a person's click on our page, which counts only if they came by an outside link that day.
  */
 export function paperRead(line: Record<string, unknown>): { paper: string; day: string; reader: string; client: string; ifArrived?: true } | null {
@@ -101,37 +101,46 @@ export function paperRead(line: Record<string, unknown>): { paper: string; day: 
   return ifArrived ? { ...read, ifArrived: true } : read;
 }
 
-// Rows this isolate already wrote, so repeat requests (a PDF in ranges, the page then the PDF) skip D1.
-const seen = new Set<string>();
+const DAY_MS = 86400e3;
 
-function once(key: string): boolean {
-  if (seen.has(key)) return false;
+// Rows this isolate wrote, and when, so repeat requests (a PDF in ranges, the page then the PDF)
+// skip D1 for the next 24 hours.
+const seen = new Map<string, number>();
+
+function once(key: string, now: number): boolean {
+  const t = seen.get(key);
+  if (t !== undefined && now - t < DAY_MS) return false;
   if (seen.size > 20000) seen.clear();
-  seen.add(key);
+  seen.set(key, now);
   return true;
 }
 
 export async function recordPaperRead(env: Env, line: Record<string, unknown>): Promise<void> {
+  const now = Date.now();
   const a = linkArrival(line);
-  if (a && once(`arrived|${a.day}|${a.reader}`)) {
+  if (a && once(`arrived|${a.day}|${a.reader}`, now)) {
     await env.DB.prepare("INSERT OR IGNORE INTO link_arrivals (day, reader) VALUES (?1, ?2)").bind(a.day, a.reader).run();
   }
   const r = paperRead(line);
   if (!r) return;
-  const key = `${r.paper}|${r.day}|${r.reader}`;
-  if (seen.has(key)) return;
+  const key = `${r.paper}|${r.reader}`;
+  const t = seen.get(key);
+  if (t !== undefined && now - t < DAY_MS) return;
   if (r.ifArrived && !(await env.DB.prepare("SELECT 1 FROM link_arrivals WHERE day = ?1 AND reader = ?2").bind(r.day, r.reader).first())) return;
-  once(key);
-  await env.DB.prepare("INSERT OR IGNORE INTO paper_reads (paper_id, day, reader, client) VALUES (?1, ?2, ?3, ?4)")
-    .bind(r.paper, r.day, r.reader, r.client)
+  once(key, now);
+  // once per paper and address in 24 hours (the primary key's prefix finds the last)
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO read_events (paper_id, reader, at, client) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM read_events WHERE paper_id = ?1 AND reader = ?2 AND at > ?5)",
+  )
+    .bind(r.paper, r.reader, new Date(now).toISOString(), r.client, new Date(now - DAY_MS).toISOString())
     .run();
 }
 
 export async function prunePaperReads(env: Env): Promise<number> {
-  const cutoff = new Date(Date.now() - KEEP_DAYS * 86400e3).toISOString().slice(0, 10);
-  const yesterday = new Date(Date.now() - 86400e3).toISOString().slice(0, 10);
+  const cutoff = new Date(Date.now() - KEEP_DAYS * DAY_MS).toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - DAY_MS).toISOString().slice(0, 10);
   const [r, a] = await env.DB.batch([
-    env.DB.prepare("DELETE FROM paper_reads WHERE day < ?1").bind(cutoff),
+    env.DB.prepare("DELETE FROM read_events WHERE at < ?1").bind(cutoff),
     env.DB.prepare("DELETE FROM link_arrivals WHERE day < ?1").bind(yesterday),
   ]);
   return r.meta.changes + a.meta.changes;

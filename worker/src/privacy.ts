@@ -23,7 +23,7 @@ export function privacyPage(env: Env): Response {
   asked for (including search terms), your IP address, network and approximate location, your
   browser's user-agent and language, the page that linked you here, and, if you are signed in, the
   name shown on your account. We use it to understand how the site is used, by people and by the AI
-  assistants they send, and to tell readers from crawlers. Daily counts of each paper's reads are
+  assistants they send, and to tell readers from crawlers. Counts of each paper's reads are
   public; the addresses behind them are not.</p>
 
   <h2>Accounts</h2>

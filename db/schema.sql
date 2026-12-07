@@ -517,10 +517,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS bot_workflows_workflow ON bot_workflows(reposi
 
 -- paper reads (2026-12): worker/src/popular.ts. Run on an existing database with:
 --   sed -n '/^-- paper reads (2026-12)/,$p' db/schema.sql
--- (idempotent). One row per ePrint paper, day and address that opened its PDF or text (a person,
--- or an AI assistant reading for one): the homepage's popular papers. reader is the IP address (an IPv6
--- one by its /64). The cron deletes rows older than 35 days. Never shown; only daily counts are
--- (paper_daily_reads, below).
+-- (idempotent). No longer written: replaced by read_events (below), to drop once that is live.
+-- One row per ePrint paper, day and address that read it.
 CREATE TABLE IF NOT EXISTS paper_reads (
   paper_id  TEXT NOT NULL,                   -- '2024/123'
   day       TEXT NOT NULL,                   -- 'YYYY-MM-DD' (UTC)
@@ -541,23 +539,35 @@ ALTER TABLE users ADD COLUMN website TEXT;   -- an http(s) URL, or NULL
 ALTER TABLE users ADD COLUMN photo TEXT;
 ALTER TABLE users ADD COLUMN photo_at TEXT;  -- when bot_avatar was last set: busts caches of /u/<id>/avatar.jpg
 
--- paper daily reads (2026-12): worker/src/reads.ts. Run on an existing database with:
---   sed -n '/^-- paper daily reads (2026-12)/,$p' db/schema.sql
--- (idempotent). How many addresses read a paper on a day (paper_reads rows), counted by the cron
--- once the day is over and kept for good (paper_reads keeps 35 days). Addresses that read more
--- than 20 papers that day are left out (bulk downloads), except people and ChatGPT. Shown on paper pages,
--- /popular and in the paper JSON.
-CREATE TABLE IF NOT EXISTS paper_daily_reads (
+-- paper reads by hour (2026-12): worker/src/popular.ts, worker/src/reads.ts. Run on an existing
+-- database with:
+--   sed -n '/^-- paper reads by hour (2026-12)/,$p' db/schema.sql
+-- (idempotent). Replaces paper_reads (above), no longer written.
+-- One row each time an address reads an ePrint paper's PDF or text, at most once per paper and
+-- address in 24 hours (a person, or an AI assistant reading for one). reader is the IP address (an
+-- IPv6 one by its /64). The cron deletes rows older than 35 days. Never shown; only counts are.
+CREATE TABLE IF NOT EXISTS read_events (
   paper_id  TEXT NOT NULL,                   -- '2024/123'
-  day       TEXT NOT NULL,                   -- 'YYYY-MM-DD' (UTC)
+  reader    TEXT NOT NULL,
+  at        TEXT NOT NULL,                   -- ISO time (UTC)
+  client    TEXT NOT NULL,                   -- 'person', or the agent (reqlog.ts clientOf): chatgpt, claude, ...
+  PRIMARY KEY (paper_id, reader, at)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS read_events_at ON read_events(at);
+-- How many reads of a paper an hour had (read_events rows), counted by the cron every hour and kept
+-- for good. Assistant addresses that read more than 20 papers in a day (UTC) are left out (bulk
+-- downloads). Shown in 24-hour windows on paper pages, /popular, the homepage and the paper JSON.
+CREATE TABLE IF NOT EXISTS paper_hourly_reads (
+  paper_id  TEXT NOT NULL,                   -- '2024/123'
+  hour      TEXT NOT NULL,                   -- 'YYYY-MM-DDTHH' (UTC)
   people    INTEGER NOT NULL,
   ai        INTEGER NOT NULL,                -- AI assistants reading for someone
-  PRIMARY KEY (paper_id, day)
+  PRIMARY KEY (paper_id, hour)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS paper_daily_reads_day ON paper_daily_reads(day, paper_id);
+CREATE INDEX IF NOT EXISTS paper_hourly_reads_hour ON paper_hourly_reads(hour, paper_id);
 -- Addresses of people who came by a link from another site or an AI answer that day
 -- (worker/src/popular.ts): their PDF clicks on our pages count as reads for the rest of the day.
--- reader as in paper_reads. The cron deletes days before yesterday.
+-- reader as in read_events. The cron deletes days before yesterday.
 CREATE TABLE IF NOT EXISTS link_arrivals (
   day       TEXT NOT NULL,                   -- 'YYYY-MM-DD' (UTC)
   reader    TEXT NOT NULL,
