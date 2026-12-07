@@ -89,7 +89,12 @@ test("paper pages, the paper JSON and /popular show reads up to yesterday", asyn
   const pop = await t.text("/popular");
   assert.deepEqual([...pop.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
   assert.match(pop, /<span class="reads-n" title="AI assistants 91% · people 9%">55<\/span>/);
-  assert.match(pop, /<a href="\/popular\?days=7">Week<\/a>/);
-  assert.match(pop, /<a href="\/popular" aria-current="page">Month<\/a>/);
-  assert.match(await t.text("/popular?days=7"), /aria-current="page">Week/);
+  assert.match(pop, /<a href="\/popular\?days=1">Day<\/a>/);
+  assert.match(pop, /<a href="\/popular" aria-current="page">Week<\/a>/);
+  // yesterday alone: only 2025/200 was read; its wave still covers the week
+  const day = await t.text("/popular?days=1");
+  assert.match(day, /aria-current="page">Day/);
+  assert.deepEqual([...day.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200"]);
+  assert.match(day, /<span class="reads-n" [^>]*>3<\/span>/);
+  assert.equal([...day.matchAll(/<g class="rc-day">/g)].length, Math.min(7, daysBetween(SINCE, d1).length));
 });

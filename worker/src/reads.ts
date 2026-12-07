@@ -240,12 +240,16 @@ export function readsBlock(r: Reads): Html {
 // ---------------------------------------------------------------------------- /popular
 
 const PER_PAGE = 20;
-const PERIODS: Array<[number, string]> = [[7, "Week"], [30, "Month"], [CHART_DAYS, "3 months"]];
+// Reads were first recorded on Nov 27, 2026: add Month (30) and longer once there is that much.
+const PERIODS: Array<[number, string]> = [[1, "Day"], [7, "Week"]];
+const DEFAULT_PERIOD = 7;
+/** Each row's wave covers at least this many days, so a one-day ranking still shows a trend. */
+const ROW_CHART_DAYS = 7;
 
 /** /popular: the papers read most, each with its wave on one shared scale. */
 export async function popularPage(env: Env, url: URL): Promise<Response> {
   const asked = Number(url.searchParams.get("days"));
-  const days = PERIODS.some(([d]) => d === asked) ? asked : 30;
+  const days = PERIODS.some(([d]) => d === asked) ? asked : DEFAULT_PERIOD;
   const pageNo = Math.max(1, Math.min(1000, Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
   let ranked: Array<{ id: string; n: number }> = [];
   try {
@@ -263,14 +267,14 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
           .bind(...ids)
           .all<P>()
           .then((r) => new Map(r.results.map((p) => [p.id, p]))),
-        readsOf(env, ids, days),
+        readsOf(env, ids, Math.max(days, ROW_CHART_DAYS)),
       ])
     : [new Map<string, P>(), new Map<string, Reads>()];
   const max = Math.max(1, ...[...reads.values()].flatMap((r) => r.counts));
   const href = (o: { days?: number; page?: number }) => {
     const q = new URLSearchParams();
     const d = o.days ?? days;
-    if (d !== 30) q.set("days", String(d));
+    if (d !== DEFAULT_PERIOD) q.set("days", String(d));
     if ((o.page ?? 1) > 1) q.set("page", String(o.page));
     const s = q.toString();
     return s ? `/popular?${s}` : "/popular";
