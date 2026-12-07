@@ -299,13 +299,16 @@ export function clearCookies(): string[] {
   return [`${SESSION_COOKIE}=; HttpOnly; ${cookieAttrs(0)}`, `${LOGIN_COOKIE}=; ${cookieAttrs(0)}`];
 }
 
-async function startSession(env: Env, user: User): Promise<string[]> {
-  const tok = randomToken();
+const sessionCookies = (tok: string, user: User): string[] => [`${SESSION_COOKIE}=${tok}; HttpOnly; ${cookieAttrs(COOKIE_MAX_AGE)}`, loginCookie(user)];
+
+/** A new session; `tok` is the callback's token (callbackToken) on an OAuth sign-in, else random. */
+async function startSession(env: Env, user: User, tok = randomToken()): Promise<string[]> {
   const t = nowIso();
-  await env.DB.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen) VALUES (?1, ?2, ?3, ?4, ?3)")
+  // DO NOTHING: two copies of one callback that both got through make the same session.
+  await env.DB.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen) VALUES (?1, ?2, ?3, ?4, ?3) ON CONFLICT (id) DO NOTHING")
     .bind(await sha256hex(tok), user.id, t, later(SESSION_DAYS * DAY_MS))
     .run();
-  return [`${SESSION_COOKIE}=${tok}; HttpOnly; ${cookieAttrs(COOKIE_MAX_AGE)}`, loginCookie(user)];
+  return sessionCookies(tok, user);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -389,7 +392,7 @@ export async function signInWith(env: Env, v: Verified): Promise<string> {
 /** The end of every provider's callback: link to the signed-in account, or sign in. Adding a
  *  sign-in that already belongs to another account offers to merge the two (/account/merge):
  *  having just signed in with it, the person can reach that account anyway. */
-async function identityDone(env: Env, req: Request, v: Verified, mode: "login" | "link", next: string, extraCookies: string[] = [], ctx?: ExecutionContext): Promise<Response> {
+async function identityDone(env: Env, req: Request, v: Verified, mode: "login" | "link", next: string, extraCookies: string[] = [], ctx?: ExecutionContext, sessionToken?: string): Promise<Response> {
   if (mode === "link") {
     const me = await currentUser(env, req);
     if (!me) return authMessage(env, 401, "Logged out", "Log in again, then add the account.", "/account", extraCookies);
@@ -408,7 +411,7 @@ async function identityDone(env: Env, req: Request, v: Verified, mode: "login" |
   // Drop the session this browser held before, if any, rather than leaving it valid.
   const old = cookies(req).get(SESSION_COOKIE);
   if (old) await env.DB.prepare("DELETE FROM sessions WHERE id = ?1").bind(await sha256hex(old)).run();
-  return redirect303(safeNext(next), [...extraCookies, ...(await startSession(env, user))]);
+  return redirect303(safeNext(next), [...extraCookies, ...(await startSession(env, user, sessionToken))]);
 }
 
 /** Adding a sign-in to an account takes a deliberate click on /account: link=1 and a same-origin
@@ -426,6 +429,7 @@ async function startMode(env: Env, req: Request, url: URL): Promise<"login" | "l
 interface OAuthState {
   s: string; // state
   v: string; // PKCE verifier
+  k?: string; // secret for this sign-in's session token (callbackToken); only in this cookie
   n: string; // where to go afterwards
   m: "login" | "link";
 }
@@ -458,7 +462,7 @@ async function oauthRedirect(authorizeUrl: string, params: Record<string, string
     u.searchParams.set("code_challenge", await pkceChallenge(v));
     u.searchParams.set("code_challenge_method", "S256");
   }
-  const cookie = b64url(new TextEncoder().encode(JSON.stringify({ s, v, ...st })));
+  const cookie = b64url(new TextEncoder().encode(JSON.stringify({ s, v, k: randomToken(32), ...st })));
   return redirect303(u.toString(), [`${OAUTH_COOKIE}=${cookie}; HttpOnly; ${cookieAttrs(600)}`]);
 }
 
@@ -468,6 +472,34 @@ function oauthCallbackState(req: Request, url: URL): OAuthState | null {
   return st && url.searchParams.get("state") === st.s && url.searchParams.get("code") ? st : null;
 }
 const clearOAuthCookie = `${OAUTH_COOKIE}=; HttpOnly; ${cookieAttrs(0)}`;
+
+// A browser can send the same callback more than once: the response to the first was lost (a flaky
+// connection) or dropped by a second navigation, and the provider's code is spent, so the copy
+// can't be exchanged again. So the session token comes from the callback itself: a secret that
+// only this browser and we hold (in its OAuth cookie; never in a URL or sent to the provider),
+// plus the code. A copy that still brings the cookie gets the same session back, for as long as
+// the cookie lives.
+const RESUME_MS = 600_000; // the OAuth cookie's lifetime
+const RESUME_WAIT_MS = 600; // between looks for a copy still running (4 looks)
+
+async function callbackToken(st: OAuthState, code: string): Promise<string | undefined> {
+  if (typeof st.k !== "string" || st.k.length < 40) return undefined; // a cookie from before callbackToken
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`oc-session\n${st.k}\n${code}`));
+  return b64url(new Uint8Array(d));
+}
+
+/** The sign-in a copy of this callback already finished, sent again; or null. */
+async function resumeSignIn(env: Env, st: OAuthState, code: string): Promise<Response | null> {
+  const tok = await callbackToken(st, code);
+  if (!tok) return null;
+  const s = await env.DB.prepare("SELECT user_id FROM sessions WHERE id = ?1 AND created_at > ?2 AND expires_at > ?3")
+    .bind(await sha256hex(tok), later(-RESUME_MS), nowIso())
+    .first<{ user_id: string }>();
+  const user = s && (await loadUser(env, s.user_id));
+  if (!user) return null;
+  console.log({ kind: "auth", event: "callback-resumed" });
+  return redirect303(safeNext(st.n), [clearOAuthCookie, ...sessionCookies(tok, user)]);
+}
 
 export const UA = "open-cryptology (+https://github.com/selanavot/open-cryptology)";
 
@@ -540,13 +572,26 @@ export async function handleAuth(req: Request, env: Env, url: URL, ctx?: Executi
     const st = oauthCallbackState(req, url);
     if (!st) {
       const cancelled = url.searchParams.get("error") === "access_denied";
+      // An old callback in a browser that is signed in by now (one of its copies got through).
+      if (!cancelled && (await currentUser(env, req))) return redirect303("/account");
       return authMessage(env, 400, cancelled ? "Sign-in cancelled" : "Sign-in failed",
         cancelled ? `You didn't authorize the ${label} sign-in.` : "The sign-in link expired or was already used. Please try again.");
     }
     if (!p.ready(env)) return authMessage(env, 503, "Sign-in isn't set up", `${label} sign-in isn't configured on this server yet.`);
-    const v = await p.exchange(env, url.searchParams.get("code")!, st.v, redirectUri);
-    if (!v) return authMessage(env, 502, "Sign-in failed", `${label} didn't confirm the sign-in. Please try again.`, st.n, [clearOAuthCookie]);
-    return identityDone(env, req, v, st.m, st.n, [clearOAuthCookie], ctx);
+    const code = url.searchParams.get("code")!;
+    const resumed = st.m === "login" ? await resumeSignIn(env, st, code) : null;
+    if (resumed) return resumed;
+    const v = await p.exchange(env, code, st.v, redirectUri);
+    if (!v) {
+      // The code may be spent by a copy of this callback still running: give it a moment to finish.
+      for (let i = 0; st.m === "login" && st.k && i < 4; i++) {
+        await new Promise((r) => setTimeout(r, RESUME_WAIT_MS));
+        const again = await resumeSignIn(env, st, code);
+        if (again) return again;
+      }
+      return authMessage(env, 502, "Sign-in failed", `${label} didn't confirm the sign-in. Please try again.`, st.n, [clearOAuthCookie]);
+    }
+    return identityDone(env, req, v, st.m, st.n, [clearOAuthCookie], ctx, st.m === "login" ? await callbackToken(st, code) : undefined);
   }
 
   // Local testing without OAuth apps: made-up accounts. Needs AUTH_DEV_LOGIN=1 *and* a localhost
