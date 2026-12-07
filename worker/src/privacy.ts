@@ -23,7 +23,8 @@ export function privacyPage(env: Env): Response {
   asked for (including search terms), your IP address, network and approximate location, your
   browser's user-agent and language, the page that linked you here, and, if you are signed in, the
   name shown on your account. We use it to understand how the site is used, by people and by the AI
-  assistants they send, and to tell readers from crawlers.</p>
+  assistants they send, and to tell readers from crawlers. Daily counts of AI assistants' reads of
+  each paper are public; the addresses behind them are not.</p>
 
   <h2>Accounts</h2>
   <p>You sign in with GitHub, Google or ORCID. We never see your password, and we don't keep the

@@ -26,6 +26,7 @@ import { handleComments, isCommentsPath } from "./comments";
 import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
 import { prunePaperReads, recordPaperRead } from "./popular";
+import { popularPage, rollUpAiReads } from "./aireads";
 import { handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
 
@@ -195,6 +196,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return apiFulltext(env, url, url.searchParams.get("q") ?? "", true);
     case "/missing":
       return missingPage(env, url);
+    case "/popular":
+      return popularPage(env, url);
     case "/api/missing":
       return apiMissing(env, url);
     case "/api/events":
@@ -288,11 +291,18 @@ export default {
     );
     // Review emails are throttled per upload; this sends one for uploads queued since the last.
     if (env.SITE_URL) ctx.waitUntil(notifyReview(env, env.SITE_URL));
+    // Roll finished days of AI reads up for good (aireads.ts) before old paper reads are pruned.
     ctx.waitUntil(
-      prunePaperReads(env).then(
-        (n) => console.log("paper reads pruned", n),
-        (e) => console.error("paper reads prune failed", e instanceof Error ? e.message : String(e)),
-      ),
+      rollUpAiReads(env)
+        .then(
+          (days) => console.log("ai reads rolled up", days.join(" ")),
+          (e) => console.error("ai reads rollup failed", e instanceof Error ? e.message : String(e)),
+        )
+        .then(() => prunePaperReads(env))
+        .then(
+          (n) => console.log("paper reads pruned", n),
+          (e) => console.error("paper reads prune failed", e instanceof Error ? e.message : String(e)),
+        ),
     );
   },
 } satisfies ExportedHandler<Env>;

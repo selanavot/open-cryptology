@@ -1,3 +1,4 @@
+import { paperReads, readsBlock } from "./aireads";
 import { pendingDuplicate, queueForReview } from "./quarantine";
 import { publishUpload } from "./publish";
 import { activeContentScan, ipHash, overLimit, scanPdf } from "./uploadguard";
@@ -40,7 +41,7 @@ export async function paperPage(
   const affs = parseAffiliations(p.affiliations);
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
   const [versions, doc] = await Promise.all([getVersions(env, id), pdfHref && textAllowed(p) ? textDoc(env, id) : null]);
-  const thread = await loadThread(env, id);
+  const [thread, reads] = await Promise.all([loadThread(env, id), paperReads(env, id)]);
   const linked = await linkedPositions(env, id);
   const title = p.title || `Withdrawn paper ${id}`;
 
@@ -71,6 +72,7 @@ export async function paperPage(
       ${!withdrawn && p.updated && p.updated !== p.submitted && html`<dt>Updated</dt><dd><time datetime="${p.updated}">${day(p.updated)}</time></dd>`}
       ${versionsList(id, versions)}
     </dl>
+    ${reads && readsBlock(reads)}
     ${claimCard(p.id)}
     <p class="meta-report"><a href="/contact#paper=${p.id}" rel="nofollow">Report a problem</a></p>
   </div>
@@ -566,7 +568,7 @@ export async function apiPaper(
     );
   }
   const lic = licenseInfo(p, env.ORIGIN_BASE);
-  const [sources, versions, doc] = await Promise.all([getSources(env, id), getVersions(env, id), textDoc(env, id)]);
+  const [sources, versions, doc, reads] = await Promise.all([getSources(env, id), getVersions(env, id), textDoc(env, id), paperReads(env, id)]);
   const affs = p.affiliations ? parseAffiliations(p.affiliations) : null;
   return json({
     id,
@@ -617,5 +619,9 @@ export async function apiPaper(
     versions: versions.map((v) => versionJson(origin, id, v, p.pdf_key)),
     other_sources: sources.map((s) => ({ kind: s.kind, url: s.url, captured_at: s.captured_at, size: s.size })),
     bibtex: bibtex(p, env.ORIGIN_BASE),
+    // Best effort: AI assistants' reads per day (each address once a day; crawlers left out), up to yesterday.
+    ai_reads: reads
+      ? { total: reads.total, from: reads.days[0], to: reads.days[reads.days.length - 1], by_day: Object.fromEntries(reads.days.flatMap((d, i) => (reads.counts[i] ? [[d, reads.counts[i]]] : []))) }
+      : null,
   }, 200, p.withdrawn ? "public, max-age=3600" : "public, max-age=600");
 }

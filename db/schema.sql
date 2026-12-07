@@ -519,7 +519,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS bot_workflows_workflow ON bot_workflows(reposi
 --   sed -n '/^-- paper reads (2026-12)/,$p' db/schema.sql
 -- (idempotent). One row per ePrint paper, day and address that read it (a person, or an AI
 -- assistant reading for one): the homepage's popular papers. reader is the IP address (an IPv6
--- one by its /64). The cron deletes rows older than 35 days. Never shown, not even as counts.
+-- one by its /64). The cron deletes rows older than 35 days. Never shown; only counts of the
+-- assistants' rows are (ai_reads, below).
 CREATE TABLE IF NOT EXISTS paper_reads (
   paper_id  TEXT NOT NULL,                   -- '2024/123'
   day       TEXT NOT NULL,                   -- 'YYYY-MM-DD' (UTC)
@@ -539,3 +540,17 @@ ALTER TABLE users ADD COLUMN website TEXT;   -- an http(s) URL, or NULL
 -- NULL = the uploaded one, else Google's, else GitHub's.
 ALTER TABLE users ADD COLUMN photo TEXT;
 ALTER TABLE users ADD COLUMN photo_at TEXT;  -- when bot_avatar was last set: busts caches of /u/<id>/avatar.jpg
+
+-- AI reads (2026-12): worker/src/aireads.ts. Run on an existing database with:
+--   sed -n '/^-- AI reads (2026-12)/,$p' db/schema.sql
+-- (idempotent). How many addresses of each AI assistant read a paper on a day: paper_reads rows
+-- whose client is an assistant, rolled up by the cron once the day is over and kept for good
+-- (paper_reads keeps 35 days). Shown on paper pages and /popular.
+CREATE TABLE IF NOT EXISTS ai_reads (
+  paper_id  TEXT NOT NULL,                   -- '2024/123'
+  day       TEXT NOT NULL,                   -- 'YYYY-MM-DD' (UTC)
+  agent     TEXT NOT NULL,                   -- paper_reads.client: chatgpt, claude, ...
+  n         INTEGER NOT NULL,
+  PRIMARY KEY (paper_id, day, agent)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ai_reads_day ON ai_reads(day, paper_id);
