@@ -706,7 +706,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .hm-item-title::after { content: " \2192"; color: var(--muted); }
 .hm-item:hover .hm-item-title { text-decoration: underline; text-underline-offset: 3px; }
 .hm-item-sub { display: block; color: var(--muted); font-size: .9rem; margin-top: .1rem; }
-.hm-popular { margin-top: 1.5rem; }
+.hm-popular { margin-top: 1.5rem; scroll-margin-top: calc(var(--nav-h) + .75rem); } /* Day / Week jump here: keep the title in view */
 .hm .eprintCardHeader h3 { font-size: 1.25rem; }
 .hm-popular .eprintCardContent { padding: .75rem .75rem 0; }
 .hm-side .eprintCardHeader { margin: 0; padding: .6rem; }
