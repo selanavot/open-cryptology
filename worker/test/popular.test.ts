@@ -14,6 +14,9 @@ test("paper ids and readers", () => {
   assert.equal(eprintIdOf("/2024/7.pdf"), "2024/007");
   assert.equal(eprintIdOf("/2024/1234"), "2024/1234");
   assert.equal(eprintIdOf("/api/papers/2024/085"), "2024/085");
+  // the abstract page, PDF, full text (Markdown), JSON and stored versions all count as reading the paper
+  assert.equal(eprintIdOf("/2024/123.md"), "2024/123");
+  assert.equal(eprintIdOf("/2024/123/versions/20261128T112835Z.pdf"), "2024/123");
   assert.equal(eprintIdOf("/2026-11-15/3"), "");
   assert.equal(eprintIdOf("/search"), "");
   assert.equal(readerOf("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
