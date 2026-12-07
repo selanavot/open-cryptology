@@ -10,7 +10,7 @@ import { messagePage } from "./layout";
 import { apiPaper, handleUpload, paperPage, servePdf } from "./paper";
 import { gridFragment, yearPage } from "./years";
 import { apiMissing, missingPage } from "./missing";
-import { apiSearch, eprintPage, homePage, json, notFound, searchPage } from "./pages";
+import { apiResolve, apiSearch, eprintPage, homePage, json, notFound, searchPage } from "./pages";
 import { privacyPage } from "./privacy";
 import { severityPage } from "./severity";
 import { llmsTxt, robotsTxt } from "./text";
@@ -184,6 +184,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return eprintPage(env, url);
     case "/api/search":
       return apiSearch(env, url);
+    case "/api/resolve":
+      return apiResolve(env, url);
     case "/missing":
       return missingPage(env, url);
     case "/api/missing":

@@ -7,6 +7,7 @@ import { ogImage, siteOrigin } from "./seo";
 import { searchManuscripts } from "./manuscripts";
 import { nameQuery, peopleRows, searchPeople } from "./people";
 import { popularPapers } from "./popular";
+import { decide, ftsQuery, MAX_REF, parseRef, POOL, type Candidate } from "./resolve";
 
 export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
 export const fmtInt = (n: number): string => n.toLocaleString("en-US");
@@ -288,6 +289,45 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
     error ? 400 : 200,
     "public, max-age=60",
   );
+}
+
+/** /api/resolve?ref=<citation>: the ePrint papers a free-text citation most likely means (resolve.ts). */
+export async function apiResolve(env: Env, url: URL): Promise<Response> {
+  const ref = (url.searchParams.get("ref") ?? "").trim();
+  if (!ref) return json({ error: "Give a citation as ?ref=" }, 400);
+  const limit = Math.min(10, Math.max(1, Number(url.searchParams.get("limit")) || 3));
+  const r = parseRef(ref);
+  const fts = ftsQuery(r);
+  type Row = { id: string; year: number; title: string | null; authors: string | null };
+  const [found, byId] = await Promise.all([
+    fts
+      ? env.DB.prepare(
+          `SELECT p.id, p.year, p.title, p.authors FROM papers_fts JOIN papers p ON p.rowid = papers_fts.rowid
+            WHERE papers_fts MATCH ?1 ORDER BY bm25(papers_fts, 0.0, 10.0, 5.0, 0.0) LIMIT ${POOL}`,
+        ).bind(fts).all<Row>()
+      : { results: [] as Row[] },
+    r.eprintId ? env.DB.prepare("SELECT id, year, title, authors FROM papers WHERE id = ?1").bind(r.eprintId).first<Row>() : null,
+  ]);
+  const rows = byId ? [...found.results, byId] : found.results;
+  const candidates: Candidate[] = rows.map((x) => ({ id: x.id, year: x.year, title: x.title ?? "", authors: parseAuthors(x.authors) }));
+  const res = decide(r, candidates, limit);
+  const origin = url.origin;
+  return json({
+    query: ref.slice(0, MAX_REF),
+    status: res.status,
+    match: res.match,
+    note: res.note,
+    candidates: res.candidates.map((c) => ({
+      id: c.id,
+      score: c.score,
+      title: c.title,
+      authors: c.authors,
+      year: c.year,
+      scores: { title: c.title_score, authors: c.author_score, year: c.year_score },
+      url: `${origin}/${c.id}`,
+      api_url: `${origin}/api/papers/${c.id}`,
+    })),
+  });
 }
 
 export function json(data: unknown, status = 200, cache = "public, max-age=300"): Response {

@@ -185,6 +185,9 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
 - Search result fields: id, title, authors, category, license, submitted, withdrawn, withdrawn_on,
   has_pdf, pdf_url (null if we have no PDF), upload_url (where a person can upload a missing PDF),
   snippet, url, api_url.
+- Which ePrint paper a citation is (JSON): ${origin}/api/resolve?ref=CITATION&limit=3
+  Paste a reference as it appears in a bibliography. "status" is match, uncertain or no_match
+  (the paper is probably not on ePrint); "candidates" are the closest papers with their scores.
 - Comments on a paper (JSON): ${origin}/api/papers/YYYY/NNN/comments (see "Comments").
 - About the mirror (HTML): ${origin}/eprint   Home: ${origin}/   Contact form: ${origin}/contact
   Terms: ${origin}/terms   Privacy: ${origin}/privacy

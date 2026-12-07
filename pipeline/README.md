@@ -20,6 +20,7 @@ into R2 is described in `docs/INGESTION.md`.
 | `ingest_sample.py` | ~20 PDFs -> local R2 `pdf/YYYY/NNNN.pdf` + `papers.pdf_*` (local dev only: the only way to get PDFs into the emulated R2, to exercise the PDF route and paper pages with a mirrored copy) | raw.githubusercontent.com, web.archive.org |
 | `backfill_withdrawn.py` | metadata of withdrawn papers from archived ePrint abstract pages -> remote `papers` | web.archive.org, 2 clients >= 2 s apart (eprint.iacr.org with `--source eprint`: one client, >= 5 s) |
 | `verify_bench.mjs` | benchmark for upload verification (`worker/src/match.ts`): false-reject / false-accept rates on ~300 sampled papers vs the previous matcher (Node >= 23; usage in the file header) | opencryptology.org PDFs, <= 4 at a time, deleted after text extraction |
+| `resolve_bench.mjs`, `resolve_bench_data.py` | benchmark for citation resolution (`/api/resolve`, `worker/src/resolve.ts`): correct, wrong and uncertain matches on references extracted from PDFs we hold (labelled by the ePrint ids they cite), variants of them, references from before ePrint, and hand labels (Node >= 23, poppler; usage in the file headers) | local PDFs; D1 `papers` (read-only) |
 | `common.py` | polite HTTP GET (per-host spacing, backoff), SQL quoting, wrangler wrappers | |
 
 ## Usage
