@@ -42,6 +42,10 @@ test("query: phrases, id: and year:, and fulltext: mixed with other terms", () =
   assert.ok(yrs.lo <= pageRowid(2017, 1, 1) && yrs.hi >= pageRowid(2010, 9999, 1) && yrs.lo > pageRowid(2018, 1, 1));
   assert.equal(parseTextQuery('fulltext:"a b" year:2016', false).fts, '"a b"');
   assert.match(parseTextQuery('fulltext:"a b" SPDZ', false).error!, /only with id: and year:/);
+  assert.match(parseTextQuery('"a b" title:SPDZ', true).error!, /not with title:SPDZ/);
+  const t0 = Date.now();
+  parseTextQuery("_".repeat(100000) + "!", true);
+  assert.ok(Date.now() - t0 < 200);
 });
 
 test("/api/fulltext finds pages, newest paper first, with snippet and page links", async () => {

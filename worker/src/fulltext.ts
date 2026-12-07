@@ -20,6 +20,7 @@ export const PER_PAGE = 20;
 /** Counts stop here ("total_is_lower_bound"): D1 bills a count by the rows it visits. */
 export const COUNT_CAP = 1000;
 const MAX_PAGE = 9999;
+const MAX_QUERY = 1000; // characters of a query we read
 
 /** rowid of a page: newest paper first, then pages in order (db/text-schema.sql). */
 export const pageRowid = (year: number, num: number, page: number): number =>
@@ -90,11 +91,15 @@ export function parseTextQuery(q: string, bareIsText: boolean): TextQuery {
   let lo = 0;
   let hi = pageRowid(0, 0, MAX_PAGE);
   const others: string[] = [];
-  const re = /(?:([a-z_]+):)?(?:"([^"]*)"?|(\S+))/gi;
+  const re = /(?:(fulltext|id|year):)?(?:"([^"]*)"?|(\S+))/gi;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(q))) {
+  while ((m = re.exec(q.slice(0, MAX_QUERY)))) {
     const op = m[1]?.toLowerCase();
     const raw = m[2] ?? m[3] ?? "";
+    if (!op && m[3] !== undefined && /^[a-z]{2,12}:/i.test(raw)) {
+      others.push(raw); // another operator (title:, author:, ...)
+      continue;
+    }
     if (op === "id") {
       const im = /^(\d{4})\/(\d{1,6})$/.exec(raw.trim());
       if (!im) return { fts: "", lo, hi, error: `id: takes a paper id like 2017/1230, not "${raw}".` };
