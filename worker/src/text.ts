@@ -178,8 +178,8 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   Filters: ?status=all|missing|outdated&year=YYYY&page=N (2,000 per page; follow "next").
   Fields: id, status, title, authors, withdrawn, newer_on_eprint, eprint_size, url, api_url, download_from,
   upload_url, api_upload_url. Papers with an upload in review are left out.
-- Papers read most (HTML): ${origin}/popular?days=1|7. Each paper's JSON has "reads": reads per
-  day by people and AI assistants, best effort (crawlers and bulk downloads left out).
+- Papers read most (HTML): ${origin}/popular?days=1|7. Each paper's JSON has "reads": reads of
+  its PDF or text per day by people and AI assistants, best effort (crawlers and bulk downloads left out).
 - Sitemap of every paper page: ${origin}/sitemap.xml
 - Search (JSON): ${origin}/api/search?q=QUERY&page=1&sort=relevance|new
   Supports "phrases", prefix*, and author:/title:/abstract: filters. An ID query like "2024/123" is

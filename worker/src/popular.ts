@@ -1,7 +1,7 @@
-// Paper reads: each time a person (who followed a link to it, see followedLink) or an AI
-// assistant reading for one (reqlog.ts clientOf: "person", "agent") opens an ePrint paper — its
-// page, PDF or JSON — one row per paper, day and address goes in paper_reads, so one busy reader
-// counts once a day however many requests it sends. reads.ts counts them per day for paper pages,
+// Paper reads: each time a person (who came by a link, see cameByLink) or an AI assistant reading
+// for one (reqlog.ts clientOf: "person", "agent") opens an ePrint paper's full text — its PDF, a
+// stored version or its Markdown, not the abstract page or JSON — one row per paper, day and
+// address goes in paper_reads, so one busy reader counts once a day however many requests it sends. reads.ts counts them per day for paper pages,
 // /popular and the homepage. Rows older than KEEP_DAYS are pruned by the cron.
 import type { Env } from "./db";
 import { paperOf } from "./reqlog";
@@ -30,17 +30,17 @@ export function eprintIdOf(path: string): string {
 }
 
 /**
- * A person's read counts only when they followed a link to it from elsewhere: another site, or an
- * AI answer (?utm_source=chatgpt.com). Scrapers behind residential proxy networks fake full
- * browsers, one address per request, with no referrer or with ours; counting them would let them
- * pick the homepage's papers. Clicks from our own pages (the homepage's list included) don't count
- * either, so the list doesn't feed itself.
+ * A person's read counts only when they came by a link: the PDF link on the paper's page, another
+ * site, or an AI answer (?utm_source=chatgpt.com). Scrapers behind residential proxy networks fake
+ * full browsers, one address per request, with no referrer; counting them would let them pick the
+ * homepage's papers.
  */
-function followedLink(line: Record<string, unknown>): boolean {
-  const ref = String(line.ref ?? "");
-  return (!!ref && ref !== "opencryptology.org" && ref !== "www.opencryptology.org" && ref !== String(line.host ?? "")) ||
-    /(?:^|&)utm_source=/.test(String(line.query ?? ""));
+function cameByLink(line: Record<string, unknown>): boolean {
+  return !!line.ref || /(?:^|&)utm_source=/.test(String(line.query ?? ""));
 }
+
+/** The paper's text: its PDF, a stored version's PDF, or its Markdown. */
+const FULL_TEXT = /\.(?:pdf|md)$/;
 
 /** The paper_reads row for a logged request (reqlog.ts requestLine), or null if it isn't a read. */
 export function paperRead(line: Record<string, unknown>): { paper: string; day: string; reader: string; client: string } | null {
@@ -51,11 +51,12 @@ export function paperRead(line: Record<string, unknown>): { paper: string; day: 
     // Assistant"); an unverified assistant (Claude Code runs on people's own machines) counts only
     // off hosting networks, as people do.
     if (line.botCategory !== "AI Assistant" && (line.agent === "chatgpt" || DATACENTER.test(String(line.asOrg ?? "")))) return null;
-  } else if (client !== "person" || DATACENTER.test(String(line.asOrg ?? "")) || !followedLink(line)) return null;
+  } else if (client !== "person" || DATACENTER.test(String(line.asOrg ?? "")) || !cameByLink(line)) return null;
   if (line.method !== "GET" && line.method !== "HEAD") return null;
   const status = Number(line.status);
   if (status !== 200 && status !== 206 && status !== 304) return null;
-  const paper = eprintIdOf(String(line.path ?? ""));
+  const path = String(line.path ?? "");
+  const paper = FULL_TEXT.test(path) ? eprintIdOf(path) : "";
   const ip = String(line.ip ?? "");
   if (!paper || !ip) return null;
   return { paper, day: new Date().toISOString().slice(0, 10), reader: readerOf(ip), client: client === "agent" ? String(line.agent || "agent") : "person" };

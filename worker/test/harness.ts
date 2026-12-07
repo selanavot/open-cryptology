@@ -144,6 +144,9 @@ export interface Who {
 
 const nextId = (p: string) => (p === "b" ? `bot-${randomId(8)}` : randomId());
 
+// Enough of the Workers Cache API for serving PDFs: always a miss.
+(globalThis as { caches?: unknown }).caches ??= { default: { match: async () => undefined, put: async () => {} } };
+
 export async function testWorker(over: Partial<Env> = {}) {
   const d1 = new FakeD1();
   const r2 = new FakeR2();

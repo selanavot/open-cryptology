@@ -619,7 +619,7 @@ export async function apiPaper(
     versions: versions.map((v) => versionJson(origin, id, v, p.pdf_key)),
     other_sources: sources.map((s) => ({ kind: s.kind, url: s.url, captured_at: s.captured_at, size: s.size })),
     bibtex: bibtex(p, env.ORIGIN_BASE),
-    // Best effort: reads per day by people and AI assistants (each address once a day; crawlers and
+    // Best effort: reads of the PDF or text per day by people and AI assistants (each address once a day; crawlers and
     // bulk downloads left out), up to yesterday.
     reads: reads
       ? { total: reads.total, ai: reads.ai, from: reads.days[0], to: reads.days[reads.days.length - 1], by_day: Object.fromEntries(reads.days.flatMap((d, i) => (reads.counts[i] ? [[d, reads.counts[i]]] : []))) }

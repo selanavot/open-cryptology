@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testWorker } from "./harness";
-import { eprintIdOf, prunePaperReads, readerOf } from "../src/popular";
+import { eprintIdOf, paperRead, prunePaperReads, readerOf } from "../src/popular";
 import { clearRankCache, countReads, isoDay } from "../src/reads";
 
 // Claude Code fetches from people's own machines, unverified (a ChatGPT-User line would need Cloudflare's verification).
@@ -14,9 +14,6 @@ test("paper ids and readers", () => {
   assert.equal(eprintIdOf("/2024/7.pdf"), "2024/007");
   assert.equal(eprintIdOf("/2024/1234"), "2024/1234");
   assert.equal(eprintIdOf("/api/papers/2024/085"), "2024/085");
-  // the abstract page, PDF, full text (Markdown), JSON and stored versions all count as reading the paper
-  assert.equal(eprintIdOf("/2024/123.md"), "2024/123");
-  assert.equal(eprintIdOf("/2024/123/versions/20261128T112835Z.pdf"), "2024/123");
   assert.equal(eprintIdOf("/2026-11-15/3"), "");
   assert.equal(eprintIdOf("/search"), "");
   assert.equal(readerOf("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
@@ -25,22 +22,39 @@ test("paper ids and readers", () => {
   assert.equal(readerOf("203.0.113.7"), "203.0.113.7");
 });
 
+test("a read is the paper's PDF, a stored version or its text; not the abstract page or JSON", () => {
+  const read = (path: string) => paperRead({ method: "GET", status: 200, path, ip: "203.0.113.9", client: "agent", agent: "claude" })?.paper ?? null;
+  assert.equal(read("/2024/123.pdf"), "2024/123");
+  assert.equal(read("/2024/123/versions/20261128T112835Z.pdf"), "2024/123");
+  assert.equal(read("/2024/123.md"), "2024/123");
+  assert.equal(read("/2024/123"), null);
+  assert.equal(read("/2024/123/text"), null); // a redirect to the .md
+  assert.equal(read("/api/papers/2024/123"), null);
+});
+
 test("people's and agents' reads are counted per address and day; the homepage lists the most read, with their waves", async () => {
   const t = await testWorker();
-  t.paper("2025/100", ["Ada Lovelace"]);
-  t.paper("2025/200", ["Alan Turing"]);
-  t.paper("2025/300", ["Grace Hopper"]);
-  // 2025/200: three readers (one of them twice, and two IPv6 addresses in one /64)
-  for (const ip of ["198.51.100.1", "198.51.100.2", "198.51.100.2", "2001:db8::1", "2001:db8::2"]) await t.get("/2025/200", undefined, claude(ip));
-  // 2025/100: two people, from a search engine and from an AI answer's link
-  await t.get("/2025/100", undefined, { ...browser("192.0.2.1"), referer: "https://scholar.google.com/" });
+  for (const [id, name] of [["2025/100", "Ada Lovelace"], ["2025/200", "Alan Turing"], ["2025/300", "Grace Hopper"]]) {
+    t.paper(id, [name]);
+    t.d1.run("UPDATE papers SET pdf_key = ?1 WHERE id = ?2", `pdf/${id}.pdf`, id);
+    await t.r2.put(`pdf/${id}.pdf`, "%PDF-1.7");
+  }
+  // 2025/200: three readers of the PDF (one of them twice, and two IPv6 addresses in one /64); the
+  // abstract page alone isn't a read
+  for (const ip of ["198.51.100.1", "198.51.100.2", "198.51.100.2", "2001:db8::1", "2001:db8::2"]) await t.get("/2025/200.pdf", undefined, claude(ip));
+  await t.get("/2025/200", undefined, claude("198.51.100.3"));
+  // 2025/100: two people, from a search engine's link to the PDF, and from an AI answer's link to
+  // the page, then its PDF link
+  await t.get("/2025/100.pdf", undefined, { ...browser("192.0.2.1"), referer: "https://scholar.google.com/" });
   await t.get("/2025/100?utm_source=chatgpt.com", undefined, browser("192.0.2.5"));
-  // 2025/300: not counted — a browser with no link to it (a proxied scraper's shape), a crawler, a script, a 404
-  for (const ip of ["192.0.2.10", "192.0.2.11", "192.0.2.12"]) await t.get("/2025/300", undefined, browser(ip));
-  await t.get("/2025/300", undefined, { ...browser("192.0.2.13"), referer: "https://opencryptology.test/" }); // a click here
-  await t.get("/2025/300", undefined, { "user-agent": "Googlebot/2.1", "cf-connecting-ip": "192.0.2.2" });
-  await t.get("/2025/300", undefined, { "user-agent": "curl/8", "cf-connecting-ip": "192.0.2.3" });
-  await t.get("/2025/999", undefined, { ...browser("192.0.2.4"), referer: "https://t.co/" });
+  await t.get("/2025/100.pdf", undefined, { ...browser("192.0.2.5"), referer: "https://opencryptology.test/2025/100" });
+  // 2025/300: not counted — browsers with no link to the PDF (a proxied scraper's shape), a person
+  // who only read the abstract, a crawler, a script, a 404
+  for (const ip of ["192.0.2.10", "192.0.2.11", "192.0.2.12"]) await t.get("/2025/300.pdf", undefined, browser(ip));
+  await t.get("/2025/300", undefined, { ...browser("192.0.2.13"), referer: "https://t.co/" });
+  await t.get("/2025/300.pdf", undefined, { "user-agent": "Googlebot/2.1", "cf-connecting-ip": "192.0.2.2" });
+  await t.get("/2025/300.pdf", undefined, { "user-agent": "curl/8", "cf-connecting-ip": "192.0.2.3" });
+  await t.get("/2025/999.pdf", undefined, { ...browser("192.0.2.4"), referer: "https://t.co/" });
   await t.settle();
   const rows = await t.d1.prepare("SELECT paper_id, reader, client FROM paper_reads ORDER BY paper_id, reader").all<{ paper_id: string; reader: string; client: string }>();
   assert.deepEqual(rows.results.map((r) => `${r.paper_id} ${r.reader} ${r.client}`), [

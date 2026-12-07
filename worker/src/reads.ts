@@ -1,6 +1,6 @@
-// Reads: how often each ePrint paper is read, by people and by AI assistants reading for someone,
-// as one number. Best effort. popular.ts records one paper_reads row per paper, day and address
-// (people only when they followed a link here; no crawlers, no unverified "assistants" from
+// Reads: how often each ePrint paper's PDF or text is opened, by people and by AI assistants reading
+// for someone, as one number. Best effort. popular.ts records one paper_reads row per paper, day and
+// address (people only when they came by a link; no crawlers, no unverified "assistants" from
 // hosting networks). Once a day is over, the cron counts its rows into paper_daily_reads, kept for
 // good (paper_reads keeps 35 days), leaving out assistants that read more than BULK papers from one
 // address that day: scripts bulk-downloading (in OpenAI's sandboxes, say). People aren't capped, nor

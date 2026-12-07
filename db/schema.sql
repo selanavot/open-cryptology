@@ -517,8 +517,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS bot_workflows_workflow ON bot_workflows(reposi
 
 -- paper reads (2026-12): worker/src/popular.ts. Run on an existing database with:
 --   sed -n '/^-- paper reads (2026-12)/,$p' db/schema.sql
--- (idempotent). One row per ePrint paper, day and address that read it (a person, or an AI
--- assistant reading for one): the homepage's popular papers. reader is the IP address (an IPv6
+-- (idempotent). One row per ePrint paper, day and address that opened its PDF or text (a person,
+-- or an AI assistant reading for one): the homepage's popular papers. reader is the IP address (an IPv6
 -- one by its /64). The cron deletes rows older than 35 days. Never shown; only daily counts are
 -- (paper_daily_reads, below).
 CREATE TABLE IF NOT EXISTS paper_reads (
@@ -545,7 +545,7 @@ ALTER TABLE users ADD COLUMN photo_at TEXT;  -- when bot_avatar was last set: bu
 --   sed -n '/^-- paper daily reads (2026-12)/,$p' db/schema.sql
 -- (idempotent). How many addresses read a paper on a day (paper_reads rows), counted by the cron
 -- once the day is over and kept for good (paper_reads keeps 35 days). Addresses that read more
--- than 20 papers that day are left out (bulk downloads), except ChatGPT's. Shown on paper pages,
+-- than 20 papers that day are left out (bulk downloads), except people and ChatGPT. Shown on paper pages,
 -- /popular and in the paper JSON.
 CREATE TABLE IF NOT EXISTS paper_daily_reads (
   paper_id  TEXT NOT NULL,                   -- '2024/123'
