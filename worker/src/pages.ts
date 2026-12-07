@@ -80,7 +80,7 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   <div class="hm-main">
   ${letter}
   ${popular.papers.length > 0 &&
-  card("Popular papers", html`${rows(popular.papers.map((p, i) => readRow(p, popular.max, { hidden: i >= shown })))}
+  card("Most read this week", html`${rows(popular.papers.map((p, i) => readRow(p, popular.max, popular.period, { hidden: i >= shown })))}
     ${popular.papers.length > shown && html`<a class="hm-more" href="/?popular=${shown + POPULAR_STEP}#hm-popular" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}`, "hm-popular", "hm-popular")}
   </div>
   <aside class="hm-side">

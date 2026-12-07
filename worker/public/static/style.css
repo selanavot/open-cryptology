@@ -1173,6 +1173,7 @@ ol.rows > li[hidden] { display: none; }
 /* ---------- reads (reads.ts): a wave of reads per day; each day's count in its tooltip */
 .paper-reads { margin: 1.25rem 0 0; font-size: .925rem; }
 .paper-reads-head, .paper-reads-head:hover, .paper-reads-head:visited { color: var(--text); text-decoration: none; }
+.paper-reads-since { white-space: nowrap; }
 .paper-reads-head strong { font-size: 1.15rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .reads-chart { display: block; max-width: 100%; height: auto; margin-top: .4rem; overflow: visible; }
 .reads-chart text { font-family: var(--font); font-size: 9.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }

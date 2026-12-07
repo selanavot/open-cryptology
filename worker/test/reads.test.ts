@@ -74,7 +74,7 @@ test("paper pages, the paper JSON and /popular show reads up to yesterday", asyn
   );
 
   const p200 = await t.text("/2025/200");
-  assert.match(p200, /<a class="paper-reads-head" href="\/popular" title="AI 91% · people 9% · best effort"><strong>55<\/strong> reads<\/a>/);
+  assert.match(p200, /<a class="paper-reads-head" href="\/popular" title="AI 91% · people 9% · best effort"><strong>55<\/strong> full-paper reads <span class="paper-reads-since">since Nov 27<\/span><\/a>/);
   assert.ok(p200.includes(`<title>${shortDay(d1)}: 3 reads</title>`));
   assert.doesNotMatch(await t.text("/2025/300"), /paper-reads/, "no block without reads before today");
 
@@ -88,13 +88,14 @@ test("paper pages, the paper JSON and /popular show reads up to yesterday", asyn
   clearRankCache();
   const pop = await t.text("/popular");
   assert.deepEqual([...pop.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
-  assert.match(pop, /<span class="reads-n" title="AI 91% · people 9%">55<\/span>/);
+  assert.match(pop, /<span class="reads-n" title="55 full-paper reads, [A-Z][a-z]{2} \d+ – [A-Z][a-z]{2} \d+ · AI 91% · people 9%">55<\/span>/);
   assert.match(pop, /<a href="\/popular\?days=1">Day<\/a>/);
   assert.match(pop, /<a href="\/popular" aria-current="page">Week<\/a>/);
   // yesterday alone: only 2025/200 was read; its wave still covers the week
   const day = await t.text("/popular?days=1");
   assert.match(day, /aria-current="page">Day/);
   assert.deepEqual([...day.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200"]);
-  assert.match(day, /<span class="reads-n" [^>]*>3<\/span>/);
+  // the split is over the wave's week, not the day: left out
+  assert.match(day, /<span class="reads-n" title="3 full-paper reads, [A-Z][a-z]{2} \d+">3<\/span>/);
   assert.equal([...day.matchAll(/<g class="rc-day">/g)].length, Math.min(7, daysBetween(SINCE, d1).length));
 });

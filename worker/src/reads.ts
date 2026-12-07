@@ -29,8 +29,14 @@ export function daysBetween(from: string, to: string): string[] {
   return out;
 }
 
+/** Days from..to, both included (YYYY-MM-DD). */
+export interface Period {
+  from: string;
+  to: string;
+}
+
 /** The days a chart or ranking of the last `days` days covers: up to yesterday, never before SINCE. */
-export function span(days: number, now = Date.now()): { from: string; to: string } {
+export function span(days: number, now = Date.now()): Period {
   const from = isoDay(-days, now);
   return { from: from < SINCE ? SINCE : from, to: isoDay(-1, now) };
 }
@@ -230,8 +236,8 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
 /** The paper page's block: the total (the AI/people split on hover), then the chart. */
 export function readsBlock(r: Reads): Html {
   return html`<div class="paper-reads">
-      <a class="paper-reads-head" href="/popular" title="${split(r)} · best effort"><strong>${fmtInt(r.total)}</strong> read${r.total === 1 ? "" : "s"}</a>
-      ${readsChart(r, { width: 260, height: 78, axes: true, label: `Reads per day: ${fmtInt(r.total)} in all` })}
+      <a class="paper-reads-head" href="/popular" title="${split(r)} · best effort"><strong>${fmtInt(r.total)}</strong> full-paper read${r.total === 1 ? "" : "s"} <span class="paper-reads-since">since ${shortDay(r.days[0])}</span></a>
+      ${readsChart(r, { width: 260, height: 78, axes: true, label: `Full-paper reads per day: ${fmtInt(r.total)} in all` })}
     </div>`;
 }
 
@@ -247,16 +253,17 @@ export interface ReadPaper {
 
 /** The papers read most over the last `days` days, `limit` from `offset`, each with its daily
  *  reads over at least a week (for the row's wave), and how many are ranked in all. */
-export async function mostRead(env: Env, days: number, offset: number, limit: number): Promise<{ count: number; papers: ReadPaper[]; max: number }> {
+export async function mostRead(env: Env, days: number, offset: number, limit: number): Promise<{ count: number; papers: ReadPaper[]; max: number; period: Period }> {
+  const period = span(days);
   let ranked: Array<{ id: string; n: number }> = [];
   try {
     ranked = await ranking(env, days);
   } catch (e) {
     console.error("reads ranking", e instanceof Error ? e.message : String(e));
-    return { count: 0, papers: [], max: 1 };
+    return { count: 0, papers: [], max: 1, period };
   }
   const shown = ranked.slice(offset, offset + limit);
-  if (!shown.length) return { count: ranked.length, papers: [], max: 1 };
+  if (!shown.length) return { count: ranked.length, papers: [], max: 1, period };
   const ids = shown.map((r) => r.id);
   const [meta, reads] = await Promise.all([
     env.DB.prepare(`SELECT id, title, authors FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND withdrawn = 0 AND title IS NOT NULL`)
@@ -269,15 +276,18 @@ export async function mostRead(env: Env, days: number, offset: number, limit: nu
     const p = meta.get(s.id);
     return p ? [{ id: s.id, n: s.n, title: p.title, authors: parseAuthors(p.authors), reads: reads.get(s.id)! }] : [];
   });
-  return { count: ranked.length, papers, max: Math.max(1, ...papers.flatMap((p) => p.reads.counts)) };
+  return { count: ranked.length, papers, max: Math.max(1, ...papers.flatMap((p) => p.reads.counts)), period };
 }
 
 /** A list row for a read paper: title and authors, then its id, its wave and its reads. */
-export function readRow(p: ReadPaper, max: number, o: { hidden?: boolean } = {}): Html {
+export function readRow(p: ReadPaper, max: number, period: Period, o: { hidden?: boolean } = {}): Html {
+  const when = period.from === period.to ? shortDay(period.to) : `${shortDay(period.from)} – ${shortDay(period.to)}`;
+  // the AI/people split is over the wave's days: say it only when those are the period's
+  const ai = p.reads.total && p.reads.days[0] === period.from ? ` · ${split(p.reads)}` : "";
   return row(
     html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`,
     p.authors.length ? shortAuthors(p.authors) : "",
-    html`<a class="paperlink" href="/${p.id}">${p.id}</a>${readsChart(p.reads, { width: 96, height: 24, max, label: `Reads per day of ${p.id}` })}<span class="reads-n" title="${p.reads.total ? split(p.reads) : ""}">${fmtInt(p.n)}</span>`,
+    html`<a class="paperlink" href="/${p.id}">${p.id}</a>${readsChart(p.reads, { width: 96, height: 24, max, label: `Reads per day of ${p.id}` })}<span class="reads-n" title="${fmtInt(p.n)} full-paper read${p.n === 1 ? "" : "s"}, ${when}${ai}">${fmtInt(p.n)}</span>`,
     o,
   );
 }
@@ -294,7 +304,7 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
   const asked = Number(url.searchParams.get("days"));
   const days = PERIODS.some(([d]) => d === asked) ? asked : DEFAULT_PERIOD;
   const pageNo = Math.max(1, Math.min(1000, Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
-  const { count, papers, max } = await mostRead(env, days, (pageNo - 1) * PER_PAGE, PER_PAGE);
+  const { count, papers, max, period } = await mostRead(env, days, (pageNo - 1) * PER_PAGE, PER_PAGE);
   const pages = Math.max(1, Math.ceil(count / PER_PAGE));
   const href = (o: { days?: number; page?: number }) => {
     const q = new URLSearchParams();
@@ -308,7 +318,7 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
   ${pageTitle("Most read")}
   ${pills("Period", PERIODS.map(([d, label]) => ({ href: href({ days: d }), label, current: d === days })))}
   ${!papers.length && html`<p class="mt-3">No reads yet.</p>`}
-  ${papers.length > 0 && html`<div class="mt-3">${rows(papers.map((p) => readRow(p, max)))}</div>`}
+  ${papers.length > 0 && html`<div class="mt-3">${rows(papers.map((p) => readRow(p, max, period)))}</div>`}
   ${pager({
     prev: pageNo > 1 ? href({ page: pageNo - 1 }) : null,
     next: pageNo < pages ? href({ page: pageNo + 1 }) : null,
