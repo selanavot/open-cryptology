@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { testWorker } from "./harness";
 import { clearPopularCache, eprintIdOf, prunePaperReads, readerOf } from "../src/popular";
 
-const chatgpt = (ip: string) => ({ "user-agent": "Mozilla/5.0 AppleWebKit/537.36; compatible; ChatGPT-User/1.0; +https://openai.com/bot", "cf-connecting-ip": ip });
+// Claude Code fetches from people's own machines, unverified (a ChatGPT-User line would need Cloudflare's verification).
+const claude = (ip: string) => ({ "user-agent": "Claude-User (claude-code/2.0; +https://support.anthropic.com/)", "cf-connecting-ip": ip });
 const browser = (ip: string) => ({ "user-agent": "Mozilla/5.0 (Macintosh)", "accept-language": "en", "sec-fetch-site": "none", "cf-connecting-ip": ip });
 
 test("paper ids and readers", () => {
@@ -26,7 +27,7 @@ test("people's and agents' reads are counted per address and day; the homepage l
   t.paper("2025/200", ["Alan Turing"]);
   t.paper("2025/300", ["Grace Hopper"]);
   // 2025/200: three readers (one of them twice, and two IPv6 addresses in one /64)
-  for (const ip of ["198.51.100.1", "198.51.100.2", "198.51.100.2", "2001:db8::1", "2001:db8::2"]) await t.get("/2025/200", undefined, chatgpt(ip));
+  for (const ip of ["198.51.100.1", "198.51.100.2", "198.51.100.2", "2001:db8::1", "2001:db8::2"]) await t.get("/2025/200", undefined, claude(ip));
   // 2025/100: two people, from a search engine and from an AI answer's link
   await t.get("/2025/100", undefined, { ...browser("192.0.2.1"), referer: "https://scholar.google.com/" });
   await t.get("/2025/100?utm_source=chatgpt.com", undefined, browser("192.0.2.5"));
@@ -41,9 +42,9 @@ test("people's and agents' reads are counted per address and day; the homepage l
   assert.deepEqual(rows.results.map((r) => `${r.paper_id} ${r.reader} ${r.client}`), [
     "2025/100 192.0.2.1 person",
     "2025/100 192.0.2.5 person",
-    "2025/200 198.51.100.1 chatgpt",
-    "2025/200 198.51.100.2 chatgpt",
-    "2025/200 2001:db8:0:0::/64 chatgpt",
+    "2025/200 198.51.100.1 claude",
+    "2025/200 198.51.100.2 claude",
+    "2025/200 2001:db8:0:0::/64 claude",
   ]);
 
   clearPopularCache();

@@ -26,7 +26,7 @@ import { handleComments, isCommentsPath } from "./comments";
 import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
 import { prunePaperReads, recordPaperRead } from "./popular";
-import { popularPage, rollUpAiReads } from "./aireads";
+import { countReads, popularPage } from "./reads";
 import { handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
 
@@ -291,12 +291,12 @@ export default {
     );
     // Review emails are throttled per upload; this sends one for uploads queued since the last.
     if (env.SITE_URL) ctx.waitUntil(notifyReview(env, env.SITE_URL));
-    // Roll finished days of AI reads up for good (aireads.ts) before old paper reads are pruned.
+    // Count finished days of reads for good (reads.ts) before old paper reads are pruned.
     ctx.waitUntil(
-      rollUpAiReads(env)
+      countReads(env)
         .then(
-          (days) => console.log("ai reads rolled up", days.join(" ")),
-          (e) => console.error("ai reads rollup failed", e instanceof Error ? e.message : String(e)),
+          (days) => console.log("reads counted", days.join(" ")),
+          (e) => console.error("reads count failed", e instanceof Error ? e.message : String(e)),
         )
         .then(() => prunePaperReads(env))
         .then(

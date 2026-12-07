@@ -1170,10 +1170,10 @@ ol.rows > li[hidden] { display: none; }
 .row-meta .review-decide { justify-content: flex-end; }
 .review-checks { white-space: pre-wrap; word-break: break-all; font-size: .8rem; margin: .3rem 0 0; }
 
-/* ---------- AI reads (aireads.ts): a wave of reads per day; each day's count in its tooltip */
-.ai-reads { margin: 1.25rem 0 0; font-size: .925rem; }
-.ai-reads-head, .ai-reads-head:hover, .ai-reads-head:visited { color: var(--text); text-decoration: none; }
-.ai-reads-head strong { font-size: 1.15rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+/* ---------- reads (reads.ts): a wave of reads per day; each day's count in its tooltip */
+.paper-reads { margin: 1.25rem 0 0; font-size: .925rem; }
+.paper-reads-head, .paper-reads-head:hover, .paper-reads-head:visited { color: var(--text); text-decoration: none; }
+.paper-reads-head strong { font-size: 1.15rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .reads-chart { display: block; max-width: 100%; height: auto; margin-top: .4rem; overflow: visible; }
 .reads-chart text { font-family: var(--font); font-size: 9.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 .rc-grid { stroke: var(--line); stroke-dasharray: 2 3; }
@@ -1185,6 +1185,6 @@ ol.rows > li[hidden] { display: none; }
 .rc-day:hover line, .rc-day:hover circle { opacity: 1; }
 .reads-chart.spark { display: inline-block; vertical-align: middle; margin: -.3rem .4rem 0 .75rem; }
 .reads-n { display: inline-block; min-width: 2.6rem; text-align: right; font-weight: 600; color: var(--text); }
-@media (max-width: 767.98px) { .ai-reads { order: 2; } }
+@media (max-width: 767.98px) { .paper-reads { order: 2; } }
 /* the sidebar is on the right: open the "?" explanation towards the page */
-@media (min-width: 768px) { .ai-reads .help-q[data-tip]:hover::after, .ai-reads .help-q[data-tip]:focus::after { left: auto; right: -.6rem; } }
+@media (min-width: 768px) { .paper-reads .help-q[data-tip]:hover::after, .paper-reads .help-q[data-tip]:focus::after { left: auto; right: -.6rem; } }

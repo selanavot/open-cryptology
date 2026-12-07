@@ -48,6 +48,10 @@ export function paperRead(line: Record<string, unknown>): { paper: string; day: 
   const client = String(line.client ?? "");
   if (client === "agent") {
     if (line.botCategory === "AI Crawler") return null;
+    // A user-agent is easy to fake. ChatGPT's fetches are always verified by Cloudflare ("AI
+    // Assistant"); an unverified assistant (Claude Code runs on people's own machines) counts only
+    // off hosting networks, as people do.
+    if (line.botCategory !== "AI Assistant" && (line.agent === "chatgpt" || DATACENTER.test(String(line.asOrg ?? "")))) return null;
   } else if (client !== "person" || DATACENTER.test(String(line.asOrg ?? "")) || !followedLink(line)) return null;
   if (line.method !== "GET" && line.method !== "HEAD") return null;
   const status = Number(line.status);

@@ -1,10 +1,11 @@
-// AI reads: how often AI assistants read each ePrint paper for someone (a ChatGPT or Claude answer
-// fetching it), best effort. popular.ts records one paper_reads row per paper, day and address; an
-// AI read is such a row whose client is an assistant, so one busy assistant address counts once a
-// day and crawlers (training bots, search engines) don't count at all. paper_reads keeps 35 days,
-// so the cron rolls each finished day up into ai_reads (counts per paper, day and assistant), kept
-// for good. Charts and /popular read ai_reads up to the day before yesterday and paper_reads for
-// yesterday (the cron may not have rolled it up yet). Today isn't shown: it isn't over.
+// Reads: how often each ePrint paper is read, by people and by AI assistants reading for someone,
+// as one number. Best effort. popular.ts records one paper_reads row per paper, day and address
+// (people only when they followed a link here; no crawlers, no unverified "assistants" from
+// hosting networks). Once a day is over, the cron counts its rows into paper_daily_reads, kept for
+// good (paper_reads keeps 35 days), leaving out every address that read more than BULK papers
+// that day: that is bulk downloading, not reading. ChatGPT's addresses are the exception: they are
+// verified (popular.ts) and shared by many people. Charts and /popular read paper_daily_reads, so
+// they run up to yesterday.
 import { parseAuthors, type Env } from "./db";
 import { html, raw, type Html } from "./html";
 import { hasTex, page } from "./layout";
@@ -15,6 +16,8 @@ import { pageTitle, pager, pills, row, rows, shortAuthors } from "./ui";
 export const SINCE = "2026-11-27";
 /** Days a chart covers at most. */
 export const CHART_DAYS = 90;
+/** More papers than this from one address in a day is bulk downloading. */
+export const BULK = 20;
 
 const DAY_MS = 86400e3;
 export const isoDay = (offset = 0, now = Date.now()): string => new Date(now + offset * DAY_MS).toISOString().slice(0, 10);
@@ -32,18 +35,19 @@ export function span(days: number, now = Date.now()): { from: string; to: string
   return { from: from < SINCE ? SINCE : from, to: isoDay(-1, now) };
 }
 
-// ---------------------------------------------------------------------------- rollup (cron)
+// ---------------------------------------------------------------------------- counting (cron)
 
-/** Rolls finished days of paper_reads up into ai_reads: yesterday again (late writes) and any day
- *  of the last 35 not rolled up yet. Returns the days rolled. */
-export async function rollUpAiReads(env: Env, now = Date.now()): Promise<string[]> {
+/** Counts finished days of paper_reads into paper_daily_reads: yesterday again (late writes) and
+ *  any day of the last 35 not counted yet. Returns the days counted. */
+export async function countReads(env: Env, now = Date.now()): Promise<string[]> {
   const yesterday = isoDay(-1, now);
   if (yesterday < SINCE) return [];
-  const candidates = daysBetween(isoDay(-35, now) < SINCE ? SINCE : isoDay(-35, now), isoDay(-2, now));
-  // days with reads to roll up and none rolled up yet (one indexed lookup each)
+  const first = isoDay(-35, now) < SINCE ? SINCE : isoDay(-35, now);
+  const candidates = daysBetween(first, isoDay(-2, now));
+  // days with reads and no counts yet (one indexed lookup each)
   const state = candidates.length
     ? await env.DB.batch(candidates.map((d) => env.DB.prepare(
-        "SELECT EXISTS (SELECT 1 FROM ai_reads WHERE day = ?1) AS done, EXISTS (SELECT 1 FROM paper_reads WHERE day = ?1) AS reads",
+        "SELECT EXISTS (SELECT 1 FROM paper_daily_reads WHERE day = ?1) AS done, EXISTS (SELECT 1 FROM paper_reads WHERE day = ?1) AS reads",
       ).bind(d)))
     : [];
   const days = [...candidates.filter((_, i) => {
@@ -51,11 +55,13 @@ export async function rollUpAiReads(env: Env, now = Date.now()): Promise<string[
     return !s.done && s.reads;
   }), yesterday];
   await env.DB.batch(days.flatMap((d) => [
-    env.DB.prepare("DELETE FROM ai_reads WHERE day = ?1").bind(d),
+    env.DB.prepare("DELETE FROM paper_daily_reads WHERE day = ?1").bind(d),
     env.DB.prepare(
-      `INSERT INTO ai_reads (paper_id, day, agent, n)
-       SELECT paper_id, day, client, COUNT(*) FROM paper_reads WHERE day = ?1 AND client != 'person' GROUP BY paper_id, client`,
-    ).bind(d),
+      `INSERT INTO paper_daily_reads (paper_id, day, people, ai)
+       SELECT paper_id, day, SUM(client = 'person'), SUM(client != 'person') FROM paper_reads
+       WHERE day = ?1 AND (client = 'chatgpt' OR reader NOT IN (SELECT reader FROM paper_reads WHERE day = ?1 GROUP BY reader HAVING COUNT(*) > ?2))
+       GROUP BY paper_id`,
+    ).bind(d, BULK),
   ]));
   return days;
 }
@@ -63,76 +69,66 @@ export async function rollUpAiReads(env: Env, now = Date.now()): Promise<string[
 // ---------------------------------------------------------------------------- reading
 
 export interface Reads {
-  /** One count per day, from `from` to `to`. */
+  /** One count per day. */
   days: string[];
   counts: number[];
   total: number;
-  /** Reads per assistant (chatgpt, claude, ...), most first. */
-  agents: Array<[string, number]>;
+  /** Of the total, by AI assistants. */
+  ai: number;
 }
 
-/** Daily AI reads of each paper in `ids` over the last `days` days (see span). */
+/** Daily reads of each paper in `ids` over the last `days` days (see span). */
 export async function readsOf(env: Env, ids: string[], days = CHART_DAYS, now = Date.now()): Promise<Map<string, Reads>> {
   const out = new Map<string, Reads>();
   if (!ids.length) return out;
   const { from, to } = span(days, now);
   const all = from <= to ? daysBetween(from, to) : [];
   const at = new Map(all.map((d, i) => [d, i]));
-  for (const id of ids) out.set(id, { days: all, counts: all.map(() => 0), total: 0, agents: [] });
+  for (const id of ids) out.set(id, { days: all, counts: all.map(() => 0), total: 0, ai: 0 });
   if (!all.length) return out;
-  const marks = ids.map((_, i) => `?${i + 3}`).join(",");
   const { results } = await env.DB.prepare(
-    `SELECT paper_id, day, agent, n FROM ai_reads WHERE paper_id IN (${marks}) AND day >= ?1 AND day < ?2
-     UNION ALL
-     SELECT paper_id, day, client, COUNT(*) FROM paper_reads WHERE paper_id IN (${marks}) AND day = ?2 AND client != 'person' GROUP BY paper_id, client`,
+    `SELECT paper_id, day, people, ai FROM paper_daily_reads WHERE paper_id IN (${ids.map((_, i) => `?${i + 3}`).join(",")}) AND day >= ?1 AND day <= ?2`,
   )
     .bind(from, to, ...ids)
-    .all<{ paper_id: string; day: string; agent: string; n: number }>();
-  const agents = new Map<string, Map<string, number>>();
+    .all<{ paper_id: string; day: string; people: number; ai: number }>();
   for (const r of results) {
     const o = out.get(r.paper_id);
     const i = at.get(r.day);
     if (!o || i === undefined) continue;
-    o.counts[i] += r.n;
-    o.total += r.n;
-    const a = agents.get(r.paper_id) ?? new Map<string, number>();
-    a.set(r.agent, (a.get(r.agent) ?? 0) + r.n);
-    agents.set(r.paper_id, a);
+    o.counts[i] += r.people + r.ai;
+    o.total += r.people + r.ai;
+    o.ai += r.ai;
   }
-  for (const [id, a] of agents) out.get(id)!.agents = [...a].sort((x, y) => y[1] - x[1]);
   return out;
 }
 
-/** One paper's reads, or null when there are none (or the tables aren't there yet). */
+/** One paper's reads, or null when there are none (or the table isn't there yet). */
 export async function paperReads(env: Env, id: string): Promise<Reads | null> {
   try {
     const r = (await readsOf(env, [id])).get(id)!;
     return r.total > 0 ? r : null;
   } catch (e) {
-    console.error("ai reads", e instanceof Error ? e.message : String(e));
+    console.error("reads", e instanceof Error ? e.message : String(e));
     return null;
   }
 }
 
-// The ranking for /popular, per window, kept a few minutes per isolate.
+// The ranking for /popular, per period, kept a few minutes per isolate.
 const RANK_MAX = 500;
 const rankCache = new Map<number, { at: number; rows: Array<{ id: string; n: number }> }>();
 export function clearRankCache(): void {
   rankCache.clear();
 }
 
-/** Papers most read by AI over the last `days` days, most first (up to 500). */
+/** The papers read most over the last `days` days, most first (up to 500). */
 export async function ranking(env: Env, days: number, now = Date.now()): Promise<Array<{ id: string; n: number }>> {
   const c = rankCache.get(days);
   if (c && now - c.at < 10 * 60e3) return c.rows;
   const { from, to } = span(days, now);
   if (from > to) return [];
   const { results } = await env.DB.prepare(
-    `SELECT paper_id AS id, SUM(n) AS n FROM (
-       SELECT paper_id, SUM(n) AS n FROM ai_reads WHERE day >= ?1 AND day < ?2 GROUP BY paper_id
-       UNION ALL
-       SELECT paper_id, COUNT(*) FROM paper_reads WHERE day = ?2 AND client != 'person' GROUP BY paper_id
-     ) GROUP BY paper_id ORDER BY n DESC, paper_id DESC LIMIT ?3`,
+    `SELECT paper_id AS id, SUM(people + ai) AS n FROM paper_daily_reads WHERE day >= ?1 AND day <= ?2
+     GROUP BY paper_id ORDER BY n DESC, paper_id DESC LIMIT ?3`,
   )
     .bind(from, to, RANK_MAX)
     .all<{ id: string; n: number }>();
@@ -147,30 +143,10 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 /** "2026-12-04" → "Dec 4" */
 export const shortDay = (d: string): string => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
 
-const AGENT_NAMES: Record<string, string> = {
-  chatgpt: "ChatGPT",
-  "openai-sandbox": "ChatGPT",
-  claude: "Claude",
-  "claude-app": "Claude",
-  perplexity: "Perplexity",
-  gemini: "Gemini",
-  mistral: "Mistral",
-  duckassist: "DuckDuckGo",
-  meta: "Meta AI",
-};
-
-/** "ChatGPT 92% · Claude 5% · other 3%" */
-export function agentSplit(r: Reads): string {
-  const by = new Map<string, number>();
-  for (const [a, n] of r.agents) {
-    const name = AGENT_NAMES[a] ?? "other";
-    by.set(name, (by.get(name) ?? 0) + n);
-  }
-  // the two biggest by name, the rest as "other"
-  const named = [...by].filter(([a]) => a !== "other").sort((x, y) => y[1] - x[1]);
-  const rest = r.total - named.slice(0, 2).reduce((s, [, n]) => s + n, 0);
-  const parts: Array<[string, number]> = [...named.slice(0, 2), ...(rest > 0 ? [["other", rest] as [string, number]] : [])];
-  return parts.map(([a, n]) => `${a} ${Math.max(1, Math.round((100 * n) / r.total))}%`).join(" · ");
+/** "AI assistants 96% · people 4%" */
+export function split(r: Reads): string {
+  const ai = Math.round((100 * r.ai) / r.total);
+  return ai === 100 ? "all by AI assistants" : ai === 0 ? "all by people" : `AI assistants ${ai}% · people ${100 - ai}%`;
 }
 
 /** The smallest of 1, 2, 5, 10, 20, 50... that is at least n. */
@@ -250,44 +226,46 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
   )}</svg>`;
 }
 
+const TIP_RULES = "Each address once a day. Best effort: crawlers and bulk downloads left out.";
+
 /** The paper page's block: the total, then the chart; what it counts is in the tooltip. */
 export function readsBlock(r: Reads): Html {
-  const tip = `AI assistants reading for someone, ${shortDay(r.days[0])} to ${shortDay(r.days[r.days.length - 1])}: ${agentSplit(r)}. ` +
-    "Each address once a day. Best effort: crawlers left out.";
-  return html`<div class="ai-reads">
-      <a class="ai-reads-head" href="/popular"><strong>${fmtInt(r.total)}</strong> AI reads</a><span class="help-q" tabindex="0" role="note" aria-label="${tip}" data-tip="${tip}">?</span>
-      ${readsChart(r, { width: 260, height: 78, axes: true, label: `AI reads per day: ${fmtInt(r.total)} in all` })}
+  const tip = `${shortDay(r.days[0])} to ${shortDay(r.days[r.days.length - 1])}, ${split(r)}. ${TIP_RULES}`;
+  return html`<div class="paper-reads">
+      <a class="paper-reads-head" href="/popular"><strong>${fmtInt(r.total)}</strong> read${r.total === 1 ? "" : "s"}</a><span class="help-q" tabindex="0" role="note" aria-label="${tip}" data-tip="${tip}">?</span>
+      ${readsChart(r, { width: 260, height: 78, axes: true, label: `Reads per day: ${fmtInt(r.total)} in all` })}
     </div>`;
 }
 
 // ---------------------------------------------------------------------------- /popular
 
 const PER_PAGE = 20;
-const WINDOWS: Array<[number, string]> = [[7, "Week"], [30, "Month"], [CHART_DAYS, "3 months"]];
+const PERIODS: Array<[number, string]> = [[7, "Week"], [30, "Month"], [CHART_DAYS, "3 months"]];
 
-/** /popular: papers most read by AI assistants, each with its wave on one shared scale. */
+/** /popular: the papers read most, each with its wave on one shared scale. */
 export async function popularPage(env: Env, url: URL): Promise<Response> {
   const asked = Number(url.searchParams.get("days"));
-  const days = WINDOWS.some(([d]) => d === asked) ? asked : 30;
+  const days = PERIODS.some(([d]) => d === asked) ? asked : 30;
   const pageNo = Math.max(1, Math.min(1000, Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
   let ranked: Array<{ id: string; n: number }> = [];
   try {
     ranked = await ranking(env, days);
   } catch (e) {
-    console.error("ai reads ranking", e instanceof Error ? e.message : String(e));
+    console.error("reads ranking", e instanceof Error ? e.message : String(e));
   }
   const pages = Math.max(1, Math.ceil(ranked.length / PER_PAGE));
   const shown = ranked.slice((pageNo - 1) * PER_PAGE, pageNo * PER_PAGE);
   const ids = shown.map((r) => r.id);
+  type P = { id: string; title: string | null; authors: string; withdrawn: number };
   const [papers, reads] = ids.length
     ? await Promise.all([
         env.DB.prepare(`SELECT id, title, authors, withdrawn FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")})`)
           .bind(...ids)
-          .all<{ id: string; title: string | null; authors: string; withdrawn: number }>()
+          .all<P>()
           .then((r) => new Map(r.results.map((p) => [p.id, p]))),
         readsOf(env, ids, days),
       ])
-    : [new Map<string, { id: string; title: string | null; authors: string; withdrawn: number }>(), new Map<string, Reads>()];
+    : [new Map<string, P>(), new Map<string, Reads>()];
   const max = Math.max(1, ...[...reads.values()].flatMap((r) => r.counts));
   const href = (o: { days?: number; page?: number }) => {
     const q = new URLSearchParams();
@@ -297,10 +275,10 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
     const s = q.toString();
     return s ? `/popular?${s}` : "/popular";
   };
-  const tip = "Reads by AI assistants (ChatGPT, Claude...) for someone, up to yesterday. Each address counts once a day. Best effort: crawlers are left out, but some may get through.";
+  const tip = `Reads by people who followed a link here and by AI assistants reading for someone, up to yesterday. ${TIP_RULES}`;
   const body = html`<section class="popular-page">
-  ${pageTitle(html`Most read by AI<span class="help-q" tabindex="0" role="note" aria-label="${tip}" data-tip="${tip}">?</span>`)}
-  ${pills("Period", WINDOWS.map(([d, label]) => ({ href: href({ days: d }), label, current: d === days })))}
+  ${pageTitle(html`Most read<span class="help-q" tabindex="0" role="note" aria-label="${tip}" data-tip="${tip}">?</span>`)}
+  ${pills("Period", PERIODS.map(([d, label]) => ({ href: href({ days: d }), label, current: d === days })))}
   ${!shown.length && html`<p class="mt-3">No reads yet.</p>`}
   ${shown.length > 0 &&
   html`<div class="mt-3">${rows(shown.map((s) => {
@@ -310,7 +288,7 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
     return row(
       html`<a class="result-title tex" href="/${s.id}">${p?.title || "Untitled"}</a>`,
       authors.length ? shortAuthors(authors) : "",
-      html`<a class="paperlink" href="/${s.id}">${s.id}</a>${readsChart(r, { width: 96, height: 24, max, label: `AI reads per day of ${s.id}` })}<span class="reads-n" title="${agentSplit(r)}">${fmtInt(s.n)}</span>`,
+      html`<a class="paperlink" href="/${s.id}">${s.id}</a>${readsChart(r, { width: 96, height: 24, max, label: `Reads per day of ${s.id}` })}<span class="reads-n" title="${r.total ? split(r) : ""}">${fmtInt(s.n)}</span>`,
     );
   }))}</div>`}
   ${pager({
@@ -321,8 +299,8 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
   })}
 </section>`;
   return page(env, {
-    title: "Most read by AI",
-    description: "Cryptology papers that AI assistants read most often on Open Cryptology.",
+    title: "Most read",
+    description: "The cryptology papers read most on Open Cryptology, by people and by AI assistants.",
     body,
     canonical: `${siteOrigin(env, url)}/popular`,
     katex: hasTex(...[...papers.values()].map((p) => p.title ?? "")),
