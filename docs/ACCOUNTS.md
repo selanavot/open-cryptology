@@ -30,9 +30,11 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   when the provider no longer gives one; deleted with the account. Shown only to its owner on
   `/account`, and to maintainers reviewing that person's authorship requests
   ([AUTHORSHIP.md](AUTHORSHIP.md)). Kept for notifications and for recognizing manuscript authors by email later.
-- **Sessions.** The `__Host-oc_session` cookie (HttpOnly, Secure, SameSite=Lax) holds 32 random
-  bytes. Expiry is enforced in D1: 30 days from the last use, 180 days at most. "Log out" ends
-  this browser's session.
+- **Sessions.** The `__Host-oc_session` cookie (HttpOnly, Secure, SameSite=Lax) holds 32
+  bytes: the SHA-256 of a random secret kept in the sign-in's short-lived `__Host-oc_oauth` cookie
+  and the provider's code. So when a browser sends the same callback again (the first response
+  was lost), it gets the same session back rather than an error. Expiry is enforced in D1: 30
+  days from the last use, 180 days at most. "Log out" ends this browser's session.
 - **Cached pages.** Paper pages are publicly cached, so they never contain signed-in state. The
   display-only `oc_login` cookie (URI-encoded JSON `{n: name, a: photo URL}`) lets `app.js` swap
   the navbar's "Log in" for the person's photo or initials; the server never trusts it. The session is looked up only on POSTs, `/api/me` and `/account`.
