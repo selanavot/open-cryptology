@@ -197,6 +197,8 @@ export interface ChartOpts {
   max?: number;
   /** Axes: a labelled top gridline, the baseline and the first and last days. */
   axes?: boolean;
+  /** Fill the last this many days darker (the paper page's "this week"). */
+  recent?: number;
   label: string;
 }
 
@@ -221,6 +223,10 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
     const v = r.counts[i];
     return `<g class="rc-day"><title>${shortDay(d)}: ${fmtInt(v)} read${v === 1 ? "" : "s"}</title><rect x="${x0.toFixed(1)}" y="0" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${base}" fill="transparent"/><line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${topPad}" y2="${base}"/><circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${o.axes ? 2.8 : 2}"/></g>`;
   });
+  // the recent days: the same area, darker, from the first of them on
+  const recent = o.recent && n > o.recent
+    ? `<clipPath id="rc-recent"><rect x="${x(n - o.recent).toFixed(1)}" y="0" width="${(left + w - x(n - o.recent)).toFixed(1)}" height="${base}"/></clipPath><path class="rc-area rc-recent" d="${area}" clip-path="url(#rc-recent)"/>`
+    : "";
   const axes = o.axes
     ? `<line class="rc-grid" x1="${left}" x2="${left + w}" y1="${topPad}" y2="${topPad}"/><line class="rc-base" x1="${left}" x2="${left + w}" y1="${base}" y2="${base}"/>` +
       `<text x="${left - 4}" y="${topPad + 3.5}" text-anchor="end">${fmtInt(top)}</text><text x="${left - 4}" y="${base + 3.5}" text-anchor="end">0</text>` +
@@ -228,16 +234,22 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
       (n > 1 ? `<text x="${left + w}" y="${o.height - 2}" text-anchor="end">${shortDay(r.days[n - 1])}</text>` : "")
     : "";
   return html`<svg class="reads-chart${o.axes ? "" : " spark"}" viewBox="0 0 ${o.width} ${o.height}" width="${o.width}" height="${o.height}" role="img" aria-label="${o.label}">${raw(
-    `${axes}<path class="rc-area" d="${area}"/><path class="rc-line" d="${line}"/>${days.join("")}`,
+    `${axes}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>${days.join("")}`,
   )}</svg>`;
 }
 
 
-/** The paper page's block: the total (the AI/people split on hover), then the chart. */
+const WEEK = 7;
+
+/** The paper page's block: all its reads and this week's, keyed to the chart's light and dark fill
+ *  (the AI/people split on hover), then the chart. */
 export function readsBlock(r: Reads): Html {
+  const week = r.days.length > WEEK ? r.counts.slice(-WEEK).reduce((a, b) => a + b, 0) : null;
+  const stat = (n: number, label: string, key: string) =>
+    html`<span class="rs"><strong>${fmtInt(n)}</strong><span class="rs-label"><i class="rs-key ${key}"></i>${label}</span></span>`;
   return html`<div class="paper-reads">
-      <a class="paper-reads-head" href="/popular" title="${split(r)} · best effort"><strong>${fmtInt(r.total)}</strong> full-paper read${r.total === 1 ? "" : "s"} <span class="paper-reads-since">since ${shortDay(r.days[0])}</span></a>
-      ${readsChart(r, { width: 260, height: 78, axes: true, label: `Full-paper reads per day: ${fmtInt(r.total)} in all` })}
+      <a class="paper-reads-head" href="/popular" title="${split(r)} · best effort">${stat(r.total, `full-paper read${r.total === 1 ? "" : "s"}`, "all")}${week !== null && stat(week, "this week", "week")}</a>
+      ${readsChart(r, { width: 260, height: 78, axes: true, recent: week !== null ? WEEK : undefined, label: `Full-paper reads per day: ${fmtInt(r.total)} since ${shortDay(r.days[0])}${week !== null ? `, ${fmtInt(week)} in the last ${WEEK} days` : ""}` })}
     </div>`;
 }
 

@@ -74,7 +74,9 @@ test("paper pages, the paper JSON and /popular show reads up to yesterday", asyn
   );
 
   const p200 = await t.text("/2025/200");
-  assert.match(p200, /<a class="paper-reads-head" href="\/popular" title="AI 91% · people 9% · best effort"><strong>55<\/strong> full-paper reads <span class="paper-reads-since">since Nov 27<\/span><\/a>/);
+  // all its reads and the last week's (all three days here), keyed to the chart's fills
+  assert.match(p200, /<a class="paper-reads-head" href="\/popular" title="AI 91% · people 9% · best effort"><span class="rs"><strong>55<\/strong><span class="rs-label"><i class="rs-key all"><\/i>full-paper reads<\/span><\/span><span class="rs"><strong>55<\/strong><span class="rs-label"><i class="rs-key week"><\/i>this week<\/span><\/span><\/a>/);
+  assert.match(p200, /<path class="rc-area rc-recent" d="[^"]+" clip-path="url\(#rc-recent\)"\/>/);
   assert.ok(p200.includes(`<title>${shortDay(d1)}: 3 reads</title>`));
   assert.doesNotMatch(await t.text("/2025/300"), /paper-reads/, "no block without reads before today");
 
