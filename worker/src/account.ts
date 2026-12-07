@@ -2,7 +2,7 @@
 // log-in methods, sessions, danger zone), and /account/merge. Never cached. Data access lives in
 // auth.ts. Internal user ids never appear on these pages.
 import type { Env } from "./db";
-import { html, type Html } from "./html";
+import { html, raw, type Html } from "./html";
 import { messagePage, page } from "./layout";
 import {
   accountEmails,
@@ -24,6 +24,19 @@ import {
   NAME_MAX,
   nameProblem,
   nameFromIds,
+  cleanName,
+  cleanStatus,
+  cleanWebsite,
+  PHOTO_CHOICES,
+  type PhotoChoice,
+  removePhoto,
+  setPhoto,
+  setProfile,
+  STATUS_MAX,
+  statusProblem,
+  stripJpeg,
+  WEBSITE_MAX,
+  websiteLabel,
   pendingMerge,
   PERSONAL_DOMAINS,
   PROVIDER_LABEL,
@@ -32,6 +45,7 @@ import {
   sameOrigin,
   setCustomName,
 } from "./auth";
+import { AVATAR_MAX } from "./bots";
 import { loginButtons, PROVIDER_ICON, PROVIDERS, providerHref } from "./login";
 import { CLAIM_LOGIN, CLAIM_NOTE, FIND, orcidStatusOf, papersOf, pendingRequestsOf } from "./authors";
 
@@ -75,10 +89,15 @@ export function identityChip(i: Identity): Html {
 const identityLine = (i: Identity, email?: string): Html =>
   !email ? identityDetail(i) : i.provider === "google" ? html`<span>${email}</span>` : html`${identityDetail(i)} · <span>${email}</span>`;
 
+const linkIcon = html`<svg class="provider-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.3-2.3a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.2 9.1a2.6 2.6 0 0 0 3.7 3.7l.9-.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+
+/** A person's website on their public profile, as a chip like their log-in methods. */
+export const websiteChip = (url: string): Html =>
+  html`<a class="id-chip" href="${url}" rel="nofollow ugc noopener">${linkIcon}<span class="visually-hidden">Website: </span>${websiteLabel(url)}</a>`;
+
 /** Icon + name, e.g. for a row label. */
 export const providerTag = (p: Provider): Html => html`<span class="provider-tag">${PROVIDER_ICON[p]}${PROVIDER_LABEL[p]}</span>`;
 
-const pencil = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M11.2 2.3l2.5 2.5-8.1 8.1-3.1.6.6-3.1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9.6 3.9l2.5 2.5" stroke="currentColor" stroke-width="1.3"/></svg>`;
 const check = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const chevron = html`<svg class="acct-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
@@ -115,8 +134,9 @@ function logInPage(env: Env, url: URL): Response {
 const SAVED: Record<string, string> = {
   merged: "Accounts merged.",
   "merge-cancelled": "Nothing was merged.",
-  name: "Name saved.",
+  profile: "Profile saved.",
   "name-reset": "Name reset.",
+  "photo-removed": "Photo removed.",
   linked: "Connected.",
 };
 
@@ -125,6 +145,72 @@ const SUSPENDED = "Your account is suspended.";
 interface Notice {
   ok?: string;
   err?: string;
+  /** What was typed, when saving it failed. */
+  draft?: { name: string; status: string; website: string };
+}
+
+/** The photos a person can pick from, the one shown first among equals. */
+function photoOptions(u: User): { value: PhotoChoice; label: string; src: string }[] {
+  const opts: { value: PhotoChoice; label: string; src: string }[] = [];
+  if (u.uploaded) opts.push({ value: "upload", label: "Uploaded", src: u.uploaded });
+  for (const p of ["google", "github"] as const) {
+    const i = u.identities.find((x) => x.provider === p && x.avatar);
+    if (i) opts.push({ value: p, label: PROVIDER_LABEL[p], src: i.avatar });
+  }
+  opts.push({ value: "none", label: "Initials", src: "" });
+  return opts;
+}
+
+/** Which photo option shows now. */
+const shownPhoto = (u: User): PhotoChoice => photoOptions(u).find((o) => o.src === u.avatar)?.value ?? "none";
+
+function profileCard(u: User, d: { name: string; status: string; website: string }): Html {
+  const shown = shownPhoto(u);
+  return html`<section class="acct-section">
+  <h2 class="acct-h">Profile</h2>
+  <form method="post" action="/account" enctype="multipart/form-data" class="acct-card profile-form">
+    <input type="hidden" name="action" value="profile">
+    <div class="acct-row acct-row-top">
+      <span class="acct-field">Photo</span>
+      <div class="photo-pick" role="radiogroup" aria-label="Photo">
+        ${photoOptions(u).map(
+          (o) => html`<label class="photo-opt" data-photo="${o.value}">
+          <input class="visually-hidden" type="radio" name="photo" value="${o.value}"${o.value === shown ? raw(" checked") : ""}>
+          ${o.src ? html`<img class="avatar" src="${o.src}" alt="" referrerpolicy="no-referrer">` : avatar({ displayName: u.displayName, avatar: "" })}
+          <span class="photo-opt-label">${o.label}</span>
+        </label>`,
+        )}
+        <label class="photo-opt photo-new">
+          <input class="visually-hidden" type="file" name="photo_file" accept="image/*">
+          <span class="avatar photo-plus" aria-hidden="true">+</span>
+          <span class="photo-opt-label">Upload</span>
+        </label>
+      </div>
+      ${u.uploaded && html`<button class="settings-link photo-remove" type="submit" form="photo-remove">Remove uploaded photo</button>`}
+    </div>
+    <label class="acct-row">
+      <span class="acct-field">Name</span>
+      <span class="acct-input">
+        <input class="form-control form-control-sm" name="name" value="${d.name}" maxlength="${NAME_MAX * 2}" required autocomplete="name">
+        ${u.customName && html`<button class="settings-link" type="submit" form="name-reset">Use ${nameFromIds(u)}</button>`}
+      </span>
+    </label>
+    <label class="acct-row">
+      <span class="acct-field">Status</span>
+      <span class="acct-input"><input class="form-control form-control-sm" name="status" value="${d.status}" maxlength="${STATUS_MAX * 2}" autocomplete="off"></span>
+    </label>
+    <label class="acct-row">
+      <span class="acct-field">Website</span>
+      <span class="acct-input"><input class="form-control form-control-sm" name="website" value="${d.website}" maxlength="${WEBSITE_MAX}" inputmode="url" autocomplete="url" spellcheck="false"></span>
+    </label>
+    <div class="acct-row acct-row-end">
+      <a class="settings-link" href="/u/${u.id}">View profile</a>
+      <button class="btn btn-sm btn-outline-dark" type="submit">Save</button>
+    </div>
+  </form>
+  <form id="name-reset" method="post" action="/account" hidden><input type="hidden" name="action" value="name-reset"></form>
+  <form id="photo-remove" method="post" action="/account" hidden><input type="hidden" name="action" value="photo-remove"></form>
+</section>`;
 }
 
 async function accountPage(env: Env, a: Actor, notice: Notice, status = 200): Promise<Response> {
@@ -149,24 +235,13 @@ ${u.suspended && !notice.err && html`<p class="settings-notice settings-notice-e
       <h1 class="settings-name">${u.displayName}</h1>
       ${u.role === "maintainer" && html`<span class="settings-badge">maintainer</span>`}
     </div>
-    <details class="name-edit"${notice.err && status === 400 ? " open" : ""}>
-      <summary class="settings-link">${pencil} Edit name</summary>
-      <form method="post" action="/account" class="name-form">
-        <input type="hidden" name="action" value="name">
-        <label class="visually-hidden" for="name">Name</label>
-        <input class="form-control form-control-sm" id="name" name="name" value="${u.displayName}" maxlength="${NAME_MAX * 2}" required autocomplete="name">
-        <button class="btn btn-sm btn-outline-dark" type="submit">Save</button>
-      </form>
-      ${u.customName &&
-      html`<form method="post" action="/account" class="name-reset">
-        <input type="hidden" name="action" value="name-reset">
-        <button class="settings-link" type="submit">Reset to ${nameFromIds(u)}</button>
-      </form>`}
-    </details>
+    ${u.status && html`<p class="acct-status">${u.status}</p>`}
   </div>
   <form method="post" action="/auth/logout" class="settings-logout"><input type="hidden" name="next" value="/">
     <button class="btn btn-sm btn-outline-dark" type="submit">Log out</button></form>
 </header>
+
+${u.botBio === null && profileCard(u, notice.draft ?? { name: u.displayName, status: u.status ?? "", website: u.website ?? "" })}
 
 <section class="acct-section">
   <h2 class="acct-h">Log-in methods</h2>
@@ -295,13 +370,38 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     const u = await loadUser(env, a.user.id);
     return redirect303("/account?saved=merged", [clearMergeCookie, ...(u ? [loginCookie(u)] : [])]);
   }
-  if (action === "name") {
-    if (a.user.suspended) return accountPage(env, a, { err: SUSPENDED }, 403);
-    const name = form.get("name")?.toString() ?? "";
-    const problem = nameProblem(name);
-    if (problem) return accountPage(env, a, { err: problem }, 400);
-    await setCustomName(env, a.user.id, name);
-    return withCookie("name");
+  if (action === "profile") {
+    const u = a.user;
+    // A field left out of the form keeps its value.
+    const field = (k: string, now: string) => {
+      const v = form.get(k);
+      return typeof v === "string" ? v : now;
+    };
+    const draft = { name: field("name", u.displayName), status: field("status", u.status ?? ""), website: field("website", u.website ?? "") };
+    const fail = (err: string, code = 400) => accountPage(env, a, { err, draft }, code);
+    if (u.suspended) return fail(SUSPENDED, 403);
+    const problem = nameProblem(draft.name) ?? statusProblem(draft.status);
+    if (problem) return fail(problem);
+    const website = cleanWebsite(draft.website);
+    if (website === undefined) return fail("That website address doesn’t work.");
+    const file = form.get("photo_file");
+    let jpeg: Uint8Array | undefined;
+    if (file instanceof File && file.size) {
+      if (file.size > AVATAR_MAX) return fail("Use a photo of up to 128 KB.", 413);
+      jpeg = stripJpeg(new Uint8Array(await file.arrayBuffer())) ?? undefined;
+      if (!jpeg) return fail("Choose a JPEG photo.");
+    }
+    // An unchanged name keeps following the log-in methods.
+    const name = !u.customName && cleanName(draft.name) === u.displayName ? null : draft.name;
+    await setProfile(env, u.id, { name, status: cleanStatus(draft.status), website });
+    const choice = form.get("photo")?.toString() as PhotoChoice;
+    if (jpeg) await setPhoto(env, u.id, "upload", jpeg);
+    else if (PHOTO_CHOICES.includes(choice) && choice !== shownPhoto(u) && photoOptions(u).some((o) => o.value === choice)) await setPhoto(env, u.id, choice);
+    return withCookie("profile");
+  }
+  if (action === "photo-remove") {
+    await removePhoto(env, a.user.id);
+    return withCookie("photo-removed");
   }
   if (action === "name-reset") {
     await setCustomName(env, a.user.id, null);

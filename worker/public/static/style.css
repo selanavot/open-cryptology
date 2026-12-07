@@ -513,12 +513,30 @@ ul.versions small { display: block; }
   color: var(--link); font: inherit; font-size: .85rem; cursor: pointer;
 }
 .settings-link:hover { color: var(--link-hover); text-decoration: underline; }
-.name-edit { margin-top: .2rem; }
-.name-edit > summary { list-style: none; }
-.name-edit > summary::-webkit-details-marker { display: none; }
-.name-edit[open] > summary { color: var(--muted); }
-.name-form { display: flex; gap: .5rem; margin: .5rem 0 .25rem; max-width: 26rem; }
-.name-reset { margin: .25rem 0 .5rem; }
+/* /account's profile card: a label column, then the field */
+.acct-status { margin: .25rem 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.acct-field { flex: 0 0 5.5rem; font-weight: 600; font-size: .9rem; }
+.acct-row-top > .acct-field { padding-top: .35rem; }
+.acct-input { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; }
+.acct-input .form-control { max-width: 26rem; }
+.acct-row-end { justify-content: flex-end; gap: 1rem; }
+.profile-form .acct-row-top { flex-wrap: wrap; }
+.photo-pick { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: .9rem; }
+.photo-opt { display: flex; flex-direction: column; align-items: center; gap: .3rem; cursor: pointer; margin: 0; }
+.photo-opt .avatar { width: 3rem; height: 3rem; font-size: 1rem; margin: 0; box-shadow: none; border: 1px solid var(--line); }
+.photo-opt input:checked + .avatar { border-color: transparent; box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--nav); }
+.photo-opt input:focus-visible + .avatar { outline: 2px solid var(--link); outline-offset: 4px; }
+.photo-opt:hover .avatar { border-color: var(--sand-3); }
+.photo-opt-label { color: var(--muted); font-size: .8rem; }
+.photo-opt input:checked ~ .photo-opt-label { color: var(--text); }
+.photo-plus { background: var(--sand); color: var(--muted); font-size: 1.4rem !important; font-weight: 400; }
+.photo-remove { flex-basis: 100%; padding-left: 6.35rem; text-align: left; }
+@media (max-width: 575.98px) {
+  .profile-form .acct-row:not(.acct-row-end) { flex-direction: column; align-items: stretch; gap: .4rem; }
+  .profile-form .acct-field, .photo-pick { flex: none; }
+  .acct-row-top > .acct-field { padding-top: 0; }
+  .photo-remove { padding-left: 0; }
+}
 
 /* rows: label · value · state or button */
 .settings-rows { list-style: none; margin: 0; padding: 0; }
@@ -633,6 +651,7 @@ ul.versions small { display: block; }
 .profile-head .avatar-lg { width: 5rem; height: 5rem; font-size: 1.7rem; border: 0; box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--nav); }
 .profile-who { flex: 1; min-width: 0; }
 .profile-name { font-size: 1.9rem; font-weight: 650; letter-spacing: -.015em; line-height: 1.2; margin: 0 0 .6rem; overflow-wrap: anywhere; }
+.profile-status { margin: -.35rem 0 .65rem; color: var(--muted); overflow-wrap: anywhere; }
 .profile-idents { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
 .id-chip {
   display: inline-flex; align-items: center; gap: .4rem; padding: .2rem .7rem .2rem .55rem;

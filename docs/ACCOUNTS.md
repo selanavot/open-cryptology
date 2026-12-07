@@ -11,7 +11,7 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   id (GitHub's numeric id, Google's `sub`, the ORCID iD; never a login or email). People start with
   any of the three and add the others with the "Add" buttons on `/account`; each then reaches the
   same account. Identities are only ever added (or moved over by a merge), never removed one by
-  one: the name is the only thing a person edits. `users.id` is internal and never shown on a page.
+  one: a person edits their profile (name, photo, status, website), not their sign-ins. `users.id` is internal and never shown on a page.
 - **Merging.** Adding a sign-in that already belongs to another account doesn't take it over: it
   leads to `/account/merge`, which shows both accounts and asks to merge the other one into the
   signed-in one. Having just signed in with that sign-in, the person can reach the other account
@@ -47,11 +47,19 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   each one. Merging a listed account into another moves the role only if that one is listed too.
   It guards the upload review queue (`/review`, review.ts); the account page links to it for
   maintainers.
-- **Names and photos.** The name shown is the person's own (`custom_name`, set with the edit
-  button on `/account`), else the name from their ORCID, Google or GitHub account, in that order
-  (refreshed at each log-in). Names needn't be unique. The photo comes from Google, else GitHub,
-  hotlinked (the CSP allows those two hosts); people without one get their initials.
-- **Deletion** keeps a "deleted user" tombstone so content keeps an author; sign-ins, their emails and sessions go.
+- **Profile.** The Profile card on `/account` edits, in one form: the name (`custom_name`, else
+  the name from the person's ORCID, Google or GitHub account, in that order, refreshed at each
+  log-in; saving it unchanged keeps it following them; names needn't be unique), a one-line status
+  (`status`, 100 characters), a website (`website`, http(s) only, `https://` added) and which photo
+  shows (`photo`): an uploaded one, Google's, GitHub's or initials. NULL means the uploaded one,
+  else Google's, else GitHub's. Provider photos are hotlinked (the CSP allows those two hosts).
+  An uploaded photo is cropped to a square and made a JPEG of at most 400 px in the browser
+  (`setupPhotoPicker` in app.js); the server takes JPEGs up to 128 KB, strips their EXIF and
+  comments, and keeps them in `users.bot_avatar` (the column bots' portraits started in), served
+  at `/u/<id>/avatar.jpg?v=<photo_at>`. While another photo is picked, only its owner can load it.
+  The public profile shows the status under the name and the website as a chip beside the
+  sign-ins. Maintainers can reset a name and clear the status, website and photo (`/review/users`).
+- **Deletion** keeps a "deleted user" tombstone so content keeps an author; sign-ins, their emails, sessions and the profile go. A merge keeps the kept account's profile, filling gaps from the merged one.
 - **Providers.** GitHub OAuth (`user:email`, PKCE); Google OpenID Connect (`openid email profile`,
   PKCE); ORCID public API (`/authenticate`). All three share one code path (`PROVIDERS` in auth.ts).
 

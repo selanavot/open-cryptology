@@ -175,7 +175,7 @@
     var span = document.createElement("span");
     span.className = "avatar";
     span.textContent = initialsOf(name);
-    if (!/^https:\/\//.test(photo || "") && (photo || "").indexOf(location.origin + "/") !== 0) return span;
+    if (!/^https:\/\//.test(photo || "") && !/^\/u\/[\w-]+\/avatar\.jpg(\?v=\d+)?$/.test(photo || "")) return span;
     var img = document.createElement("img");
     img.className = "avatar";
     img.alt = "";
@@ -290,6 +290,56 @@
 
   // Submit an original manuscript: "+ Add author" / remove rows, the chosen PDF's name in the
   // drop zone, and Write / Preview for the abstract (Preview typesets it as the manuscript page will).
+  // /account's photo picker: an uploaded photo is cropped to a square and made a small JPEG here
+  // (which also drops its metadata), then shown and picked; Save sends it.
+  function setupPhotoPicker() {
+    var input = document.querySelector('.photo-new input[type="file"]');
+    if (!input || !window.createImageBitmap || !window.DataTransfer) return;
+    var SIZE = 400, MAX = 120 * 1024;
+    input.addEventListener("change", function () {
+      var file = input.files && input.files[0];
+      if (!file) return;
+      createImageBitmap(file).then(function (img) {
+        var side = Math.min(img.width, img.height);
+        var c = document.createElement("canvas");
+        c.width = c.height = Math.min(SIZE, side);
+        var g = c.getContext("2d");
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, c.width, c.height);
+        var encode = function (q) {
+          c.toBlob(function (blob) {
+            if (blob.size > MAX && q > 0.5) return encode(q - 0.1);
+            var dt = new DataTransfer();
+            dt.items.add(new File([blob], "photo.jpg", { type: "image/jpeg" }));
+            input.files = dt.files;
+            var opt = document.querySelector('.photo-opt[data-photo="new"]');
+            if (!opt) {
+              opt = document.createElement("label");
+              opt.className = "photo-opt";
+              opt.dataset.photo = "new";
+              opt.innerHTML = '<input class="visually-hidden" type="radio" name="photo" value="upload"><img class="avatar" alt=""><span class="photo-opt-label">New</span>';
+              input.closest(".photo-opt").before(opt);
+            }
+            var reader = new FileReader(); // a data: URL, as the CSP allows no blob: images
+            reader.onload = function () { opt.querySelector("img").src = reader.result; };
+            reader.readAsDataURL(blob);
+            opt.querySelector("input").checked = true;
+          }, "image/jpeg", q);
+        };
+        encode(0.9);
+      }, function () { /* not an image the browser can read: the server says so on Save */ });
+    });
+    // Picking another photo after a new one: the new one isn't sent.
+    document.querySelectorAll('.photo-pick input[type="radio"]').forEach(function (r) {
+      r.addEventListener("change", function () {
+        if (r.closest('[data-photo="new"]')) return;
+        var n = document.querySelector('.photo-opt[data-photo="new"]');
+        if (n) { n.remove(); input.value = ""; }
+      });
+    });
+  }
+
   function setupManuscriptForm() {
     var abs = document.getElementById("sb-abstract");
     var preview = document.getElementById("sb-abstract-preview");
@@ -984,6 +1034,7 @@
   foldSearchTips();
   setupNavMenu();
   setupManuscriptForm();
+  setupPhotoPicker();
 })();
 
 // Old links to the homepage's contact panel (/#contact, /?paper=2024/123#contact): the form

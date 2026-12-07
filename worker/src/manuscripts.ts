@@ -11,7 +11,7 @@ import type { Env } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
 import { pageTitle, pager } from "./ui";
 import { citeControl, icons, messagePage, metaList, page } from "./layout";
-import { avatar, identityChip } from "./account";
+import { avatar, identityChip, websiteChip } from "./account";
 import { currentUser, isAuthFailure, publicUsers, redirect303, requireUser, type User } from "./auth";
 import { siteOrigin } from "./seo";
 import { inspectPdf } from "./verify";
@@ -21,11 +21,11 @@ import { orcidLink, parseEmail, parseOrcid } from "./orcid";
 import { authorHref, authorSearchHref, claimCard, linkedPositions, papersOfPage, syncManuscript } from "./authors";
 
 export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf)?\/?$/;
-const BOT_AVATAR_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
+const AVATAR_RE = /^\/u\/([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
 const PROFILE_RE = /^\/u\/([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})\/?$/;
 
 export const isManuscriptPath = (path: string): boolean =>
-  MS_RE.test(path) || BOT_AVATAR_RE.test(path) || PROFILE_RE.test(path) || ["/manuscripts", "/submit", "/terms", "/manuscripts/remove"].includes(path);
+  MS_RE.test(path) || AVATAR_RE.test(path) || PROFILE_RE.test(path) || ["/manuscripts", "/submit", "/terms", "/manuscripts/remove"].includes(path);
 
 export const MAX_PDF = 30 * 1024 * 1024; // bytes; Workers accept request bodies up to 100 MB
 const MAX_PER_DAY = 20; // new manuscripts per account per 24 hours
@@ -448,6 +448,25 @@ const profileSection = (id: string, title: string, n: number, body: Html): Html 
 /** Rows per page in a profile's lists. */
 const PROFILE_PAGE = 20;
 
+/** /u/<id>/avatar.jpg: the uploaded photo. Public while it is the one shown; when the person picked
+ *  another, only they still see it (as a choice on /account). */
+async function uploadedPhoto(env: Env, req: Request, url: URL, userId: string): Promise<Response> {
+  const row = await env.DB.prepare("SELECT bot_avatar, photo FROM users WHERE id = ?1 AND deleted_at IS NULL AND bot_avatar IS NOT NULL")
+    .bind(userId)
+    .first<{ bot_avatar: ArrayBuffer; photo: string | null }>();
+  const shown = !!row && (row.photo === null || row.photo === "upload");
+  if (!row || (!shown && (await currentUser(env, req))?.user.id !== userId)) return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
+  return new Response(req.method === "HEAD" ? null : new Uint8Array(row.bot_avatar), {
+    headers: {
+      "content-type": "image/jpeg",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'",
+      // ?v= changes with each new photo, so that URL can be kept a day.
+      "cache-control": !shown ? "private, no-store" : url.searchParams.has("v") ? "public, max-age=86400" : "public, max-age=300",
+    },
+  });
+}
+
 async function profilePage(env: Env, userId: string, url: URL): Promise<Response> {
   const u = (await publicUsers(env, [userId])).get(userId);
   if (!u || u.id !== userId) return messagePage(env, 404, "No such account", html`<p>There's no account here.</p>`);
@@ -490,6 +509,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
   };
   return page(env, {
     title: u.displayName,
+    description: u.status || undefined,
     katex: true,
     cache: "public, max-age=300",
     width: "narrow",
@@ -497,7 +517,9 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     ${avatar(u, "avatar-lg")}
     <div class="profile-who">
       <h1 class="profile-name">${u.displayName}</h1>
-      ${u.identities.length > 0 && html`<ul class="profile-idents">${u.identities.map((i) => html`<li>${identityChip(i)}</li>`)}</ul>`}
+      ${u.status && html`<p class="profile-status">${u.status}</p>`}
+      ${(u.website || u.identities.length > 0) &&
+      html`<ul class="profile-idents">${u.website && html`<li>${websiteChip(u.website)}</li>`}${u.identities.map((i) => html`<li>${identityChip(i)}</li>`)}</ul>`}
     </div>
     ${reportUser(u.id)}
   </header>
@@ -815,15 +837,8 @@ export async function handleManuscripts(req: Request, env: Env, url: URL): Promi
   if (!isGet) return messagePage(env, 405, "Method not allowed", html`<p>This page is read-only.</p>`, NO_STORE);
   if (path === "/manuscripts") return listPage(env, url);
   if (path === "/terms") return termsPage(env);
-  const picture = BOT_AVATAR_RE.exec(path);
-  if (picture) {
-    const bytes = await env.DB.prepare("SELECT bot_avatar FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND deleted_at IS NULL")
-      .bind(picture[1]).first<ArrayBuffer>("bot_avatar");
-    if (!bytes) return new Response(null, { status: 404 });
-    return new Response(req.method === "HEAD" ? null : new Uint8Array(bytes), {
-      headers: { "content-type": "image/jpeg", "x-content-type-options": "nosniff", "cache-control": "public, max-age=300" },
-    });
-  }
+  const picture = AVATAR_RE.exec(path);
+  if (picture) return uploadedPhoto(env, req, url, picture[1]);
   const pm = PROFILE_RE.exec(path);
   if (pm) return profilePage(env, pm[1], url);
   const mm = MS_RE.exec(path)!;

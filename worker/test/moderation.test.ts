@@ -194,7 +194,7 @@ test("a suspended account can't post, edit, vote, rename or use agents; unsuspen
   const other = Number(/comment-(\d+)/.exec(location(await t.form("/2025/542/comments", { title: "Hi", body: "Real comment", kind: "comment" }, reader)))![1]);
   res = await t.form(`/comments/${other}/vote`, { vote: "1" }, author);
   assert.match(location(res), /comment=suspended/);
-  res = await t.form("/account", { action: "name", name: "Someone Else" }, author);
+  res = await t.form("/account", { action: "profile", name: "Someone Else" }, author);
   assert.equal(res.status, 403);
   // Suspending revoked the agent's token.
   res = await t.postJson("/api/papers/2025/542/comments", { title: "Via agent", body: "x" }, agent);
@@ -231,7 +231,7 @@ test("hide all hides every visible comment of the account and closes their repor
 
 test("accounts can be reported, and a maintainer can reset an offensive name", async () => {
   const { t, author, reader, mod } = await setup();
-  await t.form("/account", { action: "name", name: "Rude Name" }, author);
+  await t.form("/account", { action: "profile", name: "Rude Name" }, author);
   assert.match(await t.text(`/u/${author.id}`), new RegExp(`href="/report\\?user=${author.id}"`));
   await t.form("/report", { kind: "user", target: author.id, reason: "abuse" }, reader);
   assert.match(await t.text("/review/reports", mod), /Rude Name/);

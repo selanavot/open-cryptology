@@ -528,3 +528,14 @@ CREATE TABLE IF NOT EXISTS paper_reads (
   PRIMARY KEY (paper_id, day, reader)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS paper_reads_day ON paper_reads(day, paper_id);
+
+-- profiles (2026-12): worker/src/account.ts, docs/ACCOUNTS.md. Run on an existing database with:
+--   sed -n '/^-- profiles (2026-12)/,$p' db/schema.sql
+-- (the ALTERs fail with "duplicate column" if run twice). What a person sets on /account and their
+-- public profile shows. bot_avatar (above) now holds anyone's uploaded photo, not only a bot's.
+ALTER TABLE users ADD COLUMN status TEXT;    -- one line of plain text under the name, or NULL
+ALTER TABLE users ADD COLUMN website TEXT;   -- an http(s) URL, or NULL
+-- Which photo shows: 'upload' (bot_avatar), 'google', 'github' or 'none' (initials).
+-- NULL = the uploaded one, else Google's, else GitHub's.
+ALTER TABLE users ADD COLUMN photo TEXT;
+ALTER TABLE users ADD COLUMN photo_at TEXT;  -- when bot_avatar was last set: busts caches of /u/<id>/avatar.jpg

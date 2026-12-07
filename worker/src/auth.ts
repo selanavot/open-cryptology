@@ -28,11 +28,17 @@ export interface User {
   displayName: string; // customName, else the name from ORCID, Google or GitHub (in that order)
   customName: string | null;
   botBio: string | null; // null for a personal account
-  avatar: string; // photo from Google or GitHub, or "" (pages show initials)
+  avatar: string; // the photo shown (see PhotoChoice), or "" (pages show initials)
+  status: string | null; // one line under the name on the profile
+  website: string | null; // an http(s) URL
+  photo: PhotoChoice | null; // which photo the person picked; null = the uploaded one, else Google's, else GitHub's
+  uploaded: string; // the uploaded photo's URL, or ""
   role: Role;
   identities: Identity[];
   suspended: boolean; // a maintainer suspended it (moderation.ts): it can't post, edit, vote or use agents
 }
+export type PhotoChoice = "upload" | "google" | "github" | "none";
+export const PHOTO_CHOICES: PhotoChoice[] = ["upload", "google", "github", "none"];
 export interface Actor {
   user: User;
   sessionId: string; // hash of the session cookie
@@ -128,7 +134,7 @@ function json(data: unknown, status = 200): Response {
 
 export const DELETED_NAME = "deleted user";
 export const NAME_MAX = 60;
-export const cleanName = (s: string) => s.normalize("NFKC").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim();
+export const cleanName = (s: string) => s.normalize("NFKC").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
 
 /** The name a person goes by here comes from their sign-ins, in this order, unless they set their
  *  own. Names needn't be unique: many researchers share one. */
@@ -152,6 +158,50 @@ const photoFrom = (ids: Identity[]): string => {
   return "";
 };
 
+/** The uploaded photo's URL; photo_at in it, so a new photo gets past caches. */
+export const uploadedPhotoUrl = (id: string, photoAt: string | null): string => `/u/${id}/avatar.jpg${photoAt ? `?v=${photoAt.replace(/\D/g, "")}` : ""}`;
+
+/** The photo a person shows: the one they picked if it is still there, else the uploaded one,
+ *  else Google's, else GitHub's; "" for initials. */
+function photoOf(choice: PhotoChoice | null, uploaded: string, ids: Identity[]): string {
+  if (choice === "none") return "";
+  if (choice === "google" || choice === "github") {
+    const i = ids.find((x) => x.provider === choice && x.avatar);
+    if (i) return i.avatar;
+  }
+  return uploaded || photoFrom(ids);
+}
+
+export const STATUS_MAX = 100;
+export const WEBSITE_MAX = 200;
+
+/** A status as stored: one line, or null when empty. */
+export const cleanStatus = (s: string): string | null => cleanName(s) || null;
+
+/** Why a status can't be used, or null if it can. */
+export function statusProblem(s: string): string | null {
+  return [...cleanName(s)].length > STATUS_MAX ? `Keep the status within ${STATUS_MAX} characters.` : null;
+}
+
+/** A website as stored: an http(s) URL ("https://" added when no scheme is given), or null when
+ *  empty; undefined when it isn't a usable web address. */
+export function cleanWebsite(s: string): string | null | undefined {
+  const t = s.trim();
+  if (!t) return null;
+  if (t.length > WEBSITE_MAX || /\s/.test(t)) return undefined;
+  let u: URL;
+  try {
+    u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`);
+  } catch {
+    return undefined;
+  }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password || !/\.[a-z0-9-]{2,}$/i.test(u.hostname)) return undefined;
+  return u.pathname === "/" && !u.search && !u.hash ? u.origin : u.toString();
+}
+
+/** A website as shown: no scheme, no "www.", no trailing slash. */
+export const websiteLabel = (url: string): string => url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+
 /** The name the log-in methods give, ignoring a custom name (for "Reset to …" on /account). */
 export const nameFromIds = (u: User): string => nameFrom(u.identities);
 
@@ -161,6 +211,60 @@ export function nameProblem(name: string): string | null {
   if (!n) return "Enter a name.";
   if ([...n].length > NAME_MAX) return `Names can be at most ${NAME_MAX} characters.`;
   return null;
+}
+
+/** Name, status and website, as /account saves them together. Checked by the caller. */
+export async function setProfile(env: Env, userId: string, p: { name: string | null; status: string | null; website: string | null }): Promise<void> {
+  await env.DB.prepare("UPDATE users SET custom_name = ?2, status = ?3, website = ?4 WHERE id = ?1")
+    .bind(userId, p.name === null ? null : cleanName(p.name), p.status, p.website)
+    .run();
+}
+
+/** What a deleted or merged-away account keeps of its profile: nothing. */
+export const CLEAR_PROFILE = "status = NULL, website = NULL, photo = NULL, photo_at = NULL, bot_avatar = NULL";
+
+/** Pick the photo to show; with `jpeg`, store it as the uploaded one and pick that. */
+export async function setPhoto(env: Env, userId: string, choice: PhotoChoice, jpeg?: Uint8Array): Promise<void> {
+  if (jpeg)
+    await env.DB.prepare("UPDATE users SET bot_avatar = ?2, photo_at = ?3, photo = 'upload' WHERE id = ?1").bind(userId, jpeg, nowIso()).run();
+  else await env.DB.prepare("UPDATE users SET photo = ?2 WHERE id = ?1").bind(userId, choice).run();
+}
+
+/** Delete the uploaded photo (the choice falls back to the default). */
+export async function removePhoto(env: Env, userId: string): Promise<void> {
+  await env.DB.prepare("UPDATE users SET bot_avatar = NULL, photo_at = NULL, photo = CASE WHEN photo = 'upload' THEN NULL ELSE photo END WHERE id = ?1")
+    .bind(userId)
+    .run();
+}
+
+/** A JPEG without its metadata (EXIF, with any GPS position; comments): APPn segments other than
+ *  JFIF's APP0, and COM, are dropped. null when it isn't a JPEG this can read. */
+export function stripJpeg(b: Uint8Array): Uint8Array | null {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
+  const parts: Uint8Array[] = [b.subarray(0, 2)];
+  let i = 2;
+  let scan = false;
+  while (i + 4 <= b.length) {
+    if (b[i] !== 0xff) return null;
+    const m = b[i + 1];
+    if (m === 0xda) {
+      parts.push(b.subarray(i)); // start of scan: the image data follows, to the end
+      scan = true;
+      break;
+    }
+    const len = (b[i + 2] << 8) | b[i + 3];
+    if (len < 2 || i + 2 + len > b.length) return null;
+    if (!((m >= 0xe1 && m <= 0xef) || m === 0xfe)) parts.push(b.subarray(i, i + 2 + len));
+    i += 2 + len;
+  }
+  if (!scan) return null;
+  const out = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
+  let o = 0;
+  for (const x of parts) {
+    out.set(x, o);
+    o += x.length;
+  }
+  return out;
 }
 
 /** Set a custom name, or (null) go back to the name from the sign-ins. */
@@ -193,19 +297,49 @@ const toIdentity = (r: IdentityRow): Identity => ({
 const roleOf = (env: Env, userId: string): Role =>
   (env.MAINTAINER_ACCOUNT_IDS ?? "").split(",").some((s) => s.trim() === userId) ? "maintainer" : "member";
 
-function toUser(env: Env, id: string, customName: string | null, botBio: string | null, hasAvatar: number, identities: Identity[], suspended = false): User {
-  return { id, botBio, displayName: customName || nameFrom(identities), customName, avatar: botBio !== null && hasAvatar ? `/u/${id}/avatar.jpg` : photoFrom(identities), role: roleOf(env, id), identities, suspended };
+/** The users columns toUser reads. */
+const USER_COLS = (t: string) =>
+  `${t}.id, ${t}.custom_name, ${t}.bot_bio, ${t}.bot_avatar IS NOT NULL AS has_avatar, ${t}.status, ${t}.website, ${t}.photo, ${t}.photo_at, ${t}.suspended_at`;
+interface UserRow {
+  id: string;
+  custom_name: string | null;
+  bot_bio: string | null;
+  has_avatar: number;
+  status: string | null;
+  website: string | null;
+  photo: string | null;
+  photo_at: string | null;
+  suspended_at: string | null;
+}
+
+function toUser(env: Env, r: UserRow, identities: Identity[]): User {
+  const uploaded = r.has_avatar ? uploadedPhotoUrl(r.id, r.photo_at) : "";
+  const photo = PHOTO_CHOICES.includes(r.photo as PhotoChoice) ? (r.photo as PhotoChoice) : null;
+  return {
+    id: r.id,
+    botBio: r.bot_bio,
+    displayName: r.custom_name || nameFrom(identities),
+    customName: r.custom_name,
+    avatar: photoOf(photo, uploaded, identities),
+    status: r.status,
+    website: r.website,
+    photo,
+    uploaded,
+    role: roleOf(env, r.id),
+    identities,
+    suspended: r.suspended_at !== null,
+  };
 }
 
 /** A live (not deleted) user with all identities, or null. */
 export async function loadUser(env: Env, id: string): Promise<User | null> {
   const [u, ids] = await env.DB.batch([
-    env.DB.prepare("SELECT id, custom_name, bot_bio, bot_avatar IS NOT NULL AS has_avatar, suspended_at FROM users WHERE id = ?1 AND deleted_at IS NULL").bind(id),
+    env.DB.prepare(`SELECT ${USER_COLS("u")} FROM users u WHERE u.id = ?1 AND u.deleted_at IS NULL`).bind(id),
     env.DB.prepare("SELECT * FROM identities WHERE user_id = ?1 ORDER BY created_at").bind(id),
   ]);
-  const row = (u.results as { id: string; custom_name: string | null; bot_bio: string | null; has_avatar: number; suspended_at: string | null }[])[0];
+  const row = (u.results as UserRow[])[0];
   if (!row) return null;
-  return toUser(env, row.id, row.custom_name, row.bot_bio, row.has_avatar, (ids.results as unknown as IdentityRow[]).map(toIdentity), row.suspended_at !== null);
+  return toUser(env, row, (ids.results as unknown as IdentityRow[]).map(toIdentity));
 }
 
 /** Names, photos and sign-ins for many users at once (e.g. bylines), keyed by the ids asked for.
@@ -218,7 +352,7 @@ export async function publicUsers(env: Env, userIds: string[]): Promise<Map<stri
   const list = JSON.stringify(ids);
   const [us, is] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT u.id AS asked, e.id, e.custom_name, e.bot_bio, e.bot_avatar IS NOT NULL AS has_avatar, e.deleted_at FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
+      `SELECT u.id AS asked, ${USER_COLS("e")}, e.deleted_at FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
        WHERE u.id IN (SELECT value FROM json_each(?1))`,
     ).bind(list),
     env.DB.prepare(
@@ -229,12 +363,12 @@ export async function publicUsers(env: Env, userIds: string[]): Promise<Map<stri
   const idsBy = new Map<string, Identity[]>();
   for (const r of is.results as unknown as IdentityRow[]) idsBy.set(r.user_id, [...(idsBy.get(r.user_id) ?? []), toIdentity(r)]);
   const byId = new Map<string, User & { deleted: boolean }>();
-  for (const r of us.results as { asked: string; id: string; custom_name: string | null; bot_bio: string | null; has_avatar: number; deleted_at: string | null }[]) {
+  for (const r of us.results as (UserRow & { asked: string; deleted_at: string | null })[]) {
     let p = byId.get(r.id);
     if (!p) {
       p = r.deleted_at
-        ? { id: r.id, displayName: DELETED_NAME, customName: null, botBio: null, avatar: "", role: "member", identities: [], suspended: false, deleted: true }
-        : { ...toUser(env, r.id, r.custom_name, r.bot_bio, r.has_avatar, idsBy.get(r.id) ?? []), deleted: false };
+        ? { id: r.id, displayName: DELETED_NAME, customName: null, botBio: null, avatar: "", status: null, website: null, photo: null, uploaded: "", role: "member", identities: [], suspended: false, deleted: true }
+        : { ...toUser(env, r, idsBy.get(r.id) ?? []), deleted: false };
       byId.set(r.id, p);
     }
     out.set(r.asked, p);
@@ -794,12 +928,17 @@ export async function mergeAccounts(env: Env, keepId: string, goneId: string, of
   await env.DB.batch([
     // A name someone typed beats any name from a log-in method: keep the kept account's own name,
     // else take the merged account's.
-    env.DB.prepare("UPDATE users SET custom_name = COALESCE(custom_name, (SELECT custom_name FROM users WHERE id = ?2)) WHERE id = ?1").bind(keepId, goneId),
+    // The same for the rest of the profile; the photo comes over only if the kept account has none.
+    env.DB.prepare(
+      `UPDATE users SET custom_name = COALESCE(custom_name, g.custom_name), status = COALESCE(status, g.status), website = COALESCE(website, g.website),
+         photo = COALESCE(photo, g.photo), photo_at = CASE WHEN bot_avatar IS NULL THEN g.photo_at ELSE photo_at END, bot_avatar = COALESCE(bot_avatar, g.bot_avatar)
+       FROM (SELECT custom_name, status, website, photo, photo_at, bot_avatar FROM users WHERE id = ?2) AS g WHERE users.id = ?1`,
+    ).bind(keepId, goneId),
     env.DB.prepare("UPDATE identities SET user_id = ?1 WHERE user_id = ?2").bind(keepId, goneId),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(goneId),
     env.DB.prepare("UPDATE api_tokens SET user_id = ?1 WHERE user_id = ?2").bind(keepId, goneId),
     env.DB.prepare("UPDATE users SET merged_into = ?1 WHERE merged_into = ?2").bind(keepId, goneId),
-    env.DB.prepare("UPDATE users SET custom_name = NULL, deleted_at = ?3, merged_into = ?1 WHERE id = ?2 AND deleted_at IS NULL").bind(keepId, goneId, nowIso()),
+    env.DB.prepare(`UPDATE users SET custom_name = NULL, ${CLEAR_PROFILE}, deleted_at = ?3, merged_into = ?1 WHERE id = ?2 AND deleted_at IS NULL`).bind(keepId, goneId, nowIso()),
     env.DB.prepare("DELETE FROM pending_merges WHERE id = ?1 OR other_user_id = ?2 OR user_id = ?2").bind(offerId, goneId),
   ]);
 }
@@ -820,6 +959,6 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     ).bind(userId),
     env.DB.prepare("DELETE FROM identities WHERE user_id = ?1").bind(userId),
     env.DB.prepare("DELETE FROM comment_votes WHERE user_id = ?1").bind(userId),
-    env.DB.prepare("UPDATE users SET custom_name = NULL, deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL").bind(userId, nowIso()),
+    env.DB.prepare(`UPDATE users SET custom_name = NULL, ${CLEAR_PROFILE}, deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL`).bind(userId, nowIso()),
   ]);
 }
