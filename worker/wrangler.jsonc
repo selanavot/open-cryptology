@@ -8,7 +8,11 @@
   "preview_urls": false,
   "assets": { "directory": "./public", "binding": "ASSETS" },
   "d1_databases": [
-    { "binding": "DB", "database_name": "open-cryptology", "database_id": "18ccadd9-a999-4b68-8ba6-8db45cd0d5a3" }
+    { "binding": "DB", "database_name": "open-cryptology", "database_id": "18ccadd9-a999-4b68-8ba6-8db45cd0d5a3" },
+    // Machine-generated text of each paper's PDF, for full-text search and /YYYY/NNN.md
+    // (db/text-schema.sql, filled by .github/workflows/text.yml). Its own database, so a slow
+    // full-text query never holds up the site.
+    { "binding": "TEXT", "database_name": "open-cryptology-text", "database_id": "00000000-0000-0000-0000-000000000000" }
   ],
   "r2_buckets": [
     { "binding": "PDFS", "bucket_name": "open-cryptology-pdfs" }

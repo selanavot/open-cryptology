@@ -13,6 +13,7 @@ import { day, json } from "./pages";
 import { ogImage, paperHead, siteOrigin } from "./seo";
 import { commentsSection, loadThread, threadHasTex } from "./comments";
 import { authorHref, claimCard, linkedPositions } from "./authors";
+import { textAllowed, textDoc, textJson } from "./fulltext";
 
 export const MAX_UPLOAD = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB
 /** Above this, the upload is streamed (no in-memory copy) and sent to review instead of auto-verified. */
@@ -38,7 +39,7 @@ export async function paperPage(
   const authors = parseAuthors(p.authors);
   const affs = parseAffiliations(p.affiliations);
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
-  const versions = await getVersions(env, id);
+  const [versions, doc] = await Promise.all([getVersions(env, id), pdfHref && textAllowed(p) ? textDoc(env, id) : null]);
   const thread = await loadThread(env, id);
   const linked = await linkedPositions(env, id);
   const title = p.title || `Withdrawn paper ${id}`;
@@ -60,7 +61,7 @@ export async function paperPage(
   <div id="metadata" class="paper-meta">
     <div class="meta-top">
       ${pdfHref && html`<a class="btn btn-pdf" href="${pdfHref}">${icons.pdf}PDF</a>`}
-      ${citeControl(bibtex(p, env.ORIGIN_BASE), html`<a href="${orig}" rel="noopener">ePrint ↗</a>`)}
+      ${citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}.md" rel="nofollow" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>`)}
     </div>
     ${outdated && html`<p class="meta-note"><a href="#upload">PDF may be outdated</a></p>`}
     <dl class="meta-rows">
@@ -565,7 +566,7 @@ export async function apiPaper(
     );
   }
   const lic = licenseInfo(p, env.ORIGIN_BASE);
-  const [sources, versions] = await Promise.all([getSources(env, id), getVersions(env, id)]);
+  const [sources, versions, doc] = await Promise.all([getSources(env, id), getVersions(env, id), textDoc(env, id)]);
   const affs = p.affiliations ? parseAffiliations(p.affiliations) : null;
   return json({
     id,
@@ -612,6 +613,7 @@ export async function apiPaper(
             ? `Withdrawn; no PDF here yet. Download the latest version from ${versionsUrl(env.ORIGIN_BASE, id)} and upload it at ${origin}/${id}#upload.`
             : `No PDF here yet. A person can download it from ${originalUrl(env.ORIGIN_BASE, id)} and upload it at ${origin}/${id}#upload so everyone can get it.`,
         }),
+    text: textJson(origin, p, doc),
     versions: versions.map((v) => versionJson(origin, id, v, p.pdf_key)),
     other_sources: sources.map((s) => ({ kind: s.kind, url: s.url, captured_at: s.captured_at, size: s.size })),
     bibtex: bibtex(p, env.ORIGIN_BASE),

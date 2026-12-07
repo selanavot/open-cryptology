@@ -25,6 +25,8 @@ export function llmsTxt(env: Env, origin: string): Response {
 > The site also mirrors the IACR Cryptology ePrint Archive (${env.ORIGIN_BASE}): unofficial,
 > non-commercial, not affiliated with the IACR. Metadata comes from ePrint's OAI-PMH feed (CC0);
 > PDFs come from existing public copies and verified uploads, never from scraping ePrint.
+> The PDFs' text is searchable page by page and readable as Markdown ("Full-text search" below):
+> machine-generated, for searchability; the PDF is the source of truth.
 
 The id tells you which is which: YYYY/NNN (2024/123) is an ePrint paper; YYYY-MM-DD/N (2026-11-15/3)
 is an original manuscript. Sections below: original manuscripts, posting them, and comments; then
@@ -181,6 +183,16 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   Supports "phrases", prefix*, and author:/title:/abstract: filters. An ID query like "2024/123" is
   reported in "id_match". It covers ePrint papers only; original manuscripts are listed at
   ${origin}/api/manuscripts.
+- Full-text search (JSON): ${origin}/api/fulltext?q=QUERY (or fulltext:"phrase" in /api/search).
+  Finds words, "phrases" and prefix* on one PDF page of each paper's PDF; combine with id:YYYY/NNN
+  (search one paper) and year:YYYY or year:YYYY..YYYY. Results are pages, newest paper first:
+  id, page, snippet, title, authors, license, withdrawn, pdf_url (…/YYYY/NNN.pdf#page=N),
+  text_url, url, api_url. "total" stops at 1000 ("total_is_lower_bound"); follow "next" for more.
+- Text of a paper (Markdown): ${origin}/YYYY/NNN.md, one page: ${origin}/YYYY/NNN.md?page=N
+  (front matter with the license and the PDF's sha256, then "## Page N" per PDF page).
+  Machine-generated from the PDF for searchability: formulas, tables and figures may be garbled.
+  The PDF is the source of truth: quote and cite it, as ${origin}/YYYY/NNN.pdf#page=N (N is the
+  PDF's page, not the printed page number). Not served for CC BY-NC-ND papers.
 - Search (HTML): ${origin}/search?q=QUERY   (also shows matching original manuscripts)
 - Search result fields: id, title, authors, category, license, submitted, withdrawn, withdrawn_on,
   has_pdf, pdf_url (null if we have no PDF), upload_url (where a person can upload a missing PDF),
@@ -228,6 +240,7 @@ id, title, authors[], affiliations[] | null, abstract (may contain TeX: $...$), 
 license {code, url, label, attribution, retroactive, redistribute_verbatim_only, non_commercial},
 dates {submitted, updated, withdrawn}, original_url,
 pdf {url, sha256, size, source, source_date, maybe_stale, newer_on_eprint, eprint_size, withdrawn} | null,
+text {url, pages, pdf_sha256, from_current_pdf, extracted_at, note} | null (the PDF's text, above),
 versions[] {url, captured_at, label, source, source_url, size, sha256, is_default_pdf} (newest first),
 other_sources[], withdrawn, withdrawn_on, bibtex.
 

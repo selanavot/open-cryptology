@@ -3,6 +3,8 @@ import { HL_CLOSE, HL_OPEN } from "./html";
 export interface Env {
   DB: D1Database;
   PDFS: R2Bucket;
+  /** Text of the papers' PDFs, one row per page (db/text-schema.sql). Unset = no full text. */
+  TEXT?: D1Database;
   ASSETS: Fetcher;
   SITE_NAME: string;
   REPO_URL: string;
