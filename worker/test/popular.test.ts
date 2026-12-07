@@ -47,11 +47,17 @@ test("people's and agents' reads are counted per address and day; the homepage l
   // the page, then its PDF link
   await t.get("/2025/100.pdf", undefined, { ...browser("192.0.2.1"), referer: "https://scholar.google.com/" });
   await t.get("/2025/100?utm_source=chatgpt.com", undefined, browser("192.0.2.5"));
+  await t.settle();
   await t.get("/2025/100.pdf", undefined, { ...browser("192.0.2.5"), referer: "https://opencryptology.test/2025/100" });
   // 2025/300: not counted — browsers with no link to the PDF (a proxied scraper's shape), a person
-  // who only read the abstract, a crawler, a script, a 404
+  // who only read the abstract, our referrer from an address that didn't come by a link (faked), our
+  // JSON as the referrer even after coming by one, a crawler, a script, a 404
   for (const ip of ["192.0.2.10", "192.0.2.11", "192.0.2.12"]) await t.get("/2025/300.pdf", undefined, browser(ip));
   await t.get("/2025/300", undefined, { ...browser("192.0.2.13"), referer: "https://t.co/" });
+  await t.get("/2025/300.pdf", undefined, { ...browser("192.0.2.14"), referer: "https://opencryptology.test/2025/300" });
+  await t.get("/", undefined, { ...browser("192.0.2.15"), referer: "https://t.co/" });
+  await t.settle();
+  await t.get("/2025/300.pdf", undefined, { ...browser("192.0.2.15"), referer: "https://opencryptology.test/api/papers/2025/300" });
   await t.get("/2025/300.pdf", undefined, { "user-agent": "Googlebot/2.1", "cf-connecting-ip": "192.0.2.2" });
   await t.get("/2025/300.pdf", undefined, { "user-agent": "curl/8", "cf-connecting-ip": "192.0.2.3" });
   await t.get("/2025/999.pdf", undefined, { ...browser("192.0.2.4"), referer: "https://t.co/" });

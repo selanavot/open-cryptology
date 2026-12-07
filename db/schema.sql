@@ -555,3 +555,11 @@ CREATE TABLE IF NOT EXISTS paper_daily_reads (
   PRIMARY KEY (paper_id, day)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS paper_daily_reads_day ON paper_daily_reads(day, paper_id);
+-- Addresses of people who came by a link from another site or an AI answer that day
+-- (worker/src/popular.ts): their PDF clicks on our pages count as reads for the rest of the day.
+-- reader as in paper_reads. The cron deletes days before yesterday.
+CREATE TABLE IF NOT EXISTS link_arrivals (
+  day       TEXT NOT NULL,                   -- 'YYYY-MM-DD' (UTC)
+  reader    TEXT NOT NULL,
+  PRIMARY KEY (day, reader)
+) WITHOUT ROWID;

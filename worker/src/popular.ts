@@ -1,8 +1,9 @@
-// Paper reads: each time a person (who came by a link, see cameByLink) or an AI assistant reading
-// for one (reqlog.ts clientOf: "person", "agent") opens an ePrint paper's full text — its PDF, a
-// stored version or its Markdown, not the abstract page or JSON — one row per paper, day and
-// address goes in paper_reads, so one busy reader counts once a day however many requests it sends. reads.ts counts them per day for paper pages,
-// /popular and the homepage. Rows older than KEEP_DAYS are pruned by the cron.
+// Paper reads: each time a person (who came by a link, see cameBy) or an AI assistant reading for
+// one (reqlog.ts clientOf: "person", "agent") opens an ePrint paper's full text — its PDF, a stored
+// version or its Markdown, not the abstract page or JSON — one row per paper, day and address goes
+// in paper_reads, so one busy reader counts once a day however many requests it sends. reads.ts
+// counts them per day for paper pages, /popular and the homepage. Rows older than KEEP_DAYS are
+// pruned by the cron.
 import type { Env } from "./db";
 import { paperOf } from "./reqlog";
 
@@ -30,48 +31,97 @@ export function eprintIdOf(path: string): string {
 }
 
 /**
- * A person's read counts only when they came by a link: the PDF link on the paper's page, another
- * site, or an AI answer (?utm_source=chatgpt.com). Scrapers behind residential proxy networks fake
- * full browsers, one address per request, with no referrer; counting them would let them pick the
- * homepage's papers.
+ * How a person came: "outside" by a link from another site or an AI answer (?utm_source=chatgpt.com),
+ * "ours" by a link on one of our pages, "" otherwise. A person's read counts only when they came by
+ * a link. Scrapers behind residential proxy networks fake full browsers, one address per request,
+ * with no referrer; counting them would let them pick the homepage's papers.
  */
-function cameByLink(line: Record<string, unknown>): boolean {
-  return !!line.ref || /(?:^|&)utm_source=/.test(String(line.query ?? ""));
+export function cameBy(line: Record<string, unknown>): "outside" | "ours" | "" {
+  if (/(?:^|&)utm_source=/.test(String(line.query ?? ""))) return "outside";
+  const ref = String(line.ref ?? "");
+  if (!ref) return "";
+  if (ref !== "opencryptology.org" && ref !== "www.opencryptology.org" && ref !== String(line.host ?? "")) return "outside";
+  // Our own referrer is easy to fake too, and scrapers do: a click counts only from an address that
+  // came by an outside link earlier that day (link_arrivals). Nobody clicks a PDF in our JSON.
+  let from = "";
+  try {
+    from = new URL(String(line.referer ?? "")).pathname;
+  } catch {
+    // not a URL
+  }
+  return from.startsWith("/api/") ? "" : "ours";
 }
 
 /** The paper's text: its PDF, a stored version's PDF, or its Markdown. */
 const FULL_TEXT = /\.(?:pdf|md)$/;
 
-/** The paper_reads row for a logged request (reqlog.ts requestLine), or null if it isn't a read. */
-export function paperRead(line: Record<string, unknown>): { paper: string; day: string; reader: string; client: string } | null {
+const today = () => new Date().toISOString().slice(0, 10);
+
+/** A person, not on a hosting network, whose request was answered: their address, or "". */
+function personAt(line: Record<string, unknown>): string {
+  if (line.client !== "person" || DATACENTER.test(String(line.asOrg ?? ""))) return "";
+  if (line.method !== "GET" && line.method !== "HEAD") return "";
+  const status = Number(line.status);
+  if (status !== 200 && status !== 206 && status !== 304) return "";
+  return String(line.ip ?? "");
+}
+
+/** The link_arrivals row for a person who came by an outside link (any page), or null. */
+export function linkArrival(line: Record<string, unknown>): { day: string; reader: string } | null {
+  const ip = personAt(line);
+  return ip && cameBy(line) === "outside" ? { day: today(), reader: readerOf(ip) } : null;
+}
+
+/**
+ * The paper_reads row for a logged request (reqlog.ts requestLine), or null if it isn't a read.
+ * ifArrived: a person's click on our page, which counts only if they came by an outside link that day.
+ */
+export function paperRead(line: Record<string, unknown>): { paper: string; day: string; reader: string; client: string; ifArrived?: true } | null {
   const client = String(line.client ?? "");
+  let ifArrived = false;
   if (client === "agent") {
     if (line.botCategory === "AI Crawler") return null;
     // A user-agent is easy to fake. ChatGPT's fetches are always verified by Cloudflare ("AI
     // Assistant"); an unverified assistant (Claude Code runs on people's own machines) counts only
     // off hosting networks, as people do.
     if (line.botCategory !== "AI Assistant" && (line.agent === "chatgpt" || DATACENTER.test(String(line.asOrg ?? "")))) return null;
-  } else if (client !== "person" || DATACENTER.test(String(line.asOrg ?? "")) || !cameByLink(line)) return null;
-  if (line.method !== "GET" && line.method !== "HEAD") return null;
-  const status = Number(line.status);
-  if (status !== 200 && status !== 206 && status !== 304) return null;
+    if (line.method !== "GET" && line.method !== "HEAD") return null;
+    const status = Number(line.status);
+    if (status !== 200 && status !== 206 && status !== 304) return null;
+  } else {
+    const how = personAt(line) ? cameBy(line) : "";
+    if (!how) return null;
+    ifArrived = how === "ours";
+  }
   const path = String(line.path ?? "");
   const paper = FULL_TEXT.test(path) ? eprintIdOf(path) : "";
   const ip = String(line.ip ?? "");
   if (!paper || !ip) return null;
-  return { paper, day: new Date().toISOString().slice(0, 10), reader: readerOf(ip), client: client === "agent" ? String(line.agent || "agent") : "person" };
+  const read = { paper, day: today(), reader: readerOf(ip), client: client === "agent" ? String(line.agent || "agent") : "person" };
+  return ifArrived ? { ...read, ifArrived: true } : read;
 }
 
 // Rows this isolate already wrote, so repeat requests (a PDF in ranges, the page then the PDF) skip D1.
 const seen = new Set<string>();
 
+function once(key: string): boolean {
+  if (seen.has(key)) return false;
+  if (seen.size > 20000) seen.clear();
+  seen.add(key);
+  return true;
+}
+
 export async function recordPaperRead(env: Env, line: Record<string, unknown>): Promise<void> {
+  const a = linkArrival(line);
+  if (a && once(`arrived|${a.day}|${a.reader}`)) {
+    await env.DB.prepare("INSERT OR IGNORE INTO link_arrivals (day, reader) VALUES (?1, ?2)").bind(a.day, a.reader).run();
+  }
   const r = paperRead(line);
   if (!r) return;
   const key = `${r.paper}|${r.day}|${r.reader}`;
   if (seen.has(key)) return;
-  if (seen.size > 20000) seen.clear();
-  seen.add(key);
+  if (r.ifArrived && !(await env.DB.prepare("SELECT 1 FROM link_arrivals WHERE day = ?1 AND reader = ?2").bind(r.day, r.reader).first())) return;
+  once(key);
   await env.DB.prepare("INSERT OR IGNORE INTO paper_reads (paper_id, day, reader, client) VALUES (?1, ?2, ?3, ?4)")
     .bind(r.paper, r.day, r.reader, r.client)
     .run();
@@ -79,6 +129,10 @@ export async function recordPaperRead(env: Env, line: Record<string, unknown>): 
 
 export async function prunePaperReads(env: Env): Promise<number> {
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400e3).toISOString().slice(0, 10);
-  const r = await env.DB.prepare("DELETE FROM paper_reads WHERE day < ?1").bind(cutoff).run();
-  return r.meta.changes;
+  const yesterday = new Date(Date.now() - 86400e3).toISOString().slice(0, 10);
+  const [r, a] = await env.DB.batch([
+    env.DB.prepare("DELETE FROM paper_reads WHERE day < ?1").bind(cutoff),
+    env.DB.prepare("DELETE FROM link_arrivals WHERE day < ?1").bind(yesterday),
+  ]);
+  return r.meta.changes + a.meta.changes;
 }
