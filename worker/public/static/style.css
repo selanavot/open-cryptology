@@ -279,6 +279,9 @@ div.eprintCardHeader {
   background-origin: padding-box, border-box;
 }
 div.eprintCardHeader h3 { margin: 0; }
+/* a title with controls on its line (the homepage's Day / Week) */
+div.eprintCardHeader.with-beside { display: flex; align-items: baseline; justify-content: center; gap: .75rem; flex-wrap: wrap; }
+div.eprintCardHeader.with-beside .pills { margin: 0; }
 div.eprintCardContent { padding: 20px; }
 div.eprintCard p { margin-top: .5rem; margin-bottom: .5rem; }
 
