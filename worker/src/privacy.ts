@@ -39,7 +39,8 @@ export function privacyPage(env: Env): Response {
   <p>Your name here comes from those accounts unless you set your own, and we keep when you joined.
   Your name and log-in methods are shown next to what you post (your Google domain only if it isn't
   a personal one like gmail.com). Profile photos are loaded from GitHub or Google when shown; we
-  don't keep copies.</p>
+  don't keep copies. A photo, status or website you add on your account page is public on your
+  profile; we strip a photo's metadata and keep it until you remove it or delete your account.</p>
 
   <h2>Original manuscripts</h2>
   <p>What you post is public right away, with your name and photo shown as the uploader, and it stays

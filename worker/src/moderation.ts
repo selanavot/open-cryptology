@@ -16,7 +16,7 @@ import type { Env } from "./db";
 import { html, type Html } from "./html";
 import { pager, pageTitle, pills, reviewNav } from "./ui";
 import { messagePage, page } from "./layout";
-import { isAuthFailure, publicUsers, redirect303, requireUser, setCustomName, type Actor } from "./auth";
+import { CLEAR_PROFILE, isAuthFailure, publicUsers, redirect303, requireUser, setCustomName, type Actor } from "./auth";
 import { revokeAgentsOfManuscript } from "./agentapi";
 import { EVENT_COLS } from "./events";
 
@@ -160,6 +160,21 @@ async function resetName(env: Env, by: string, userId: string, note: string): Pr
   if (!u || u.custom_name === null || u.bot_bio !== null) return false;
   await setCustomName(env, userId, null);
   await env.DB.batch([log(env, by, "reset_name", "user", userId, userId, note || `was "${u.custom_name}"`), closeReports(env, by, "user", userId, "actioned")]);
+  return true;
+}
+
+/** Clear what a person wrote or uploaded for their profile: status, website and uploaded photo. */
+async function clearProfile(env: Env, by: string, userId: string, note: string): Promise<boolean> {
+  const u = await env.DB.prepare("SELECT status, website FROM users WHERE id = ?1 AND deleted_at IS NULL AND bot_bio IS NULL AND (status IS NOT NULL OR website IS NOT NULL OR bot_avatar IS NOT NULL)")
+    .bind(userId)
+    .first<{ status: string | null; website: string | null }>();
+  if (!u) return false;
+  const was = [u.status && `status "${u.status}"`, u.website && `website ${u.website}`].filter(Boolean).join(", ");
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE users SET ${CLEAR_PROFILE} WHERE id = ?1`).bind(userId),
+    log(env, by, "clear_profile", "user", userId, userId, note || (was ? `was ${was}` : "photo")),
+    closeReports(env, by, "user", userId, "actioned"),
+  ]);
   return true;
 }
 
@@ -493,7 +508,7 @@ async function reportsPage(env: Env, url: URL): Promise<Response> {
     } else {
       const u = people.get(target);
       head = html`Account ${name(target)}${u?.deleted ? html` <strong>[deleted]</strong>` : ""}`;
-      actions = html`${u && !u.deleted && html`<a class="btn btn-sm btn-link" href="/u/${target}">Profile</a>${u.customName && u.botBio === null && act("user", target, "reset_name", "Reset name", back)}${act("user", target, "suspend", "Suspend", back)}`}`;
+      actions = html`${u && !u.deleted && html`<a class="btn btn-sm btn-link" href="/u/${target}">Profile</a>${u.customName && u.botBio === null && act("user", target, "reset_name", "Reset name", back)}${(u.status || u.website || u.uploaded) && u.botBio === null && act("user", target, "clear_profile", "Clear status, website and photo", back)}${act("user", target, "suspend", "Suspend", back)}`}`;
     }
     return html`<li class="acct-row acct-row-top mod-row">
   <div class="acct-main">
@@ -529,9 +544,11 @@ const USER_LISTS = { comments: "Comments", manuscripts: "Original manuscripts", 
 type UserList = keyof typeof USER_LISTS;
 
 async function userPage(env: Env, id: string, url: URL): Promise<Response> {
-  const u = await env.DB.prepare("SELECT id, custom_name, bot_bio, created_at, deleted_at, merged_into, suspended_at FROM users WHERE id = ?1")
+  const u = await env.DB.prepare(
+    "SELECT id, custom_name, bot_bio, created_at, deleted_at, merged_into, suspended_at, (status IS NOT NULL OR website IS NOT NULL OR bot_avatar IS NOT NULL) AS has_profile FROM users WHERE id = ?1",
+  )
     .bind(id)
-    .first<{ id: string; custom_name: string | null; bot_bio: string | null; created_at: string; deleted_at: string | null; merged_into: string | null; suspended_at: string | null }>();
+    .first<{ id: string; custom_name: string | null; bot_bio: string | null; created_at: string; deleted_at: string | null; merged_into: string | null; suspended_at: string | null; has_profile: number }>();
   if (!u) return messagePage(env, 404, "No such account", html`${reviewNav()}<p>There’s no account ${id}.</p>`, NO_STORE);
   if (u.merged_into) return redirect303(`/review/users/${u.merged_into}`);
   const listParam = url.searchParams.get("list") ?? "";
@@ -625,6 +642,7 @@ async function userPage(env: Env, id: string, url: URL): Promise<Response> {
     ${live && html`<div class="mod-actions">
       ${u.suspended_at ? act("user", id, "unsuspend", "Unsuspend", back, { note: true }) : act("user", id, "suspend", "Suspend", back, { note: true })}
       ${u.custom_name && u.bot_bio === null && act("user", id, "reset_name", "Reset name", back)}
+      ${!!u.has_profile && u.bot_bio === null && act("user", id, "clear_profile", "Clear status, website and photo", back)}
       ${n.visible > 0 && act("user", id, "hide_all", "Hide all comments", back, { confirm: "Every visible comment" })}
     </div>`}
     ${pills(
@@ -721,6 +739,7 @@ async function actRoute(env: Env, req: Request, a: Actor): Promise<Response> {
     if (action === "suspend") result = (await suspend(env, by, target, note)) ? "account suspended" : null;
     if (action === "unsuspend") result = (await unsuspend(env, by, target, note)) ? "account unsuspended" : null;
     if (action === "reset_name") result = (await resetName(env, by, target, note)) ? "name reset" : null;
+    if (action === "clear_profile") result = (await clearProfile(env, by, target, note)) ? "profile cleared" : null;
     if (action === "hide_all" && confirmed) {
       const n = await hideAllComments(env, by, target, note);
       result = n ? `${n} comment${n === 1 ? "" : "s"} hidden` : null;

@@ -11,7 +11,7 @@ import { page } from "./layout";
 import { parseWorkflowRef, verifyGithubOidc } from "./oidc";
 import { siteOrigin } from "./seo";
 
-const AVATAR_MAX = 128 * 1024;
+export const AVATAR_MAX = 128 * 1024; // an uploaded photo (bots and people)
 const BIO_MAX = 500;
 const HANDLE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const PATH = "/account/bots";
@@ -119,8 +119,8 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
       if (!row) return err(409, "handle_taken", "That bot handle is already in use.");
       return redirect303(PATH + "?saved=created");
     }
-    const row = await env.DB.prepare("UPDATE users SET custom_name = ?1, bot_bio = ?2, bot_avatar = COALESCE(?4, bot_avatar) WHERE id = ?3 AND bot_bio IS NOT NULL AND deleted_at IS NULL RETURNING id")
-      .bind(name, bio, field("id"), picture).first();
+    const row = await env.DB.prepare("UPDATE users SET custom_name = ?1, bot_bio = ?2, bot_avatar = COALESCE(?4, bot_avatar), photo_at = CASE WHEN ?4 IS NULL THEN photo_at ELSE ?5 END WHERE id = ?3 AND bot_bio IS NOT NULL AND deleted_at IS NULL RETURNING id")
+      .bind(name, bio, field("id"), picture, new Date().toISOString()).first();
     return row ? redirect303(PATH + "?saved=saved") : err(404, "no_bot", "No such bot account.");
   }
   if (!["issue", "revoke", "approve", "unapprove", "bind", "unbind"].includes(action)) return err(400, "bad_action", "Unknown bot action.");
