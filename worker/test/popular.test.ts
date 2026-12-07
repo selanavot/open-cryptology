@@ -1,9 +1,10 @@
-// Popular papers (popular.ts): people's and agents' reads are counted once per paper, day and
-// address, and the homepage lists the most read, without counts. Run: npm --prefix worker test
+// Paper reads (popular.ts): people's and agents' reads are recorded once per paper, day and
+// address; the homepage lists the most read (reads.ts). Run: npm --prefix worker test
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testWorker } from "./harness";
-import { clearPopularCache, eprintIdOf, prunePaperReads, readerOf } from "../src/popular";
+import { eprintIdOf, prunePaperReads, readerOf } from "../src/popular";
+import { clearRankCache, countReads, isoDay } from "../src/reads";
 
 // Claude Code fetches from people's own machines, unverified (a ChatGPT-User line would need Cloudflare's verification).
 const claude = (ip: string) => ({ "user-agent": "Claude-User (claude-code/2.0; +https://support.anthropic.com/)", "cf-connecting-ip": ip });
@@ -21,7 +22,7 @@ test("paper ids and readers", () => {
   assert.equal(readerOf("203.0.113.7"), "203.0.113.7");
 });
 
-test("people's and agents' reads are counted per address and day; the homepage lists the most read", async () => {
+test("people's and agents' reads are counted per address and day; the homepage lists the most read, with their waves", async () => {
   const t = await testWorker();
   t.paper("2025/100", ["Ada Lovelace"]);
   t.paper("2025/200", ["Alan Turing"]);
@@ -47,32 +48,32 @@ test("people's and agents' reads are counted per address and day; the homepage l
     "2025/200 2001:db8:0:0::/64 claude",
   ]);
 
-  clearPopularCache();
+  // the homepage shows finished days: move today's reads to yesterday and count them
+  t.d1.run("UPDATE paper_reads SET day = ?1", isoDay(-1));
+  await countReads(t.env);
+  clearRankCache();
   const home = await t.text("/");
-  const popular = home.match(/<section class="eprintCard hm-popular" id="hm-popular">\s*<div class="eprintCardHeader"><h3>Popular papers<span class="help-q"[^>]* data-tip="Most read in the last 7 days[^"]*">\?<\/span><\/h3><\/div>([\s\S]*?)<\/section>/)![1];
+  const popular = home.match(/<section class="eprintCard hm-popular" id="hm-popular">\s*<div class="eprintCardHeader"><h3>Popular papers<span class="help-q"[^>]* data-tip="Reads by people who followed a link here[^"]*">\?<\/span><\/h3><\/div>([\s\S]*?)<\/section>/)![1];
   assert.deepEqual([...popular.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
   assert.match(popular, /<ol class="rows">[\s\S]*<div class="row-sub">Alan Turing<\/div>/);
-  assert.doesNotMatch(popular, /\d+ (reads|visits)/);
+  assert.match(popular, /<svg class="reads-chart spark"[\s\S]*?<\/svg><span class="reads-n" [^>]*>3<\/span>/);
 });
 
 test("the homepage shows ten popular papers, then ten more per Show more", async () => {
   const t = await testWorker();
-  const today = new Date().toISOString().slice(0, 10);
   for (let i = 1; i <= 25; i++) {
     const id = `2025/${String(i).padStart(3, "0")}`;
     t.paper(id, ["Ada Lovelace"]);
-    // paper i has 30 - i readers, so 2025/001 is the most read; one read alone isn't listed
-    for (let r = 0; r < 30 - i; r++) t.d1.run("INSERT INTO paper_reads (paper_id, day, reader, client) VALUES (?1, ?2, ?3, 'chatgpt')", id, today, `198.51.100.${r}`);
+    // paper i has 30 - i reads yesterday, so 2025/001 is the most read
+    t.d1.run("INSERT INTO paper_daily_reads (paper_id, day, people, ai) VALUES (?1, ?2, 0, ?3)", id, isoDay(-1), 30 - i);
   }
-  t.paper("2025/900", ["Grace Hopper"]);
-  t.d1.run("INSERT INTO paper_reads (paper_id, day, reader, client) VALUES ('2025/900', ?1, 'x', 'person')", today);
-  clearPopularCache();
+  clearRankCache();
   const section = (p: string) => p.match(/<section class="eprintCard hm-popular"[\s\S]*?<\/section>/)![0];
   const rowsOf = (s: string) => [...s.matchAll(/<li( hidden)?><div class="row-main"><a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => ({ id: m[2], hidden: !!m[1] }));
 
   const first = section(await t.text("/"));
   const r1 = rowsOf(first);
-  assert.equal(r1.length, 25, "all 25 papers with two reads are in the page; 2025/900 is not");
+  assert.equal(r1.length, 25, "all 25 papers are in the page");
   assert.deepEqual(r1.filter((r) => !r.hidden).map((r) => r.id), Array.from({ length: 10 }, (_, i) => `2025/${String(i + 1).padStart(3, "0")}`));
   assert.match(first, /<a class="hm-more" href="\/\?popular=20#hm-popular" rel="nofollow" data-step="10">Show more<\/a>/);
 

@@ -1,9 +1,8 @@
-// Popular papers: each time a person (who followed a link to it, see followedLink) or an AI
+// Paper reads: each time a person (who followed a link to it, see followedLink) or an AI
 // assistant reading for one (reqlog.ts clientOf: "person", "agent") opens an ePrint paper — its
-// page, PDF or JSON — one row per paper, day and
-// address goes in paper_reads. A paper's popularity is how many (address, day) pairs read it, so
-// one busy reader counts once a day however many requests it sends. The homepage lists the most
-// read papers of the last week, without counts. Rows older than KEEP_DAYS are pruned by the cron.
+// page, PDF or JSON — one row per paper, day and address goes in paper_reads, so one busy reader
+// counts once a day however many requests it sends. reads.ts counts them per day for paper pages,
+// /popular and the homepage. Rows older than KEEP_DAYS are pruned by the cron.
 import type { Env } from "./db";
 import { paperOf } from "./reqlog";
 
@@ -81,42 +80,4 @@ export async function prunePaperReads(env: Env): Promise<number> {
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400e3).toISOString().slice(0, 10);
   const r = await env.DB.prepare("DELETE FROM paper_reads WHERE day < ?1").bind(cutoff).run();
   return r.meta.changes;
-}
-
-export interface PopularPaper {
-  id: string;
-  title: string | null;
-  authors: string; // JSON, as in papers
-}
-
-// The homepage asks for the same papers on every render: keep them a few minutes per isolate.
-let cache: { at: number; papers: PopularPaper[] } | null = null;
-const MAX = 50;
-/** For tests: forget the cached list. */
-export function clearPopularCache(): void {
-  cache = null;
-}
-
-/** Up to `limit` (≤ 50) papers read most over the last 7 days (today included), most read first.
- *  A paper needs two reads to be listed. */
-export async function popularPapers(env: Env, limit = 10): Promise<PopularPaper[]> {
-  if (cache && Date.now() - cache.at < 10 * 60e3) return cache.papers.slice(0, limit);
-  const since = new Date(Date.now() - 6 * 86400e3).toISOString().slice(0, 10);
-  try {
-    const { results } = await env.DB.prepare(
-      `SELECT p.id, p.title, p.authors FROM
-         (SELECT paper_id, COUNT(*) AS n FROM paper_reads WHERE day >= ?1 GROUP BY paper_id HAVING n >= 2 ORDER BY n DESC LIMIT ?2) r
-       JOIN papers p ON p.id = r.paper_id
-       WHERE p.withdrawn = 0 AND p.title IS NOT NULL
-       ORDER BY r.n DESC, p.id DESC LIMIT ?3`,
-    )
-      .bind(since, MAX + 10, MAX)
-      .all<PopularPaper>();
-    cache = { at: Date.now(), papers: results };
-    return results.slice(0, limit);
-  } catch (e) {
-    // the table may not exist yet (schema not applied): the homepage goes on without the list
-    console.error("popular papers", e instanceof Error ? e.message : String(e));
-    return [];
-  }
 }

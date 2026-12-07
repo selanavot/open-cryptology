@@ -2,10 +2,10 @@
 // as one number. Best effort. popular.ts records one paper_reads row per paper, day and address
 // (people only when they followed a link here; no crawlers, no unverified "assistants" from
 // hosting networks). Once a day is over, the cron counts its rows into paper_daily_reads, kept for
-// good (paper_reads keeps 35 days), leaving out every address that read more than BULK papers
-// that day: that is bulk downloading, not reading. ChatGPT's addresses are the exception: they are
-// verified (popular.ts) and shared by many people. Charts and /popular read paper_daily_reads, so
-// they run up to yesterday.
+// good (paper_reads keeps 35 days), leaving out assistants that read more than BULK papers from one
+// address that day: scripts bulk-downloading (in OpenAI's sandboxes, say). People aren't capped, nor
+// is ChatGPT, whose verified addresses are shared by many people. Charts, /popular and the
+// homepage read paper_daily_reads, so they run up to yesterday.
 import { parseAuthors, type Env } from "./db";
 import { html, raw, type Html } from "./html";
 import { hasTex, page } from "./layout";
@@ -16,7 +16,7 @@ import { pageTitle, pager, pills, row, rows, shortAuthors } from "./ui";
 export const SINCE = "2026-11-27";
 /** Days a chart covers at most. */
 export const CHART_DAYS = 90;
-/** More papers than this from one address in a day is bulk downloading. */
+/** More papers than this from one assistant address in a day is bulk downloading. */
 export const BULK = 20;
 
 const DAY_MS = 86400e3;
@@ -59,7 +59,7 @@ export async function countReads(env: Env, now = Date.now()): Promise<string[]> 
     env.DB.prepare(
       `INSERT INTO paper_daily_reads (paper_id, day, people, ai)
        SELECT paper_id, day, SUM(client = 'person'), SUM(client != 'person') FROM paper_reads
-       WHERE day = ?1 AND (client = 'chatgpt' OR reader NOT IN (SELECT reader FROM paper_reads WHERE day = ?1 GROUP BY reader HAVING COUNT(*) > ?2))
+       WHERE day = ?1 AND (client IN ('person', 'chatgpt') OR reader NOT IN (SELECT reader FROM paper_reads WHERE day = ?1 AND client NOT IN ('person', 'chatgpt') GROUP BY reader HAVING COUNT(*) > ?2))
        GROUP BY paper_id`,
     ).bind(d, BULK),
   ]));
@@ -227,6 +227,8 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
 }
 
 const TIP_RULES = "Each address once a day. Best effort: crawlers and bulk downloads left out.";
+/** What the most-read lists count, for their "?". */
+export const READS_TIP = `Reads by people who followed a link here and by AI assistants reading for someone, up to yesterday. ${TIP_RULES}`;
 
 /** The paper page's block: the total, then the chart; what it counts is in the tooltip. */
 export function readsBlock(r: Reads): Html {
@@ -237,7 +239,52 @@ export function readsBlock(r: Reads): Html {
     </div>`;
 }
 
-// ---------------------------------------------------------------------------- /popular
+// ---------------------------------------------------------------------------- most read (/popular, homepage)
+
+export interface ReadPaper {
+  id: string;
+  n: number;
+  title: string;
+  authors: string[];
+  reads: Reads;
+}
+
+/** The papers read most over the last `days` days, `limit` from `offset`, each with its daily
+ *  reads over at least a week (for the row's wave), and how many are ranked in all. */
+export async function mostRead(env: Env, days: number, offset: number, limit: number): Promise<{ count: number; papers: ReadPaper[]; max: number }> {
+  let ranked: Array<{ id: string; n: number }> = [];
+  try {
+    ranked = await ranking(env, days);
+  } catch (e) {
+    console.error("reads ranking", e instanceof Error ? e.message : String(e));
+    return { count: 0, papers: [], max: 1 };
+  }
+  const shown = ranked.slice(offset, offset + limit);
+  if (!shown.length) return { count: ranked.length, papers: [], max: 1 };
+  const ids = shown.map((r) => r.id);
+  const [meta, reads] = await Promise.all([
+    env.DB.prepare(`SELECT id, title, authors FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND withdrawn = 0 AND title IS NOT NULL`)
+      .bind(...ids)
+      .all<{ id: string; title: string; authors: string }>()
+      .then((r) => new Map(r.results.map((p) => [p.id, p]))),
+    readsOf(env, ids, Math.max(days, ROW_CHART_DAYS)),
+  ]);
+  const papers = shown.flatMap((s) => {
+    const p = meta.get(s.id);
+    return p ? [{ id: s.id, n: s.n, title: p.title, authors: parseAuthors(p.authors), reads: reads.get(s.id)! }] : [];
+  });
+  return { count: ranked.length, papers, max: Math.max(1, ...papers.flatMap((p) => p.reads.counts)) };
+}
+
+/** A list row for a read paper: title and authors, then its id, its wave and its reads. */
+export function readRow(p: ReadPaper, max: number, o: { hidden?: boolean } = {}): Html {
+  return row(
+    html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`,
+    p.authors.length ? shortAuthors(p.authors) : "",
+    html`<a class="paperlink" href="/${p.id}">${p.id}</a>${readsChart(p.reads, { width: 96, height: 24, max, label: `Reads per day of ${p.id}` })}<span class="reads-n" title="${p.reads.total ? split(p.reads) : ""}">${fmtInt(p.n)}</span>`,
+    o,
+  );
+}
 
 const PER_PAGE = 20;
 // Reads were first recorded on Nov 27, 2026: add Month (30) and longer once there is that much.
@@ -251,26 +298,8 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
   const asked = Number(url.searchParams.get("days"));
   const days = PERIODS.some(([d]) => d === asked) ? asked : DEFAULT_PERIOD;
   const pageNo = Math.max(1, Math.min(1000, Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
-  let ranked: Array<{ id: string; n: number }> = [];
-  try {
-    ranked = await ranking(env, days);
-  } catch (e) {
-    console.error("reads ranking", e instanceof Error ? e.message : String(e));
-  }
-  const pages = Math.max(1, Math.ceil(ranked.length / PER_PAGE));
-  const shown = ranked.slice((pageNo - 1) * PER_PAGE, pageNo * PER_PAGE);
-  const ids = shown.map((r) => r.id);
-  type P = { id: string; title: string | null; authors: string; withdrawn: number };
-  const [papers, reads] = ids.length
-    ? await Promise.all([
-        env.DB.prepare(`SELECT id, title, authors, withdrawn FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")})`)
-          .bind(...ids)
-          .all<P>()
-          .then((r) => new Map(r.results.map((p) => [p.id, p]))),
-        readsOf(env, ids, Math.max(days, ROW_CHART_DAYS)),
-      ])
-    : [new Map<string, P>(), new Map<string, Reads>()];
-  const max = Math.max(1, ...[...reads.values()].flatMap((r) => r.counts));
+  const { count, papers, max } = await mostRead(env, days, (pageNo - 1) * PER_PAGE, PER_PAGE);
+  const pages = Math.max(1, Math.ceil(count / PER_PAGE));
   const href = (o: { days?: number; page?: number }) => {
     const q = new URLSearchParams();
     const d = o.days ?? days;
@@ -279,22 +308,11 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
     const s = q.toString();
     return s ? `/popular?${s}` : "/popular";
   };
-  const tip = `Reads by people who followed a link here and by AI assistants reading for someone, up to yesterday. ${TIP_RULES}`;
   const body = html`<section class="popular-page">
-  ${pageTitle(html`Most read<span class="help-q" tabindex="0" role="note" aria-label="${tip}" data-tip="${tip}">?</span>`)}
+  ${pageTitle(html`Most read<span class="help-q" tabindex="0" role="note" aria-label="${READS_TIP}" data-tip="${READS_TIP}">?</span>`)}
   ${pills("Period", PERIODS.map(([d, label]) => ({ href: href({ days: d }), label, current: d === days })))}
-  ${!shown.length && html`<p class="mt-3">No reads yet.</p>`}
-  ${shown.length > 0 &&
-  html`<div class="mt-3">${rows(shown.map((s) => {
-    const p = papers.get(s.id);
-    const r = reads.get(s.id)!;
-    const authors = p ? parseAuthors(p.authors) : [];
-    return row(
-      html`<a class="result-title tex" href="/${s.id}">${p?.title || "Untitled"}</a>`,
-      authors.length ? shortAuthors(authors) : "",
-      html`<a class="paperlink" href="/${s.id}">${s.id}</a>${readsChart(r, { width: 96, height: 24, max, label: `Reads per day of ${s.id}` })}<span class="reads-n" title="${r.total ? split(r) : ""}">${fmtInt(s.n)}</span>`,
-    );
-  }))}</div>`}
+  ${!papers.length && html`<p class="mt-3">No reads yet.</p>`}
+  ${papers.length > 0 && html`<div class="mt-3">${rows(papers.map((p) => readRow(p, max)))}</div>`}
   ${pager({
     prev: pageNo > 1 ? href({ page: pageNo - 1 }) : null,
     next: pageNo < pages ? href({ page: pageNo + 1 }) : null,
@@ -307,7 +325,7 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
     description: "The cryptology papers read most on Open Cryptology, by people and by AI assistants.",
     body,
     canonical: `${siteOrigin(env, url)}/popular`,
-    katex: hasTex(...[...papers.values()].map((p) => p.title ?? "")),
+    katex: hasTex(...papers.map((p) => p.title)),
     cache: "public, max-age=600",
     width: "list",
   });

@@ -48,17 +48,18 @@ test("the cron counts finished days, people and AI, leaves bulk downloads out, a
   add(t, "2025/100", "2026-12-10", 5, "person");
   add(t, "2025/100", "2026-12-19", 2);
   add(t, "2025/100", "2026-12-20", 7); // today: not over yet
-  // one sandbox address downloading 25 papers on the 19th: left out; ChatGPT's busy shared address isn't
-  for (let i = 1; i <= 25; i++) t.d1.run("INSERT INTO paper_reads (paper_id, day, reader, client) VALUES (?1, '2026-12-19', 'bulk', 'openai-sandbox'), (?1, '2026-12-19', 'pool', 'chatgpt')", `2025/${200 + i}`);
+  // a sandbox address downloading 25 papers on the 19th is left out; ChatGPT's busy shared address
+  // and a person reading as many are not
+  for (let i = 1; i <= 25; i++) t.d1.run("INSERT INTO paper_reads (paper_id, day, reader, client) VALUES (?1, '2026-12-19', 'bulk', 'openai-sandbox'), (?1, '2026-12-19', 'pool', 'chatgpt'), (?1, '2026-12-19', 'reader', 'person')", `2025/${200 + i}`);
   const counted = await countReads(t.env, now);
   assert.ok(counted.includes("2026-12-10") && counted.includes("2026-12-19") && !counted.includes("2026-12-20"));
   const rows = () => t.d1.rows<{ paper_id: string; day: string; people: number; ai: number }>("SELECT paper_id, day, people, ai FROM paper_daily_reads WHERE paper_id IN ('2025/100', '2025/201') ORDER BY paper_id, day").map((r) => `${r.paper_id} ${r.day} ${r.people} ${r.ai}`);
-  assert.deepEqual(rows(), ["2025/100 2026-12-10 5 4", "2025/100 2026-12-19 0 2", "2025/201 2026-12-19 0 1"]);
+  assert.deepEqual(rows(), ["2025/100 2026-12-10 5 4", "2025/100 2026-12-19 0 2", "2025/201 2026-12-19 1 1"]);
   // a late read of yesterday is picked up on the next run; days already counted stay as they are
   add(t, "2025/100", "2026-12-19", 1, "person", "late");
   t.d1.run("DELETE FROM paper_reads WHERE day = '2026-12-10'");
   assert.deepEqual(await countReads(t.env, now), ["2026-12-19"]);
-  assert.deepEqual(rows(), ["2025/100 2026-12-10 5 4", "2025/100 2026-12-19 1 2", "2025/201 2026-12-19 0 1"]);
+  assert.deepEqual(rows(), ["2025/100 2026-12-10 5 4", "2025/100 2026-12-19 1 2", "2025/201 2026-12-19 1 1"]);
 });
 
 test("paper pages, the paper JSON and /popular show reads up to yesterday", async () => {

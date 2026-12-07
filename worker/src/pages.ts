@@ -7,7 +7,7 @@ import { missingCard } from "./years";
 import { ogImage, siteOrigin } from "./seo";
 import { searchManuscripts } from "./manuscripts";
 import { nameQuery, peopleRows, searchPeople } from "./people";
-import { popularPapers } from "./popular";
+import { mostRead, READS_TIP, readRow } from "./reads";
 
 export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
 export const fmtInt = (n: number): string => n.toLocaleString("en-US");
@@ -51,14 +51,11 @@ function resultItem(p: ListItem, hit?: SearchHit): Html {
 
 const POPULAR_STEP = 10;
 const POPULAR_MAX = 50;
-// How popular.ts ranks them, in one line.
-const POPULAR_TIP =
-  "Most read in the last 7 days, by people who followed a link here and by AI assistants reading for someone. Each reader counts once a day.";
 
 // The letter is Sela's (drafted together on 2026-11-16, rewritten 2026-12-02, trimmed
 // by Sela 2026-12-05); don't reword it without asking.
 export async function homePage(env: Env, url: URL): Promise<Response> {
-  const [{ card: byYear }, popular] = await Promise.all([missingCard(env, url.origin), popularPapers(env, POPULAR_MAX)]);
+  const [{ card: byYear }, popular] = await Promise.all([missingCard(env, url.origin), mostRead(env, 7, 0, POPULAR_MAX)]);
   // ?popular=20 shows 20 (the "Show more" link without JS; with JS, app.js reveals rows in place)
   const asked = Number.parseInt(url.searchParams.get("popular") ?? "", 10);
   const shown = Number.isFinite(asked) ? Math.min(POPULAR_MAX, Math.max(POPULAR_STEP, asked)) : POPULAR_STEP;
@@ -79,15 +76,13 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   </article>`;
   // the letter, then popular papers (the column that grows); beside them, where to go and the
   // ePrint papers by year (phones: all of it in one column, in that order)
-  const tip = html`<span class="help-q" tabindex="0" role="note" aria-label="${POPULAR_TIP}" data-tip="${POPULAR_TIP}">?</span>`;
+  const tip = html`<span class="help-q" tabindex="0" role="note" aria-label="${READS_TIP}" data-tip="${READS_TIP}">?</span>`;
   const body = html`<div class="hm">
   <div class="hm-main">
   ${letter}
-  ${popular.length > 0 &&
-  card(html`Popular papers${tip}`, html`${rows(popular.map((p, i) =>
-    row(html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`, shortAuthors(parseAuthors(p.authors)), html`<a class="paperlink" href="/${p.id}">${p.id}</a>`, { hidden: i >= shown }),
-  ))}
-    ${popular.length > shown && html`<a class="hm-more" href="/?popular=${shown + POPULAR_STEP}#hm-popular" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}`, "hm-popular", "hm-popular")}
+  ${popular.papers.length > 0 &&
+  card(html`Popular papers${tip}`, html`${rows(popular.papers.map((p, i) => readRow(p, popular.max, { hidden: i >= shown })))}
+    ${popular.papers.length > shown && html`<a class="hm-more" href="/?popular=${shown + POPULAR_STEP}#hm-popular" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}`, "hm-popular", "hm-popular")}
   </div>
   <aside class="hm-side">
   <nav class="hm-nav" aria-label="Open Cryptology">
