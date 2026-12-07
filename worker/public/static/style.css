@@ -279,6 +279,9 @@ div.eprintCardHeader {
   background-origin: padding-box, border-box;
 }
 div.eprintCardHeader h3 { margin: 0; }
+/* a title with controls on its line (the homepage's Day / Week) */
+div.eprintCardHeader.with-beside { display: flex; align-items: baseline; justify-content: center; gap: .75rem; flex-wrap: wrap; }
+div.eprintCardHeader.with-beside .pills { margin: 0; }
 div.eprintCardContent { padding: 20px; }
 div.eprintCard p { margin-top: .5rem; margin-bottom: .5rem; }
 
@@ -703,7 +706,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .hm-item-title::after { content: " \2192"; color: var(--muted); }
 .hm-item:hover .hm-item-title { text-decoration: underline; text-underline-offset: 3px; }
 .hm-item-sub { display: block; color: var(--muted); font-size: .9rem; margin-top: .1rem; }
-.hm-popular { margin-top: 1.5rem; }
+.hm-popular { margin-top: 1.5rem; scroll-margin-top: calc(var(--nav-h) + .75rem); } /* Day / Week jump here: keep the title in view */
 .hm .eprintCardHeader h3 { font-size: 1.25rem; }
 .hm-popular .eprintCardContent { padding: .75rem .75rem 0; }
 .hm-side .eprintCardHeader { margin: 0; padding: .6rem; }
@@ -1169,3 +1172,25 @@ ol.rows > li[hidden] { display: none; }
 .review-decide { display: flex; gap: .4rem; margin-top: .3rem; }
 .row-meta .review-decide { justify-content: flex-end; }
 .review-checks { white-space: pre-wrap; word-break: break-all; font-size: .8rem; margin: .3rem 0 0; }
+
+/* ---------- reads (reads.ts): a wave of reads per day; each day's count in its tooltip */
+.paper-reads { margin: 1.25rem 0 0; font-size: .925rem; }
+.paper-reads-head, .paper-reads-head:hover, .paper-reads-head:visited { display: flex; gap: 1.75rem; color: var(--text); text-decoration: none; }
+.rs { display: flex; flex-direction: column; line-height: 1.2; }
+.rs strong { font-size: 1.3rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.rs-label { font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.rs-key { display: inline-block; width: .6rem; height: .6rem; margin-right: .3rem; border-radius: 2px; background: var(--nav); opacity: .35; }
+.rs-key.week { opacity: .8; }
+.reads-chart { display: block; max-width: 100%; height: auto; margin-top: .4rem; overflow: visible; }
+.reads-chart text { font-family: var(--font); font-size: 9.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.rc-grid { stroke: var(--line); stroke-dasharray: 2 3; }
+.rc-base { stroke: var(--border); }
+.rc-area { fill: var(--nav); opacity: .35; }
+.rc-area.rc-recent { opacity: .8; }
+.rc-line { fill: none; stroke: #b07d00; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.rc-day line { stroke: var(--muted); stroke-width: .6; opacity: 0; }
+.rc-day circle { fill: #8a4b00; opacity: 0; }
+.rc-day:hover line, .rc-day:hover circle { opacity: 1; }
+.reads-chart.spark { display: inline-block; vertical-align: middle; margin: -.3rem .4rem 0 .75rem; }
+.reads-n { display: inline-block; min-width: 2.6rem; text-align: right; font-weight: 600; color: var(--text); }
+@media (max-width: 767.98px) { .paper-reads { order: 2; } }

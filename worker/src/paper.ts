@@ -1,3 +1,4 @@
+import { paperReads, readsBlock } from "./reads";
 import { pendingDuplicate, queueForReview } from "./quarantine";
 import { publishUpload } from "./publish";
 import { activeContentScan, ipHash, overLimit, scanPdf } from "./uploadguard";
@@ -40,7 +41,7 @@ export async function paperPage(
   const affs = parseAffiliations(p.affiliations);
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
   const [versions, doc] = await Promise.all([getVersions(env, id), pdfHref && textAllowed(p) ? textDoc(env, id) : null]);
-  const thread = await loadThread(env, id);
+  const [thread, reads] = await Promise.all([loadThread(env, id), paperReads(env, id)]);
   const linked = await linkedPositions(env, id);
   const title = p.title || `Withdrawn paper ${id}`;
 
@@ -71,6 +72,7 @@ export async function paperPage(
       ${!withdrawn && p.updated && p.updated !== p.submitted && html`<dt>Updated</dt><dd><time datetime="${p.updated}">${day(p.updated)}</time></dd>`}
       ${versionsList(id, versions)}
     </dl>
+    ${reads && readsBlock(reads)}
     ${claimCard(p.id)}
     <p class="meta-report"><a href="/contact#paper=${p.id}" rel="nofollow">Report a problem</a></p>
   </div>
@@ -566,7 +568,7 @@ export async function apiPaper(
     );
   }
   const lic = licenseInfo(p, env.ORIGIN_BASE);
-  const [sources, versions, doc] = await Promise.all([getSources(env, id), getVersions(env, id), textDoc(env, id)]);
+  const [sources, versions, doc, reads] = await Promise.all([getSources(env, id), getVersions(env, id), textDoc(env, id), paperReads(env, id)]);
   const affs = p.affiliations ? parseAffiliations(p.affiliations) : null;
   return json({
     id,
@@ -617,5 +619,10 @@ export async function apiPaper(
     versions: versions.map((v) => versionJson(origin, id, v, p.pdf_key)),
     other_sources: sources.map((s) => ({ kind: s.kind, url: s.url, captured_at: s.captured_at, size: s.size })),
     bibtex: bibtex(p, env.ORIGIN_BASE),
+    // Best effort: reads of the PDF or text by people and AI assistants per 24 hours, oldest first,
+    // up to the top of the hour (each address once a day; crawlers and bulk downloads left out).
+    reads: reads
+      ? { total: reads.total, ai: reads.ai, from: new Date(reads.ends[0] - 86400e3).toISOString(), to: new Date(reads.ends[reads.ends.length - 1]).toISOString(), per_24h: reads.counts }
+      : null,
   }, 200, p.withdrawn ? "public, max-age=3600" : "public, max-age=600");
 }

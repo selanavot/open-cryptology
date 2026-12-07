@@ -26,6 +26,7 @@ import { handleComments, isCommentsPath } from "./comments";
 import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
 import { prunePaperReads, recordPaperRead } from "./popular";
+import { countReads, popularPage, READS_CRON } from "./reads";
 import { handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
 
@@ -195,6 +196,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return apiFulltext(env, url, url.searchParams.get("q") ?? "", true);
     case "/missing":
       return missingPage(env, url);
+    case "/popular":
+      return popularPage(env, url);
     case "/api/missing":
       return apiMissing(env, url);
     case "/api/events":
@@ -271,7 +274,17 @@ export default {
       ), https);
     }
   },
-  async scheduled(_ctrl: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(ctrl: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // Every hour, just after it ends: count paper reads (reads.ts), so they are never an hour behind.
+    if (ctrl.cron === READS_CRON) {
+      ctx.waitUntil(
+        countReads(env).then(
+          (days) => console.log("reads counted", days.join(" ")),
+          (e) => console.error("reads count failed", e instanceof Error ? e.message : String(e)),
+        ),
+      );
+      return;
+    }
     // The metadata harvest runs on GitHub Actions; this emails the maintainer if it stops succeeding.
     ctx.waitUntil(
       checkHarvestStaleness(env).then(
@@ -288,11 +301,13 @@ export default {
     );
     // Review emails are throttled per upload; this sends one for uploads queued since the last.
     if (env.SITE_URL) ctx.waitUntil(notifyReview(env, env.SITE_URL));
+    // Old read events (the hourly counts are kept for good).
     ctx.waitUntil(
-      prunePaperReads(env).then(
-        (n) => console.log("paper reads pruned", n),
-        (e) => console.error("paper reads prune failed", e instanceof Error ? e.message : String(e)),
-      ),
+      prunePaperReads(env)
+        .then(
+          (n) => console.log("paper reads pruned", n),
+          (e) => console.error("paper reads prune failed", e instanceof Error ? e.message : String(e)),
+        ),
     );
   },
 } satisfies ExportedHandler<Env>;
