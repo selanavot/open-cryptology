@@ -82,21 +82,35 @@ class D1:
         self.token = token
 
     def _post(self, body):
+        # 429 ("D1 DB is overloaded", too much work in a 10 s window) rejects the whole request, so
+        # waiting and sending it again is safe; heavy writers (extract_text.py) hit it.
+        for wait in (5, 10, 20, 40, 60, 60, 60, 0):
+            status, raw = self._send(body)
+            if status != 429 or not wait:
+                break
+            print(f"  D1 overloaded (HTTP 429); retrying in {wait} s", file=sys.stderr, flush=True)
+            time.sleep(wait)
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            raise HarvestError(f"D1 API HTTP {status}: non-JSON response {raw[:200]!r}")
+        return self._check(status, data)
+
+    def _send(self, body):
         req = urllib.request.Request(
             self.url, data=json.dumps(body).encode(), method="POST",
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
                      "User-Agent": USER_AGENT})
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
-                status, raw = resp.status, resp.read()
+                return resp.status, resp.read()
         except urllib.error.HTTPError as e:
-            status, raw = e.code, e.read()
+            return e.code, e.read()
         except (urllib.error.URLError, OSError) as e:
             raise HarvestError(f"D1 API unreachable: {e}") from e
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            raise HarvestError(f"D1 API HTTP {status}: non-JSON response {raw[:200]!r}")
+
+    @staticmethod
+    def _check(status, data):
         if status != 200 or not data.get("success"):
             errs = "; ".join(f"{e.get('code')}: {e.get('message')}" for e in data.get("errors") or [])
             hint = (" (check that CLOUDFLARE_API_TOKEN is valid and has Account > D1 > Edit)"
