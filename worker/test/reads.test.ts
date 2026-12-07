@@ -74,8 +74,7 @@ test("paper pages, the paper JSON and /popular show reads up to yesterday", asyn
   );
 
   const p200 = await t.text("/2025/200");
-  assert.match(p200, /<a class="paper-reads-head" href="\/popular"><strong>55<\/strong> reads<\/a>/);
-  assert.match(p200, /data-tip="[A-Z][a-z]{2} \d+ to [A-Z][a-z]{2} \d+, AI assistants 91% · people 9%\. Each address once a day\. Best effort: crawlers and bulk downloads left out\."/);
+  assert.match(p200, /<a class="paper-reads-head" href="\/popular" title="AI 91% · people 9% · best effort"><strong>55<\/strong> reads<\/a>/);
   assert.ok(p200.includes(`<title>${shortDay(d1)}: 3 reads</title>`));
   assert.doesNotMatch(await t.text("/2025/300"), /paper-reads/, "no block without reads before today");
 
@@ -89,7 +88,7 @@ test("paper pages, the paper JSON and /popular show reads up to yesterday", asyn
   clearRankCache();
   const pop = await t.text("/popular");
   assert.deepEqual([...pop.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
-  assert.match(pop, /<span class="reads-n" title="AI assistants 91% · people 9%">55<\/span>/);
+  assert.match(pop, /<span class="reads-n" title="AI 91% · people 9%">55<\/span>/);
   assert.match(pop, /<a href="\/popular\?days=1">Day<\/a>/);
   assert.match(pop, /<a href="\/popular" aria-current="page">Week<\/a>/);
   // yesterday alone: only 2025/200 was read; its wave still covers the week

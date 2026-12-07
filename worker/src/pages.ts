@@ -7,7 +7,7 @@ import { missingCard } from "./years";
 import { ogImage, siteOrigin } from "./seo";
 import { searchManuscripts } from "./manuscripts";
 import { nameQuery, peopleRows, searchPeople } from "./people";
-import { mostRead, READS_TIP, readRow } from "./reads";
+import { mostRead, readRow } from "./reads";
 
 export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
 export const fmtInt = (n: number): string => n.toLocaleString("en-US");
@@ -76,12 +76,11 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   </article>`;
   // the letter, then popular papers (the column that grows); beside them, where to go and the
   // ePrint papers by year (phones: all of it in one column, in that order)
-  const tip = html`<span class="help-q" tabindex="0" role="note" aria-label="${READS_TIP}" data-tip="${READS_TIP}">?</span>`;
   const body = html`<div class="hm">
   <div class="hm-main">
   ${letter}
   ${popular.papers.length > 0 &&
-  card(html`Popular papers${tip}`, html`${rows(popular.papers.map((p, i) => readRow(p, popular.max, { hidden: i >= shown })))}
+  card("Popular papers", html`${rows(popular.papers.map((p, i) => readRow(p, popular.max, { hidden: i >= shown })))}
     ${popular.papers.length > shown && html`<a class="hm-more" href="/?popular=${shown + POPULAR_STEP}#hm-popular" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}`, "hm-popular", "hm-popular")}
   </div>
   <aside class="hm-side">

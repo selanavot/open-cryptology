@@ -143,10 +143,10 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 /** "2026-12-04" → "Dec 4" */
 export const shortDay = (d: string): string => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
 
-/** "AI assistants 96% · people 4%" */
+/** "AI 96% · people 4%" */
 export function split(r: Reads): string {
   const ai = Math.round((100 * r.ai) / r.total);
-  return ai === 100 ? "all by AI assistants" : ai === 0 ? "all by people" : `AI assistants ${ai}% · people ${100 - ai}%`;
+  return ai === 100 ? "all AI" : ai === 0 ? "all people" : `AI ${ai}% · people ${100 - ai}%`;
 }
 
 /** The smallest of 1, 2, 5, 10, 20, 50... that is at least n. */
@@ -226,15 +226,11 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
   )}</svg>`;
 }
 
-const TIP_RULES = "Each address once a day. Best effort: crawlers and bulk downloads left out.";
-/** What the most-read lists count, for their "?". */
-export const READS_TIP = `Reads by people who followed a link here and by AI assistants reading for someone, up to yesterday. ${TIP_RULES}`;
 
-/** The paper page's block: the total, then the chart; what it counts is in the tooltip. */
+/** The paper page's block: the total (the AI/people split on hover), then the chart. */
 export function readsBlock(r: Reads): Html {
-  const tip = `${shortDay(r.days[0])} to ${shortDay(r.days[r.days.length - 1])}, ${split(r)}. ${TIP_RULES}`;
   return html`<div class="paper-reads">
-      <a class="paper-reads-head" href="/popular"><strong>${fmtInt(r.total)}</strong> read${r.total === 1 ? "" : "s"}</a><span class="help-q" tabindex="0" role="note" aria-label="${tip}" data-tip="${tip}">?</span>
+      <a class="paper-reads-head" href="/popular" title="${split(r)} · best effort"><strong>${fmtInt(r.total)}</strong> read${r.total === 1 ? "" : "s"}</a>
       ${readsChart(r, { width: 260, height: 78, axes: true, label: `Reads per day: ${fmtInt(r.total)} in all` })}
     </div>`;
 }
@@ -309,7 +305,7 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
     return s ? `/popular?${s}` : "/popular";
   };
   const body = html`<section class="popular-page">
-  ${pageTitle(html`Most read<span class="help-q" tabindex="0" role="note" aria-label="${READS_TIP}" data-tip="${READS_TIP}">?</span>`)}
+  ${pageTitle("Most read")}
   ${pills("Period", PERIODS.map(([d, label]) => ({ href: href({ days: d }), label, current: d === days })))}
   ${!papers.length && html`<p class="mt-3">No reads yet.</p>`}
   ${papers.length > 0 && html`<div class="mt-3">${rows(papers.map((p) => readRow(p, max)))}</div>`}

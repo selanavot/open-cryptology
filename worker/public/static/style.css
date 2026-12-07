@@ -1186,5 +1186,3 @@ ol.rows > li[hidden] { display: none; }
 .reads-chart.spark { display: inline-block; vertical-align: middle; margin: -.3rem .4rem 0 .75rem; }
 .reads-n { display: inline-block; min-width: 2.6rem; text-align: right; font-weight: 600; color: var(--text); }
 @media (max-width: 767.98px) { .paper-reads { order: 2; } }
-/* the sidebar is on the right: open the "?" explanation towards the page */
-@media (min-width: 768px) { .paper-reads .help-q[data-tip]:hover::after, .paper-reads .help-q[data-tip]:focus::after { left: auto; right: -.6rem; } }

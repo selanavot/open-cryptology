@@ -53,7 +53,7 @@ test("people's and agents' reads are counted per address and day; the homepage l
   await countReads(t.env);
   clearRankCache();
   const home = await t.text("/");
-  const popular = home.match(/<section class="eprintCard hm-popular" id="hm-popular">\s*<div class="eprintCardHeader"><h3>Popular papers<span class="help-q"[^>]* data-tip="Reads by people who followed a link here[^"]*">\?<\/span><\/h3><\/div>([\s\S]*?)<\/section>/)![1];
+  const popular = home.match(/<section class="eprintCard hm-popular" id="hm-popular">\s*<div class="eprintCardHeader"><h3>Popular papers<\/h3><\/div>([\s\S]*?)<\/section>/)![1];
   assert.deepEqual([...popular.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
   assert.match(popular, /<ol class="rows">[\s\S]*<div class="row-sub">Alan Turing<\/div>/);
   assert.match(popular, /<svg class="reads-chart spark"[\s\S]*?<\/svg><span class="reads-n" [^>]*>3<\/span>/);
