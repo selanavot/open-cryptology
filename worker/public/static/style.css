@@ -534,6 +534,11 @@ ul.versions small { display: block; }
 @media (max-width: 575.98px) {
   .profile-form .acct-row:not(.acct-row-end) { flex-direction: column; align-items: stretch; gap: .4rem; }
   .profile-form .acct-field, .photo-pick { flex: none; }
+  .profile-form .acct-row { padding: .7rem 1rem; }
+  .profile-form .acct-row:not(.acct-row-end) { gap: .35rem; }
+  .settings-head.acct-head { align-items: flex-start; }
+  .settings-head.acct-head .settings-logout { margin-top: .2rem; }
+  .acct-status { font-size: .9rem; line-height: 1.35; }
   .acct-row-top > .acct-field { padding-top: 0; }
   .photo-remove { padding-left: 0; }
 }
