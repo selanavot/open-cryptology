@@ -7,9 +7,13 @@ Machine-generated text, for search; the PDF stays the source of truth.
   1. lists the papers with a PDF (main D1: id, pdf_sha256) and the papers already extracted
      (TEXT D1: docs), and picks the ones whose PDF or extractor changed, newest first;
   2. downloads each PDF from the mirror itself (https://opencryptology.org/YYYY/NNN.pdf, served
-     from R2; never from eprint.iacr.org), runs `pdftotext -enc UTF-8` in its default reading-order
-     mode (not -layout, which interleaves two-column pages), splits pages on form feeds and
-     NFKC-normalizes them;
+     from R2; never from eprint.iacr.org), runs `pdftotext -enc UTF-8 -tsv`: the words of its
+     default reading order (not -layout, which interleaves two-column pages), with their boxes and
+     PDF page numbers. From the boxes: running headers, footers and page numbers are dropped,
+     raised/lowered text is marked ^{..}/_{..}, small caps ("S ECURITY") and words split at a line
+     end are joined (compounds such as "zero-knowledge" keep their hyphen). A page without a readable
+     text layer (a scan, a font without a Unicode map) is read by tesseract instead, when that reads
+     clearly better. Pages are NFKC-normalized;
   3. replaces the paper's pages in pages_fts (one row per non-empty PDF page, rowid encodes paper
      and page), its paper_fts row (title, authors, abstract and all its text, for ranking) and its
      docs row, one D1 batch per group of papers;
@@ -26,6 +30,7 @@ Usage:
 """
 
 import argparse
+import collections
 import concurrent.futures
 import hashlib
 import json
@@ -49,9 +54,10 @@ SITE = "https://opencryptology.org"
 # not as reads.
 USER_AGENT = "open-cryptology-text-extract/1.0 (https://opencryptology.org)"
 # Bump when the normalization below changes: every paper is extracted again.
-EXTRACTOR_REV = 1
+EXTRACTOR_REV = 2
 MAX_PAGE = 9999
 MAX_RANK_CHARS = 1_000_000  # text of one paper in paper_fts (a D1 row holds at most 2 MB)
+OCR_DPI = 300
 PDFTOTEXT_TIMEOUT_S = 180
 BATCH_BYTES = 300_000  # text per D1 request: short writes, since a write holds up the site's searches
 IDLE = 2  # after each write, leave the TEXT database idle this many times as long, for the site
@@ -81,16 +87,288 @@ def normalize(page):
     return "\n".join(line.rstrip() for line in page.split("\n")).strip("\n")
 
 
-def extract(pdf_path):
-    """PDF -> list of page texts (index 0 = page 1)."""
-    r = subprocess.run(["pdftotext", "-enc", "UTF-8", pdf_path, "-"], capture_output=True,
+class Word:
+    __slots__ = ("x0", "y0", "x1", "y1", "text")
+
+    def __init__(self, x0, y0, x1, y1, text):
+        self.x0, self.y0, self.x1, self.y1, self.text = x0, y0, x1, y1, text
+
+    @property
+    def h(self):
+        return self.y1 - self.y0
+
+
+def read_tsv(pdf_path):
+    """`pdftotext -tsv`: the same reading order as the plain text, with each word's box.
+    -> [(page_height, [block: [line: [Word]]])], index 0 = page 1, one entry per PDF page."""
+    r = subprocess.run(["pdftotext", "-enc", "UTF-8", "-tsv", pdf_path, "-"], capture_output=True,
                        timeout=PDFTOTEXT_TIMEOUT_S)
     if r.returncode != 0 and not r.stdout:
         raise RuntimeError(f"pdftotext failed: {r.stderr.decode('utf-8', 'replace')[:200]}")
-    pages = r.stdout.decode("utf-8", "replace").split("\f")
-    if pages and not pages[-1].strip():
-        pages = pages[:-1]  # pdftotext ends every page with a form feed
-    return [normalize(p) for p in pages][:MAX_PAGE]
+    pages = {}
+    for row in r.stdout.decode("utf-8", "replace").split("\n")[1:]:
+        f = row.split("\t")
+        if len(f) < 12 or not f[1].isdigit():
+            continue
+        page = pages.setdefault(int(f[1]), [0.0, {}])
+        if f[0] == "1":
+            page[0] = float(f[9])
+        elif f[0] == "5":
+            x, y, w, h = (float(v) for v in f[6:10])
+            block = page[1].setdefault((f[2], f[3]), {})
+            block.setdefault(f[4], []).append(Word(x, y, x + w, y + h, "\t".join(f[11:])))
+    # every PDF page gets an entry, even if pdftotext stopped early, so text stays on its page
+    info = subprocess.run(["pdfinfo", pdf_path], capture_output=True, timeout=PDFTOTEXT_TIMEOUT_S)
+    m = re.search(rb"^Pages:\s+(\d+)", info.stdout, re.M)
+    n = min(max(max(pages, default=0), int(m.group(1)) if m else 0), MAX_PAGE)
+    return [(pages[i][0], [list(b.values()) for b in pages[i][1].values()]) if i in pages else (0.0, [])
+            for i in range(1, n + 1)]
+
+
+def _median(xs):
+    xs = sorted(xs)
+    return xs[len(xs) // 2] if xs else 0.0
+
+
+CAPS = re.compile(r"[^\W\d_a-z]+")  # uppercase letters only (any script)
+
+
+def render_line(words):
+    """One line's words -> text. Words pdftotext split at a font change (sub/superscripts, small caps) carry no
+    space; we put one back only where there's a gap. Raised/lowered smaller words become ^{..} / _{..}, so
+    "Decsk" reads Dec_{sk} and "secure14" secure^{14}: the base word is a search token of its own again."""
+    # the line's main size: the height most of its characters have
+    by_h = sorted(((w.h, len(w.text)) for w in words))
+    half, acc, H = sum(n for _, n in by_h) / 2, 0, by_h[-1][0]
+    for h, n in by_h:
+        acc += n
+        if acc >= half:
+            H = h
+            break
+    if H <= 0:
+        return " ".join(w.text for w in words)
+    main = [w for w in words if 0.9 * H <= w.h <= 1.1 * H]
+    top, bottom = _median(w.y0 for w in main), _median(w.y1 for w in main)
+    out, prev, open_kind = [], None, ""
+    for w in words:
+        kind = ""
+        if w.h < 0.85 * H and len(words) > 1:
+            if w.y1 < bottom - 0.2 * H:
+                kind = "^"
+            elif w.y0 - top > 0.33 * H and w.y1 > bottom:
+                kind = "_"
+        gap = w.x0 - prev.x1 if prev else 0.0
+        # pdftotext splits words at spaces and at font changes; only the latter (a size or baseline change) can
+        # be glued, so same-size neighbours keep their space unless they touch
+        same = prev is not None and abs(w.h - prev.h) < 0.05 * H and abs(w.y1 - prev.y1) < 0.05 * H
+        space = prev is not None and gap > (0.02 if same else 0.12) * min(H, max(prev.h, w.h))
+        if (space and not kind and len(prev.text) == 1 and CAPS.fullmatch(prev.text) and CAPS.fullmatch(w.text)
+                and w.h < 0.9 * prev.h and abs(w.y1 - prev.y1) < 0.15 * prev.h and gap < 0.5 * prev.h):
+            space = False  # small caps: "S ECURITY" -> "SECURITY" (but "A MAC" stays: same size)
+        if open_kind and kind != open_kind:
+            out.append("}")
+            open_kind = ""
+        if space:
+            out.append(" ")
+        if kind and kind != open_kind:
+            out.append(kind + "{")
+            open_kind = kind
+        out.append(w.text)
+        prev = w
+    if open_kind:
+        out.append("}")
+    return "".join(out)
+
+
+PAGE_NUMBER = re.compile(r"[\s\-–—]*(?:page\s+)?(\d{1,4})(?:\s*(?:of|/)\s*\d{1,4})?[\s.\-–—]*", re.I)
+HYPHEN_PREFIXES = {"non", "multi", "semi", "anti", "quasi", "pseudo", "self", "zero", "well", "two", "three",
+                   "high", "low", "cross", "co", "post", "pre", "re", "sub", "inter", "intra"}
+
+
+def furniture(pages):
+    """Running headers, footers and page numbers: ids of lines to drop. Candidates are the two outermost lines at
+    the top and bottom of each page, peeled from the edge inward. One goes if it is a page number (a bare number
+    that runs with the PDF's page index on at least 3 pages, so a section number at the top of a page stays), or
+    if the same text (digits aside, 4+ letters) sits at the same height on at least 3 pages and a fifth of them."""
+    def key(line):
+        return re.sub(r"\s+", " ", re.sub(r"\d+", "#", " ".join(w.text for w in line).lower())).strip()
+
+    cands = []  # (page index, line, side, rank, height bucket, key, page number - page index)
+    for i, (ph, blocks) in enumerate(pages):
+        lines = [ln for b in blocks for ln in b if ln]
+        if len(lines) < 3 or ph <= 0:
+            continue
+        top = sorted(lines, key=lambda ln: min(w.y0 for w in ln))[:2]
+        bot = sorted(lines, key=lambda ln: -max(w.y1 for w in ln))[:2]
+        for side, group in (("t", top), ("b", bot)):
+            for rank, ln in enumerate(group):
+                y = min(w.y0 for w in ln) if side == "t" else max(w.y1 for w in ln)
+                if (y if side == "t" else ph - y) < 0.16 * ph:
+                    m = PAGE_NUMBER.fullmatch(" ".join(w.text for w in ln))
+                    cands.append((i, ln, side, rank, round(y / 3), key(ln), int(m.group(1)) - i if m else None))
+    seen, offsets = collections.defaultdict(set), collections.Counter()
+    for i, ln, side, rank, yb, k, off in cands:
+        for d in (-1, 0, 1):
+            seen[(side, yb + d, k)].add(i)
+        if off is not None:
+            offsets[(side, off)] += 1
+    drop, dropped_outer = set(), set()
+    for i, ln, side, rank, yb, k, off in sorted(cands, key=lambda c: c[3]):
+        if rank == 1 and (i, side) not in dropped_outer:
+            continue
+        if ((off is not None and offsets[(side, off)] >= 3)
+                or (len(re.findall(r"[^\W\d_]", k)) >= 4 and len(seen[(side, yb, k)]) >= max(3, 0.2 * len(pages)))):
+            drop.add(id(ln))
+            dropped_outer.add((i, side))
+    return drop
+
+
+def dehyphenate(lines, vocab, compounds):
+    """Join words split at a line end. Kept as a compound ("zero-knowledge") when the paper writes it that way
+    elsewhere, or when both halves are words of their own and the joined form never appears."""
+    out, drop = list(lines), set()
+    for i in range(len(out) - 1):
+        m = re.search(r"([^\W\d_]+)-$", out[i])
+        j = i + 1 if out[i + 1] or i + 2 >= len(out) else i + 2  # "" is a block end: the word may go on after it
+        n = re.match(r"([^\W\d_]+)(\S*)\s*", out[j])
+        if not m or not n or (j > i + 1 and not n.group(1)[0].islower()):
+            continue
+        if j > i + 1:
+            drop.add(i + 1)  # one paragraph after all
+        a, b = m.group(1), n.group(1)
+        joined, compound = (a + b).lower(), f"{a}-{b}".lower()
+        if compound in compounds:
+            keep = True
+        elif vocab.get(joined):
+            keep = False
+        elif b[0].isupper() and not a.isupper():
+            keep = True
+        else:
+            keep = a.lower() in HYPHEN_PREFIXES or (len(a) >= 3 and len(b) >= 3 and vocab.get(a.lower())
+                                                     and vocab.get(b.lower()))
+        out[i] = out[i][:-1] + ("-" if keep else "") + n.group(1) + n.group(2)
+        out[j] = out[j][n.end():]
+        if not out[j]:
+            drop.add(j)
+    return [ln for k, ln in enumerate(out) if k not in drop]
+
+
+def text_layer(pdf_path):
+    """PDF -> list of page texts (index 0 = page 1), from pdftotext's word boxes: running headers, footers and
+    page numbers dropped, sub/superscripts marked, small caps and line-end hyphens repaired."""
+    pages = read_tsv(pdf_path)
+    drop = furniture(pages)
+    rendered = [[[render_line(ln) for ln in block if ln and id(ln) not in drop] for block in blocks]
+                for _, blocks in pages]
+    vocab, compounds = collections.Counter(), set()
+    for blocks in rendered:
+        for block in blocks:
+            for ln in block:
+                for tok in re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*-?", ln):
+                    if tok.endswith("-"):
+                        continue
+                    parts = tok.split("-")
+                    for p in parts:
+                        vocab[p.lower()] += 1
+                    if len(parts) > 1:
+                        compounds.update("-".join(parts[j:j + 2]).lower() for j in range(len(parts) - 1))
+    texts = []
+    for blocks in rendered:
+        # a word split at the end of a block goes on in the next one: dehyphenate the page's lines as one list,
+        # with "" marking block ends
+        flat = [ln for block in blocks if block for ln in block + [""]]
+        texts.append(normalize(re.sub(r"\n{3,}", "\n\n", "\n".join(dehyphenate(flat, vocab, compounds)))))
+    return texts
+
+
+DICTIONARY_PATH = "/usr/share/dict/words"  # apt-get install wamerican; macOS has it
+_dictionary = None
+
+
+def dictionary():
+    global _dictionary
+    if _dictionary is None:
+        try:
+            with open(DICTIONARY_PATH, encoding="utf-8", errors="replace") as f:
+                _dictionary = frozenset(w.strip().lower() for w in f)
+        except OSError:
+            _dictionary = frozenset()
+    return _dictionary
+
+
+def known_words(text):
+    """(English dictionary words, words) among the page's words of 3+ letters: a text layer in a broken font
+    encoding scores ~0, real text 0.5-1."""
+    d = dictionary()
+
+    def known(w):
+        return (w in d or (w[-1] == "s" and (w[:-1] in d or w[-2:] == "es" and w[:-2] in d))
+                or (w.endswith("ed") and (w[:-2] in d or w[:-1] in d))
+                or (w.endswith("ing") and (w[:-3] in d or w[:-3] + "e" in d)) or (w.endswith("ly") and w[:-2] in d))
+
+    toks = [w.lower() for w in re.findall(r"[^\W\d_]{3,}", text)]
+    return sum(known(w) for w in toks), len(toks)
+
+
+def ocr_page(pdf_path, page):
+    with tempfile.TemporaryDirectory(prefix="oc-ocr-") as d:
+        subprocess.run(["pdftoppm", "-r", str(OCR_DPI), "-gray", "-png", "-f", str(page), "-l", str(page),
+                        "-singlefile", pdf_path, os.path.join(d, "p")], check=True, capture_output=True,
+                       timeout=PDFTOTEXT_TIMEOUT_S)
+        r = subprocess.run(["tesseract", os.path.join(d, "p.png"), "stdout", "-l", "eng", "--psm", "1"],
+                           capture_output=True, timeout=PDFTOTEXT_TIMEOUT_S,
+                           env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+    return normalize(r.stdout.decode("utf-8", "replace")) if r.returncode == 0 else ""
+
+
+def has_image(pdf_path, page):
+    """Does the page carry a raster image big enough to be a scanned page or text in a picture?"""
+    r = subprocess.run(["pdfimages", "-list", "-f", str(page), "-l", str(page), pdf_path], capture_output=True,
+                       timeout=PDFTOTEXT_TIMEOUT_S)
+    for row in r.stdout.decode("utf-8", "replace").split("\n")[2:]:
+        f = row.split()
+        if len(f) > 4 and f[3].isdigit() and f[4].isdigit() and int(f[3]) >= 400 and int(f[4]) >= 400:
+            return True
+    return False
+
+
+def ocr_fallback(pdf_path, texts):
+    """Pages without a readable text layer get tesseract's reading of the page image instead, when that reads
+    clearly better: a text layer in a font without a Unicode map (mostly English words < 25%), or a page with
+    next to no words that is a scan or shows glyphs we can't read. -> (texts, pages read by OCR)"""
+    if not ocr_available():
+        return texts, 0
+    out, n = list(texts), 0
+    for i, t in enumerate(texts):
+        k, total = known_words(t)
+        if total >= 40 and k >= 0.25 * total:
+            continue
+        if total < 40 and k >= 20:
+            continue
+        if total < 40 and len(re.sub(r"\s", "", t)) < 300 and not has_image(pdf_path, i + 1):
+            continue  # a figure, a table of numbers or a blank page
+        o = ocr_page(pdf_path, i + 1)
+        ko, totalo = known_words(o)
+        if ko >= 20 and ko >= 2 * k and ko / max(totalo, 1) > k / max(total, 1) + 0.1:
+            out[i], n = o, n + 1
+    return out, n
+
+
+def ocr_available():
+    return bool(dictionary()) and shutil.which("tesseract") is not None
+
+
+def tesseract_version():
+    if not ocr_available():
+        return None
+    r = subprocess.run(["tesseract", "--version"], capture_output=True, text=True)
+    m = re.search(r"tesseract v?(\S+)", r.stdout + r.stderr)
+    return m.group(1) if m else "unknown"
+
+
+def extract(pdf_path):
+    """PDF -> list of page texts (index 0 = page 1, one per PDF page)."""
+    return ocr_fallback(pdf_path, text_layer(pdf_path))[0]
 
 
 def download(site, pid, dest):
@@ -113,7 +391,7 @@ def download(site, pid, dest):
 
 
 def process(site, row, tmp, pdf_dir=None):
-    """Download and extract one paper -> (row, sha256, pages)."""
+    """Download and extract one paper -> (row, sha256, pages, pages read by OCR)."""
     try:
         return _process(site, row, tmp, pdf_dir)
     except Exception as e:
@@ -126,11 +404,11 @@ def _process(site, row, tmp, pdf_dir):
         path = os.path.join(pdf_dir, pid.replace("/", "-") + ".pdf")
         with open(path, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
-        return row, sha, extract(path)
+        return (row, sha, *ocr_fallback(path, text_layer(path)))
     path = os.path.join(tmp, pid.replace("/", "-") + ".pdf")
     try:
         sha = download(site, pid, path)
-        return row, sha, extract(path)
+        return (row, sha, *ocr_fallback(path, text_layer(path)))
     finally:
         if os.path.exists(path):
             os.remove(path)
@@ -232,7 +510,10 @@ def main():
         raise SystemExit(f"--shard takes K/N with 0 <= K < N, not {args.shard!r}")
     shard_k, shard_n = int(m.group(1)), int(m.group(2))
 
-    extractor = f"pdftotext {pdftotext_version()}/{EXTRACTOR_REV}"
+    tv = tesseract_version()
+    if not tv:
+        log("no OCR: tesseract or the word list (apt-get install tesseract-ocr wamerican) is missing")
+    extractor = f"pdftotext {pdftotext_version()}{f'+tesseract {tv}' if tv else ''}/{EXTRACTOR_REV}"
     if args.local:
         main_db, text_db = LocalD1("DB", args.persist_to), LocalD1("TEXT", args.persist_to)
     else:
@@ -299,13 +580,15 @@ def main():
             futs = [pool.submit(process, args.site, row, tmp, args.pdf_dir) for row in todo]
             for fut in concurrent.futures.as_completed(futs):
                 try:
-                    row, sha, pages = fut.result()
+                    row, sha, pages, ocr = fut.result()
                 except Exception as e:  # one bad PDF must not stop the run
                     failed += 1
                     log(f"  failed: {e}")
                     continue
                 if not any(p.strip() for p in pages):
-                    log(f"  {row['id']}: no text layer ({len(pages)} pages)")
+                    log(f"  {row['id']}: no text ({len(pages)} pages)")
+                elif ocr:
+                    log(f"  {row['id']}: {ocr} of {len(pages)} pages by OCR")
                 stmts = paper_stmts(row, sha, pages, extractor, at)
                 size = (1 if pages_current(row, sha) else 2) * sum(len(p) for p in pages)  # pages_fts and paper_fts
                 if pending and pending_bytes + size > BATCH_BYTES:

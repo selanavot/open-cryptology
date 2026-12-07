@@ -9,7 +9,7 @@
 CREATE TABLE IF NOT EXISTS docs (
   paper_id     TEXT PRIMARY KEY,            -- 'YYYY/NNN', as papers.id
   pdf_sha256   TEXT NOT NULL,               -- the PDF the text came from (papers.pdf_sha256 at the time)
-  extractor    TEXT NOT NULL,               -- e.g. 'pdftotext 24.02.0/1': a change re-extracts every paper
+  extractor    TEXT NOT NULL,               -- e.g. 'pdftotext 24.02.0+tesseract 5.3.4/2': a change re-extracts every paper
   pages        INTEGER NOT NULL,            -- PDF pages
   chars        INTEGER NOT NULL,
   extracted_at TEXT NOT NULL                -- ISO
