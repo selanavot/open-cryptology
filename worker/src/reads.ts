@@ -321,15 +321,19 @@ export function readRow(p: ReadPaper, max: number, days: number, o: { hidden?: b
 
 const PER_PAGE = 20;
 // In 24-hour windows. Reads were first recorded on Nov 27, 2026: add Month (30) and longer once there is that much.
-const PERIODS: Array<[number, string]> = [[1, "Day"], [7, "Week"]];
-const DEFAULT_PERIOD = 7;
+export const PERIODS: Array<[number, string]> = [[1, "Day"], [7, "Week"]];
+export const DEFAULT_PERIOD = 7;
+/** The period ?days= asks for (/popular, the homepage), else a week. */
+export function periodOf(url: URL): number {
+  const asked = Number(url.searchParams.get("days"));
+  return PERIODS.some(([d]) => d === asked) ? asked : DEFAULT_PERIOD;
+}
 /** Each row's wave covers at least this many windows, so a one-day ranking still shows a trend. */
 const ROW_CHART_DAYS = 7;
 
 /** /popular: the papers read most, each with its wave on one shared scale. */
 export async function popularPage(env: Env, url: URL): Promise<Response> {
-  const asked = Number(url.searchParams.get("days"));
-  const days = PERIODS.some(([d]) => d === asked) ? asked : DEFAULT_PERIOD;
+  const days = periodOf(url);
   const pageNo = Math.max(1, Math.min(1000, Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
   const { count, papers, max, period } = await mostRead(env, days, (pageNo - 1) * PER_PAGE, PER_PAGE);
   const pages = Math.max(1, Math.ceil(count / PER_PAGE));

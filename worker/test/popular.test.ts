@@ -76,7 +76,9 @@ test("people's and agents' reads are counted per address and day; the homepage l
   await countReads(t.env);
   clearRankCache();
   const home = await t.text("/");
-  const popular = home.match(/<section class="eprintCard hm-popular" id="hm-popular">\s*<div class="eprintCardHeader"><h3>Most read this week<\/h3><\/div>([\s\S]*?)<\/section>/)![1];
+  const popular = home.match(/<section class="eprintCard hm-popular" id="hm-popular">\s*<div class="eprintCardHeader"><h3>Most read<\/h3><\/div>([\s\S]*?)<\/section>/)![1];
+  // the week by default, as on /popular
+  assert.match(popular, /<nav class="pills" aria-label="Period"><a href="\/\?days=1#hm-popular">Day<\/a><a href="\/#hm-popular" aria-current="page">Week<\/a><\/nav>/);
   assert.deepEqual([...popular.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
   assert.match(popular, /<ol class="rows">[\s\S]*<div class="row-sub">Alan Turing<\/div>/);
   assert.match(popular, /<svg class="reads-chart spark"[\s\S]*?<\/svg><span class="reads-n" [^>]*>3<\/span>/);
@@ -105,6 +107,10 @@ test("the homepage shows ten popular papers, then ten more per Show more", async
   const all = section(await t.text("/?popular=30"));
   assert.equal(rowsOf(all).filter((r) => !r.hidden).length, 25);
   assert.doesNotMatch(all, /Show more/);
+  // the last 24 hours, its Show more keeping the period
+  const day = section(await t.text("/?days=1"));
+  assert.match(day, /aria-current="page">Day<\/a>/);
+  assert.match(day, /<a class="hm-more" href="\/\?days=1&amp;popular=20#hm-popular"/);
 });
 
 test("old rows are pruned by the cron", async () => {

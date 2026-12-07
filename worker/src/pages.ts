@@ -1,13 +1,13 @@
 import { homeData, parseAuthors, search, toFtsQuery, type Env, type ListItem, type SearchHit } from "./db";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
 import { apiFulltext, wantsFulltext } from "./fulltext";
-import { pager, row, rows, shortAuthors } from "./ui";
+import { pager, pills, row, rows, shortAuthors } from "./ui";
 import { card, categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard } from "./years";
 import { ogImage, siteOrigin } from "./seo";
 import { searchManuscripts } from "./manuscripts";
 import { nameQuery, peopleRows, searchPeople } from "./people";
-import { mostRead, readRow } from "./reads";
+import { DEFAULT_PERIOD, mostRead, periodOf, PERIODS, readRow } from "./reads";
 
 export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
 export const fmtInt = (n: number): string => n.toLocaleString("en-US");
@@ -55,10 +55,19 @@ const POPULAR_MAX = 50;
 // The letter is Sela's (drafted together on 2026-11-16, rewritten 2026-12-02, trimmed
 // by Sela 2026-12-05); don't reword it without asking.
 export async function homePage(env: Env, url: URL): Promise<Response> {
-  const [{ card: byYear }, popular] = await Promise.all([missingCard(env, url.origin), mostRead(env, 7, 0, POPULAR_MAX)]);
+  // most read, as on /popular: ?days=1 for the last 24 hours, else the week
+  const days = periodOf(url);
+  const [{ card: byYear }, popular] = await Promise.all([missingCard(env, url.origin), mostRead(env, days, 0, POPULAR_MAX)]);
   // ?popular=20 shows 20 (the "Show more" link without JS; with JS, app.js reveals rows in place)
   const asked = Number.parseInt(url.searchParams.get("popular") ?? "", 10);
   const shown = Number.isFinite(asked) ? Math.min(POPULAR_MAX, Math.max(POPULAR_STEP, asked)) : POPULAR_STEP;
+  const homeHref = (o: { days?: number; popular?: number }) => {
+    const q = new URLSearchParams();
+    const d = o.days ?? days;
+    if (d !== DEFAULT_PERIOD) q.set("days", String(d));
+    if (o.popular) q.set("popular", String(o.popular));
+    return `/${q.size ? `?${q}` : ""}#hm-popular`;
+  };
   const letter = html`  <article class="home-letter hm-letter">
     <p>Hello cryptographers!</p>
     <p>We think research is more useful when discussion continues past the one-and-done
@@ -79,9 +88,10 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   const body = html`<div class="hm">
   <div class="hm-main">
   ${letter}
-  ${popular.papers.length > 0 &&
-  card("Most read this week", html`${rows(popular.papers.map((p, i) => readRow(p, popular.max, popular.period, { hidden: i >= shown })))}
-    ${popular.papers.length > shown && html`<a class="hm-more" href="/?popular=${shown + POPULAR_STEP}#hm-popular" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}`, "hm-popular", "hm-popular")}
+  ${(popular.count > 0 || days !== DEFAULT_PERIOD) &&
+  card("Most read", html`${pills("Period", PERIODS.map(([d, label]) => ({ href: homeHref({ days: d }), label, current: d === days })))}
+    ${popular.papers.length ? rows(popular.papers.map((p, i) => readRow(p, popular.max, popular.period, { hidden: i >= shown }))) : html`<p class="mt-2">No reads yet.</p>`}
+    ${popular.papers.length > shown && html`<a class="hm-more" href="${homeHref({ popular: shown + POPULAR_STEP })}" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}`, "hm-popular", "hm-popular")}
   </div>
   <aside class="hm-side">
   <nav class="hm-nav" aria-label="Open Cryptology">
