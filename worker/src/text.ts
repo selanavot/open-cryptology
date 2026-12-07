@@ -182,7 +182,9 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   its PDF or text per 24 hours by people and AI assistants, best effort (crawlers and bulk downloads left out).
 - Sitemap of every paper page: ${origin}/sitemap.xml
 - Search (JSON): ${origin}/api/search?q=QUERY&page=1&sort=relevance|new
-  Supports "phrases", prefix*, and author:/title:/abstract: filters. An ID query like "2024/123" is
+  Supports "phrases", prefix*, and author:/title:/abstract: filters. sort=relevance ranks title,
+  authors, abstract and PDF text, includes papers with only some terms ("match": "all"|"some"; at most
+  200) and gives each one's "best_page"; sort=new lists papers with every term in title/authors/abstract. An ID query like "2024/123" is
   reported in "id_match". It covers ePrint papers only; original manuscripts are listed at
   ${origin}/api/manuscripts.
 - Full-text search (JSON): ${origin}/api/fulltext?q=QUERY (or fulltext:"phrase" in /api/search).

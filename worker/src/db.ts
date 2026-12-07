@@ -219,28 +219,55 @@ export interface SearchHit extends ListItem {
   snip: string | null;
 }
 
+/** Words left out of "any term" queries unless quoted: they match nearly every paper. */
+const STOP = new Set(
+  "a an and are as at be by for from has have in is it its of on or that the this to was were with which via how what when where who why we our not no".split(" "),
+);
+
+export interface Term {
+  col: "title" | "authors" | "abstract" | null;
+  text: string;
+  prefix: boolean;
+  quoted: boolean;
+}
+
+/** The terms of a search box query: words, "phrases", prefix*, and title:/author:/abstract:. */
+export function queryTerms(q: string): Term[] {
+  const out: Term[] = [];
+  const re = /(?:(title|author|authors|abstract):)?(?:"([^"]*)"|(\S+))/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(q)) && out.length < 16) {
+    const col = m[1] ? (m[1].toLowerCase().startsWith("author") ? "authors" : (m[1].toLowerCase() as "title" | "abstract")) : null;
+    let text = (m[2] ?? m[3] ?? "").trim();
+    const prefix = m[2] === undefined && text.endsWith("*");
+    // Keep letters, digits and spaces; everything else separates words.
+    text = text.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    if (!text) continue;
+    out.push({ col, text, prefix: prefix && [...text].length >= 3, quoted: m[2] !== undefined });
+  }
+  return out;
+}
+
+/** FTS5 expression: every term quoted (FTS syntax stays inert); "all" ANDs them, "any" ORs them
+ *  and drops unquoted stopwords. `bodyOnly` keeps only terms without a column (for pages_fts). */
+export function ftsExpr(ts: Term[], mode: "all" | "any", bodyOnly = false): string {
+  const parts: string[] = [];
+  for (const t of ts) {
+    if (bodyOnly && t.col) continue;
+    if (mode === "any" && !t.quoted && !t.text.includes(" ") && STOP.has(t.text.toLowerCase())) continue;
+    const s = `"${t.text}"${t.prefix ? "*" : ""}`;
+    parts.push(t.col ? `${t.col} : ${s}` : s);
+  }
+  return parts.join(mode === "any" ? " OR " : " ");
+}
+
 /**
  * Turn free-form user input into a safe FTS5 query: every term is quoted (so FTS syntax
  * characters are inert), terms are ANDed, a trailing * keeps prefix search (on terms of 3+
  * characters: "a*" would expand to most of the index on every request), "quoted phrases"
  * stay phrases, and `title:` / `author:` / `abstract:` restrict a term to one column.
  */
-export function toFtsQuery(q: string): string {
-  const parts: string[] = [];
-  const re = /(?:(title|author|authors|abstract):)?(?:"([^"]*)"|(\S+))/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(q)) && parts.length < 16) {
-    const col = m[1] ? (m[1].toLowerCase().startsWith("author") ? "authors" : m[1].toLowerCase()) : null;
-    let term = (m[2] ?? m[3] ?? "").trim();
-    const prefix = m[2] === undefined && term.endsWith("*");
-    // Keep letters, digits and spaces; everything else separates words.
-    term = term.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-    if (!term) continue;
-    const quoted = `"${term}"${prefix && [...term].length >= 3 ? "*" : ""}`;
-    parts.push(col ? `${col} : ${quoted}` : quoted);
-  }
-  return parts.join(" ");
-}
+export const toFtsQuery = (q: string): string => ftsExpr(queryTerms(q), "all");
 
 export async function search(
   env: Env,

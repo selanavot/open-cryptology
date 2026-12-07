@@ -1,0 +1,126 @@
+// Relevance order (worker/src/rank.ts): metadata all-terms, metadata any-term and paper text,
+// fused; partial matches flagged; each hit's best PDF page. Run: npm --prefix worker test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
+import { ftsExpr, queryTerms, toFtsQuery } from "../src/db";
+import { pageRowid } from "../src/fulltext";
+import { fuse } from "../src/rank";
+
+interface P {
+  id: string;
+  title: string;
+  abstract: string;
+  authors?: string[];
+  pages?: string[];
+}
+
+async function setup(papers: P[], withText = true) {
+  const text = withText ? new FakeD1(TEXT_SCHEMA) : null;
+  const t = await testWorker(text ? { TEXT: text as unknown as D1Database } : { TEXT: undefined });
+  for (const p of papers) {
+    const [y, n] = p.id.split("/").map(Number);
+    const authors = p.authors ?? ["Ada Lovelace"];
+    t.d1.run(
+      "INSERT INTO papers (id, year, num, title, authors, abstract, license_code, pdf_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'CC BY', ?7)",
+      p.id, y, n, p.title, JSON.stringify(authors), p.abstract, `pdf/${p.id}.pdf`,
+    );
+    if (text && p.pages) {
+      p.pages.forEach((body, i) => text.run("INSERT INTO pages_fts (rowid, body) VALUES (?1, ?2)", pageRowid(y, n, i + 1), body));
+      text.run(
+        "INSERT INTO paper_fts (rowid, title, authors, abstract, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+        pageRowid(y, n, 0), p.title, authors.join(", "), p.abstract, p.pages.join("\n\n"),
+      );
+    }
+  }
+  t.d1.run("INSERT INTO papers_fts(papers_fts) VALUES('rebuild')");
+  return t;
+}
+
+const PAPERS: P[] = [
+  {
+    id: "2016/505",
+    title: "MASCOT: Faster Malicious Arithmetic Secure Computation with Oblivious Transfer",
+    abstract: "We use oblivious transfer to generate SPDZ triples.",
+    pages: ["Introduction.", "Our protocol MASCOT.", "Some text."],
+  },
+  {
+    id: "2019/114",
+    title: "Threshold signatures from oracles",
+    abstract: "A threshold protocol.",
+    pages: ["Threshold ECDSA.", "Background.", "A selective failure attack on MASCOT lets the adversary learn bits of the key."],
+  },
+  {
+    id: "2024/1534",
+    title: "Lattice-based encryption",
+    abstract: "An encryption scheme.",
+    pages: ["We prove enhanced CPA security.", "The key is not leaked by a selective failure."],
+  },
+];
+
+const api = async (t: Awaited<ReturnType<typeof setup>>, q: string, extra = "") =>
+  JSON.parse(await t.text("/api/search?q=" + encodeURIComponent(q) + extra));
+
+test("query terms: all-terms query unchanged; any-term query drops unquoted stopwords", () => {
+  const ts = queryTerms('"zero knowledge" lattic* author:boneh the of "the"');
+  assert.equal(toFtsQuery('"zero knowledge" lattic* author:boneh the of "the"'), '"zero knowledge" "lattic"* authors : "boneh" "the" "of" "the"');
+  assert.equal(ftsExpr(ts, "any"), '"zero knowledge" OR "lattic"* OR authors : "boneh" OR "the"');
+  assert.equal(ftsExpr(ts, "any", true), '"zero knowledge" OR "lattic"* OR "the"');
+  assert.equal(toFtsQuery("zero-test a* x:y"), '"zero test" "a" "x y"');
+});
+
+test("fusion: weighted reciprocal ranks, capped", () => {
+  assert.deepEqual(fuse([["a", "b"], ["b", "c"], ["c", "b"]], [3, 1, 1]), ["b", "a", "c"]);
+  assert.deepEqual(fuse([["a"], ["b"]], [1, 1], 20, 1).length, 1);
+});
+
+test("relevance: the all-terms paper first, then papers found in their text, with the best page", async () => {
+  const t = await setup(PAPERS);
+  const r = await api(t, "selective failure MASCOT");
+  const ids = r.results.map((h: { id: string }) => h.id);
+  // 2019/114 has every word on one page; 2016/505 has MASCOT in its title; 2024/1534 some words.
+  assert.deepEqual(new Set(ids), new Set(["2016/505", "2019/114", "2024/1534"]));
+  assert.equal(r.total, 3);
+  assert.equal(r.total_all_terms, 0);
+  const h = r.results.find((x: { id: string }) => x.id === "2019/114");
+  assert.equal(h.match, "all");
+  assert.deepEqual([h.best_page.page, h.best_page.pdf_url], [3, "https://opencryptology.test/2019/114.pdf#page=3"]);
+  assert.match(h.best_page.snippet, /selective failure attack/);
+  assert.equal(r.results.find((x: { id: string }) => x.id === "2024/1534").match, "some");
+
+  // A title still ranks first, as before.
+  const nav = await api(t, "MASCOT oblivious transfer");
+  assert.equal(nav.results[0].id, "2016/505");
+  assert.equal(nav.results[0].match, "all");
+  assert.equal(nav.total_all_terms, 1);
+
+  // sort=new keeps the all-terms filter, newest first, and no ranked fields.
+  const nw = await api(t, "selective failure", "&sort=new");
+  assert.equal(nw.total, 0);
+  const nw2 = await api(t, "threshold", "&sort=new");
+  assert.deepEqual(nw2.results.map((x: { id: string }) => x.id), ["2019/114"]);
+  assert.equal(nw2.results[0].match, undefined);
+});
+
+test("the search page links a text match to its PDF page", async () => {
+  const t = await setup(PAPERS);
+  const page = await t.text("/search?q=" + encodeURIComponent('"enhanced CPA"'));
+  assert.match(page, /1 ePrint paper sorted by relevance/);
+  assert.match(page, /href="\/2024\/1534\.pdf#page=1">p\. 1<\/a>/);
+  assert.match(page, /<mark>enhanced<\/mark> <mark>CPA<\/mark>|<mark>enhanced CPA<\/mark>/);
+});
+
+test("without the text database, relevance still ranks on metadata, partial matches included", async () => {
+  const t = await setup(PAPERS, false);
+  const r = await api(t, "threshold encryption");
+  assert.deepEqual(new Set(r.results.map((h: { id: string }) => h.id)), new Set(["2019/114", "2024/1534"]));
+  assert.ok(r.results.every((h: { match: string; best_page: unknown }) => h.match === "some" && h.best_page === null));
+  // a TEXT database without paper_fts (schema not applied yet) is no error either
+  const text = new FakeD1(TEXT_SCHEMA);
+  text.run("DROP TABLE paper_fts");
+  const t2 = await testWorker({ TEXT: text as unknown as D1Database });
+  t2.d1.run("INSERT INTO papers (id, year, num, title, authors, abstract) VALUES ('2020/001', 2020, 1, 'Threshold', '[]', '')");
+  t2.d1.run("INSERT INTO papers_fts(papers_fts) VALUES('rebuild')");
+  const r2 = JSON.parse(await t2.text("/api/search?q=threshold"));
+  assert.deepEqual(r2.results.map((h: { id: string }) => h.id), ["2020/001"]);
+});
