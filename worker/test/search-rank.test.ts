@@ -87,6 +87,11 @@ test("any-term queries leave out words most documents hold, keeping the rarest i
   assert.equal(any("secure protocols"), '"protocols"'); // all common: the rarest stays
   assert.equal(any('"security" protocol* title:prove secure'), '"security" OR "protocol"* OR title : "prove"');
   assert.equal(ftsExpr(queryTerms("secure protocols"), "all", false, common), '"secure" "protocols"'); // "all" keeps every term
+  // best pages also leave out hyphenated words of common parts; quoted phrases stay
+  assert.equal(any("secure-protocol for Bellare", true), '"Bellare"');
+  assert.equal(any("secure-protocol for Bellare"), '"secure protocol" OR "Bellare"');
+  assert.equal(any('"secure protocol" secure-graph', true), '"secure protocol" OR "secure graph"');
+  assert.equal(any("secure-prove protocol", true), '"secure prove"'); // all common: the rarest (by its rarest part) stays
 });
 
 test("fusion: weighted reciprocal ranks, capped", () => {

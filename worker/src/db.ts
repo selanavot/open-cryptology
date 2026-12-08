@@ -261,8 +261,18 @@ export function ftsExpr(ts: Term[], mode: "all" | "any", bodyOnly = false, commo
     (t) => !(bodyOnly && t.col) && !(mode === "any" && !t.quoted && !t.text.includes(" ") && STOP.has(t.text.toLowerCase())),
   );
   if (mode === "any" && common) {
-    const rank = (t: Term): number | undefined =>
-      t.quoted || t.prefix || t.col || t.text.includes(" ") ? undefined : common.get(porter(t.text.toLowerCase()));
+    // A word's place in `common` (higher = rarer). For best-page lookups (bodyOnly) also a
+    // hyphenated word such as "public-key" whose parts are all common: bm25 scans the whole index
+    // for each phrase's frequency, ~10 ms a paper for "public key", and such a phrase hardly picks
+    // a page. Phrases the user quoted always stay.
+    const stem = (w: string): number | undefined => common.get(porter(w.toLowerCase()));
+    const rank = (t: Term): number | undefined => {
+      if (t.quoted || t.prefix || t.col) return undefined;
+      if (!t.text.includes(" ")) return stem(t.text);
+      if (!bodyOnly) return undefined;
+      const rs = t.text.split(" ").map(stem);
+      return rs.every((r) => r !== undefined) ? Math.max(...(rs as number[])) : undefined;
+    };
     const rare = keep.filter((t) => rank(t) === undefined);
     if (rare.length || !keep.length) keep = rare;
     else keep = [keep.reduce((a, b) => ((rank(b) ?? 0) > (rank(a) ?? 0) ? b : a))];
