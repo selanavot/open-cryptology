@@ -1,12 +1,15 @@
-// Relevance order for /search and /api/search: three ranked lists fused with reciprocal rank
-// fusion (RRF), then each result's best PDF page. Measured on an eval set (38 queries from a
-// literature review, 100 from random body paragraphs) before it was built:
+// Relevance order for /search and /api/search: ranked lists fused with reciprocal rank fusion
+// (RRF), then each result's best PDF page. Measured on an eval set (45 queries from a literature
+// review, 100 from random body paragraphs):
 //   - papers matching all terms in title/authors/abstract (the main DB's papers_fts), weight 3, so
 //     navigational queries (a title, an author, a scheme's name) keep their first place;
 //   - papers matching any term there, weight 1;
-//   - papers matching any term in title/authors/abstract/text (the TEXT DB's paper_fts), weight 1.
-// Without the TEXT database (or before paper_fts is filled) the first two lists still rank.
-import { ftsExpr, queryTerms, type Env, type ListItem, type SearchHit } from "./db";
+//   - papers matching any term in title/authors/abstract/text (the TEXT DB's paper_fts), weight 1;
+//   - for a one-word name (coinedExpr), papers with it in their title, oldest first, weight 3: the
+//     paper that named Kyber or PLONK has the name in its title like a hundred later ones, but first.
+// Without the TEXT database (or before paper_fts is filled) the other lists still rank.
+import { ftsExpr, queryTerms, type Env, type ListItem, type SearchHit, type Term } from "./db";
+import { porter } from "./stem";
 import { HL_CLOSE, HL_OPEN } from "./html";
 import { COMMON_META, COMMON_PAPER, FREQUENT_PAPER } from "./common";
 import { decodeRowid, pageRowid } from "./fulltext";
@@ -14,7 +17,16 @@ import { decodeRowid, pageRowid } from "./fulltext";
 const LIST = 100; // results taken from each list
 export const RANKED_MAX = 200; // results of the fused list
 const RRF_K = 20;
-const WEIGHTS = [3, 1, 1];
+const WEIGHTS = [3, 1, 1, 3];
+
+/** A one-word query that names something (the word is in under 10% of papers: "Kyber", not
+ *  "lattice"): an expression for papers with it in their title, or "". */
+export function coinedExpr(ts: Term[]): string {
+  if (ts.length !== 1 || ts[0].col || ts[0].quoted) return "";
+  const t = ts[0];
+  if (t.text.toLowerCase().split(" ").some((w) => FREQUENT_PAPER.has(porter(w)))) return "";
+  return `title : "${t.text}"${t.prefix ? "*" : ""}`;
+}
 
 /** Reciprocal rank fusion: score(d) = sum over lists of weight / (k + rank), rank from 1. */
 export function fuse(lists: string[][], weights: number[], k = RRF_K, max = RANKED_MAX): string[] {
@@ -165,11 +177,19 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const textExpr = ftsExpr(ts, "any", false, COMMON_PAPER);
   const pageExpr = ftsExpr(ts, "any", true, COMMON_PAPER);
   const pickExpr = ftsExpr(ts, "any", true, FREQUENT_PAPER);
+  const coined = coinedExpr(ts);
+  const twoLists = !!anyExpr && anyExpr !== allExpr;
   const [metaRes, text] = await Promise.all([
     env.DB.batch([
       env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(allExpr),
       metaList(env, allExpr),
-      ...(anyExpr && anyExpr !== allExpr ? [metaList(env, anyExpr)] : []),
+      ...(twoLists ? [metaList(env, anyExpr)] : []),
+      ...(coined
+        ? [env.DB.prepare(
+            `SELECT p.id FROM papers_fts CROSS JOIN papers p ON p.rowid = papers_fts.rowid
+              WHERE papers_fts MATCH ?1 ORDER BY p.year, p.num LIMIT 20`,
+          ).bind(coined)]
+        : []),
     ]),
     textList(env, textExpr),
   ]);
@@ -180,9 +200,10 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const ids = (i: number) => ((metaRes[i]?.results ?? []) as { id: string }[]).map((r) => r.id);
   const allIds = ids(1);
   // one-word queries: the any-term list is the all-terms list, and counts again in the fusion
-  const anyIds = metaRes[2] ? ids(2) : anyExpr ? allIds : [];
+  const anyIds = twoLists ? ids(2) : anyExpr ? allIds : [];
+  const coinedIds = coined ? ids(twoLists ? 3 : 2) : [];
   const metaAll = new Set(allIds);
-  const ranked = fuse([allIds, anyIds, textIds], WEIGHTS);
+  const ranked = fuse([allIds, anyIds, textIds, coinedIds], WEIGHTS);
   const slice = ranked.slice((page - 1) * perPage, page * perPage);
 
   // Round two: the page's rows with highlights (every query word, common ones too), and the best
