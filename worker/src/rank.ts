@@ -186,11 +186,10 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const slice = ranked.slice((page - 1) * perPage, page * perPage);
 
   // Round two: the page's rows with highlights (every query word, common ones too), and the best
-  // pages of those with text.
-  const textSet = new Set(textIds);
+  // page of each (all papers with a PDF have text; for the others the lookup finds nothing).
   const [[metaSlice, rowsMs], [details, pagesMs]] = await Promise.all([
     timed(slice.length ? env.DB.batch(sliceRows(env, slice, ftsExpr(ts, "any") || allExpr)) : Promise.resolve([] as D1Result[])),
-    timed(textDetails(env, slice.filter((id) => textSet.has(id)), allExpr, pageExpr, pickExpr)),
+    timed(textDetails(env, slice, allExpr, pageExpr, pickExpr)),
   ]);
   const hl = new Map(((metaSlice[1]?.results ?? []) as Pick<SearchHit, "id" | "title_hl" | "authors_hl" | "snip">[]).map((r) => [r.id, r]));
   const rows = new Map<string, SearchHit>();
