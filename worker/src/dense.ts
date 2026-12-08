@@ -31,17 +31,21 @@ async function embed(env: Env, texts: string[]): Promise<number[][]> {
 }
 
 /** Paper ids nearest the query, best first; [] for short queries, without the bindings, or on
- *  any failure or delay (search must not depend on it). */
-export async function denseList(env: Env, q: string, ts: Term[]): Promise<string[]> {
+ *  any failure or delay (search must not depend on it). `parts` gets the ms of each step. */
+export async function denseList(env: Env, q: string, ts: Term[], parts: { ran?: boolean; ai?: number; vec?: number } = {}): Promise<string[]> {
   if (!env.AI || !env.VECTORIZE || contentTerms(ts) < DENSE_MIN_TERMS) return [];
   const text = denseQueryText(q);
   if (!text) return [];
   let timer: ReturnType<typeof setTimeout> | null = null;
+  parts.ran = true;
   try {
     const run = (async () => {
+      const t0 = Date.now();
       const [v] = await embed(env, [QUERY_PREFIX + text]);
+      parts.ai = Date.now() - t0;
       if (!v) return [];
       const r = await env.VECTORIZE!.query(v, { topK: TOP_K });
+      parts.vec = Date.now() - t0 - parts.ai;
       return r.matches.map((m) => m.id);
     })();
     const late = new Promise<string[]>((res) => (timer = setTimeout(() => res([]), DENSE_TIMEOUT_MS)));

@@ -310,6 +310,8 @@ test("dense list: a longer query brings in a paper no word list has; short queri
   assert.deepEqual(d.calls.ai, [["Represent this sentence for searching relevant passages: " + q]]);
   await api(t, "threshold oracles");
   assert.equal(d.calls.ai.length, 1);
+  const res = await t.fetch("/api/search?q=" + encodeURIComponent(q + " again"));
+  assert.match(res.headers.get("server-timing") ?? "", /dense;dur=\d+;desc="ai \d+ vec \d+"/);
 });
 
 test("dense list: a failing or slow model leaves the word lists' ranking", async () => {
