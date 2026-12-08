@@ -60,6 +60,7 @@ async function bench() {
   for (const ep of ENDPOINTS) {
     const ttfb = [], app = [], lists = [], details = [], rows = [], pages = [];
     let errors = 0;
+    const codes = {}; // status (or "fetch") of each failure
     for (let r = 0; r < rounds; r++) {
       for (const q of ep.qs) {
         const t0 = performance.now();
@@ -67,7 +68,7 @@ async function bench() {
           const res = await fetch(base + ep.url(q), { headers: { "user-agent": "open-cryptology-bench/1.0" } });
           const t1 = performance.now();
           await res.arrayBuffer();
-          if (!res.ok) errors++;
+          if (!res.ok) (errors++, (codes[res.status] = (codes[res.status] ?? 0) + 1));
           ttfb.push(Math.round(t1 - t0));
           const st = res.headers.get("server-timing") ?? "";
           const dur = (name) => /** @type {RegExpExecArray | null} */ (new RegExp(`${name};dur=(\\d+)`).exec(st));
@@ -77,12 +78,13 @@ async function bench() {
           }
         } catch {
           errors++;
+          codes.fetch = (codes.fetch ?? 0) + 1;
         }
       }
     }
     out.endpoints[ep.name] = {
       n: ttfb.length,
-      errors,
+      errors: errors ? `${errors} ${JSON.stringify(codes)}` : 0,
       ttfb_p50: quantile(ttfb, 0.5),
       ttfb_p95: quantile(ttfb, 0.95),
       app_p50: quantile(app, 0.5),
