@@ -4,7 +4,7 @@ import { handleModeration, isModerationPath } from "./moderation";
 import { notifyReview } from "./quarantine";
 import { contactPage, handleContact } from "./contact";
 import { checkHarvestStaleness } from "./staleness";
-import { canonicalId, type Env } from "./db";
+import { canonicalId, nearestReplica, type Env } from "./db";
 import { html } from "./html";
 import { messagePage } from "./layout";
 import { apiPaper, handleUpload, paperPage, servePdf } from "./paper";
@@ -73,16 +73,21 @@ export function bodyTooLarge(req: Request, path: string): Response | null {
 // https for a year, and never guess a content type.
 const HSTS = "max-age=31536000";
 
-export function withBaseHeaders(res: Response, https: boolean): Response {
-  if (!https) return res;
+export function withBaseHeaders(res: Response, https: boolean, ms?: number): Response {
+  const set: Array<[string, string]> = [];
+  // Time spent in the Worker, so a client can tell it from the network (scripts/search-bench.mjs).
+  if (ms !== undefined) set.push(["server-timing", `app;dur=${ms}`]);
+  if (https) set.push(["strict-transport-security", HSTS]);
+  if (!set.length) return res;
   let out = res;
   try {
-    out.headers.set("strict-transport-security", HSTS);
+    for (const [k, v] of set) out.headers.set(k, v);
   } catch {
     // Immutable headers (Response.redirect, cached responses): copy, then set.
     out = new Response(res.body, res);
-    out.headers.set("strict-transport-security", HSTS);
+    for (const [k, v] of set) out.headers.set(k, v);
   }
+  if (!https) return out;
   if (!out.headers.has("x-content-type-options")) out.headers.set("x-content-type-options", "nosniff");
   return out;
 }
@@ -122,7 +127,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (suffix.startsWith("/versions")) return redirect(url, `/${id}#versions`, 302);
     if (suffix === ".md") {
       if (path !== `/${id}.md`) return redirect(url, `/${id}.md`);
-      return serveText(env, url, year, num);
+      return serveText(nearestReplica(env), url, year, num);
     }
     if (suffix.startsWith("/text")) return redirect(url, `/${id}.md`, 302);
     if (suffix === ".pdf") {
@@ -189,13 +194,13 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     case "/":
       return homePage(env, url);
     case "/search":
-      return searchPage(env, url);
+      return searchPage(isGet ? nearestReplica(env) : env, url);
     case "/eprint":
       return eprintPage(env, url);
     case "/api/search":
-      return apiSearch(env, url);
+      return apiSearch(isGet ? nearestReplica(env) : env, url);
     case "/api/fulltext":
-      return apiFulltext(env, url, url.searchParams.get("q") ?? "", true);
+      return apiFulltext(isGet ? nearestReplica(env) : env, url, url.searchParams.get("q") ?? "", true);
     case "/missing":
       return missingPage(env, url);
     case "/popular":
@@ -261,10 +266,11 @@ export default {
     const https = u.protocol === "https:" && !local;
     try {
       const res = bodyTooLarge(req, u.pathname) ?? (await route(req, env, ctx));
-      const line = logRequest(env, req, u, res.status, Date.now() - t0, res);
+      const ms = Date.now() - t0;
+      const line = logRequest(env, req, u, res.status, ms, res);
       ctx.waitUntil(recordPaperRead(env, line).catch((e) => console.error("paper read", e instanceof Error ? e.message : String(e))));
-      if (req.method === "HEAD" && res.body) return withBaseHeaders(new Response(null, res), https);
-      return withBaseHeaders(res, https);
+      if (req.method === "HEAD" && res.body) return withBaseHeaders(new Response(null, res), https, ms);
+      return withBaseHeaders(res, https, ms);
     } catch (e) {
       console.error("unhandled", req.method, req.url, e instanceof Error ? e.stack : String(e));
       logRequest(env, req, u, 500, Date.now() - t0);
