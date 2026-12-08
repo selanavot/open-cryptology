@@ -19,7 +19,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
   const i = args.indexOf(`--${name}`);
-  return i >= 0 ? args[i + 1] : dflt;
+  // a flag with no value ("--traffic" last, or followed by another flag) takes the default
+  return i >= 0 && args[i + 1] !== undefined && !args[i + 1].startsWith("--") ? args[i + 1] : dflt;
 };
 
 // Ordinary queries of each shape: a scheme name, topic words, a long natural-language query, an
