@@ -293,7 +293,11 @@ function fakeDense(near: string[], opts: { fail?: boolean; slowMs?: number } = {
 }
 
 test("title phrase: a title typed in full or in part, alone or with author names, comes first", async () => {
-  assert.equal(titleExpr(queryTerms('Piranha: A GPU "Platform" author:x')), 'title : "Piranha A GPU Platform"');
+  assert.equal(titleExpr(queryTerms('Piranha: A GPU "Platform" author:x')), 'title : ("Piranha A GPU Platform")');
+  assert.equal(
+    titleExpr(queryTerms("An ID Based Key Agreement Scheme Xie Li")),
+    'title : ("An ID Based Key Agreement Scheme Xie Li" OR "An ID Based Key Agreement Scheme Xie" OR "An ID Based Key Agreement Scheme" OR "An ID Based Key Agreement" OR "An ID Based Key")',
+  );
   assert.equal(titleExpr(queryTerms("lattic* MASCOT")), "");
   const t = await setup(PAPERS);
   for (const q of ["MASCOT: Faster Malicious Arithmetic Secure Computation with Oblivious Transfer Keller", "faster malicious arithmetic secure computation"]) {
