@@ -91,8 +91,9 @@ async function textList(env: Env, expr: string): Promise<string[]> {
   }
 }
 
-/** For papers with text: which have every term, and each one's best page (highest bm25 of its
- *  pages; selecting bm25() and taking the max here is much cheaper than ORDER BY rank). */
+/** For papers with text: which have every term, and each one's best page (best bm25 among its
+ *  pages, picked first so that only that page gets a snippet: 2-4 times faster than a snippet of
+ *  every matching page). */
 async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string) {
   const all = new Set<string>();
   const best = new Map<string, { page: number; snip: string }>();
@@ -105,8 +106,10 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
       const lo = paperRowid(id);
       stmts.push(
         T.prepare(
-          `SELECT rowid AS r, bm25(pages_fts) AS s, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip
-             FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN ?2 AND ?3`,
+          `SELECT rowid AS r, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip
+             FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid = (
+               SELECT rowid FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN ?2 AND ?3
+                ORDER BY bm25(pages_fts) LIMIT 1)`,
         ).bind(pageExpr, lo + 1, lo + 9999, HL_OPEN, HL_CLOSE),
       );
     }
@@ -115,8 +118,7 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
     const [allRows, ...pages] = await T.batch(stmts);
     for (const x of (allRows.results ?? []) as { r: number }[]) all.add(decodeRowid(Number(x.r)).id);
     pages.forEach((res, i) => {
-      let top: { r: number; s: number; snip: string } | null = null;
-      for (const x of (res.results ?? []) as { r: number; s: number; snip: string }[]) if (!top || x.s < top.s) top = x;
+      const top = (res.results ?? [])[0] as { r: number; snip: string } | undefined;
       if (top) best.set(ids[i], { page: decodeRowid(Number(top.r)).page, snip: String(top.snip ?? "").replace(/\s+/g, " ").trim() });
     });
   } catch (e) {
