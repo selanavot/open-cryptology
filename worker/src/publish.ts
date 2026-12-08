@@ -8,6 +8,7 @@
 import { randomId } from "./auth";
 import { STALE_AFTER_UPLOAD, type Env } from "./db";
 import { paperVersionEvent } from "./events";
+import { queueText } from "./textjob";
 
 const TRIES = 5;
 const stampOf = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
@@ -65,6 +66,7 @@ export async function publishUpload(
         ).bind(key, f.sha, f.size, at, f.paperId),
         ...(f.also?.(p) ?? []),
       ]);
+      await queueText(env, f.paperId); // its text, from the new PDF (textjob.ts)
       return p;
     } catch (e) {
       if (!/UNIQUE/i.test(String(e))) {

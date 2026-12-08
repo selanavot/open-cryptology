@@ -1,7 +1,8 @@
 -- Paper text database (binding TEXT, D1 database "open-cryptology-text-2"): the text of each paper's
 -- default PDF, one row per PDF page, for full-text search and the .txt/.md text of a paper.
 -- Kept apart from db/schema.sql's database because a D1 database runs one query at a time: a slow
--- full-text query must never hold up the site. Written only by pipeline/extract_text.py.
+-- full-text query must never hold up the site. Written by pipeline/extract_text.py (the scheduled
+-- job) and, as soon as a PDF changes, by the open-cryptology-text Worker running the same code.
 -- Apply by hand (wrangler d1 execute TEXT --remote --file ../db/text-schema.sql); every statement is
 -- idempotent. scripts/deploy.sh doesn't watch this file.
 

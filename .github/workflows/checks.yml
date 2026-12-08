@@ -17,7 +17,7 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: worker
@@ -35,6 +35,8 @@ jobs:
         run: npm test
       - name: Build the Worker (wrangler deploy --dry-run)
         run: npx --no-install wrangler deploy --dry-run --outdir "$RUNNER_TEMP/site"
+      - name: Build the text Worker and its container image (Docker)
+        run: npx --no-install wrangler deploy --dry-run -c wrangler.text.jsonc --outdir "$RUNNER_TEMP/text"
       - name: Pipeline scripts compile
         working-directory: pipeline
         run: python3 -m py_compile *.py

@@ -55,6 +55,8 @@ export interface Env {
   ORCID_BASE?: string;
   /** Analytics Engine: one data point per request (reqlog.ts), queried by scripts/traffic.mjs. */
   TRAFFIC?: AnalyticsEngineDataset;
+  /** Papers whose text to make again (textjob.ts): consumed by the open-cryptology-text Worker. */
+  TEXT_QUEUE?: Queue<{ paper: string }>;
 }
 
 export interface Paper {
