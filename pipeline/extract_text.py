@@ -11,7 +11,8 @@ Machine-generated text, for search; the PDF stays the source of truth.
      default reading order (not -layout, which interleaves two-column pages), with their boxes and
      PDF page numbers. From the boxes: running headers, footers and page numbers are dropped,
      raised/lowered text is marked ^{..}/_{..}, small caps ("S ECURITY") and words split at a line
-     end are joined (compounds such as "zero-knowledge" keep their hyphen). A page without a readable
+     end are joined (compounds such as "zero-knowledge" keep their hyphen); in old PDFs whose fonts
+     drop a ligature or a letter ("coecient", "se urity"), the words are repaired. A page without a readable
      text layer (a scan, a font without a Unicode map) is read by tesseract instead, when that reads
      clearly better. Pages are NFKC-normalized;
   3. replaces the paper's pages in pages_fts (one row per non-empty PDF page, rowid encodes paper
@@ -255,7 +256,7 @@ def dehyphenate(lines, vocab, compounds):
 
 def text_layer(pdf_path):
     """PDF -> list of page texts (index 0 = page 1), from pdftotext's word boxes: running headers, footers and
-    page numbers dropped, sub/superscripts marked, small caps and line-end hyphens repaired."""
+    page numbers dropped, sub/superscripts marked, small caps, line-end hyphens and dropped glyphs repaired."""
     pages = read_tsv(pdf_path)
     drop = furniture(pages)
     rendered = [[[render_line(ln) for ln in block if ln and id(ln) not in drop] for block in blocks]
@@ -278,10 +279,11 @@ def text_layer(pdf_path):
         # with "" marking block ends
         flat = [ln for block in blocks if block for ln in block + [""]]
         texts.append(normalize(re.sub(r"\n{3,}", "\n\n", "\n".join(dehyphenate(flat, vocab, compounds)))))
-    return texts
+    return glyph_repair(texts)
 
 
-DICTIONARY_PATH = "/usr/share/dict/words"  # apt-get install wamerican; macOS has it
+# English word list: Debian/Ubuntu's wamerican (apt-get install wamerican); macOS has a bigger one
+DICTIONARY_PATH = os.environ.get("WORDS_FILE", "/usr/share/dict/words")
 _dictionary = None
 
 
@@ -296,18 +298,86 @@ def dictionary():
     return _dictionary
 
 
+def is_word(w):
+    """w (lowercase) is an English word, or one with a plural, -ed, -ing or -ly ending."""
+    d = dictionary()
+    return (w in d or (w[-1:] == "s" and (w[:-1] in d or w[-2:] == "es" and w[:-2] in d))
+            or (w.endswith("ed") and (w[:-2] in d or w[:-1] in d))
+            or (w.endswith("ing") and (w[:-3] in d or w[:-3] + "e" in d)) or (w.endswith("ly") and w[:-2] in d))
+
+
 def known_words(text):
     """(English dictionary words, words) among the page's words of 3+ letters: a text layer in a broken font
     encoding scores ~0, real text 0.5-1."""
-    d = dictionary()
-
-    def known(w):
-        return (w in d or (w[-1] == "s" and (w[:-1] in d or w[-2:] == "es" and w[:-2] in d))
-                or (w.endswith("ed") and (w[:-2] in d or w[:-1] in d))
-                or (w.endswith("ing") and (w[:-3] in d or w[:-3] + "e" in d)) or (w.endswith("ly") and w[:-2] in d))
-
     toks = [w.lower() for w in re.findall(r"[^\W\d_]{3,}", text)]
-    return sum(known(w) for w in toks), len(toks)
+    return sum(is_word(w) for w in toks), len(toks)
+
+
+LIGATURES = ("ffi", "ffl", "fi", "ff", "fl")
+LOWER_WORD = re.compile(r"(?<![^\W\d_])[a-z]{2,}(?![^\W\d_])")
+WORD_PAIR = re.compile(r"(?<![^\W\d_])(?=([A-Za-z]+)[ \n]([a-z]+)(?![^\W\d_]))")  # overlapping pairs
+
+
+def _insertions(frag, inserts, min_len=5):
+    """The first English word made by putting one of inserts somewhere in frag, or None."""
+    for i in range(len(frag) + 1):
+        for x in inserts:
+            w = frag[:i] + x + frag[i:]
+            if len(w) >= min_len and is_word(w):
+                return w
+    return None
+
+
+def _apply(texts, fixes):
+    """Replace whole words (and "a b" pairs) by their repaired forms, keeping a leading capital."""
+    if not fixes:
+        return texts
+    alts = (re.escape(k).replace(r"\ ", r"[ \n]") for k in sorted(fixes, key=len, reverse=True))
+    pat = re.compile(r"(?<![^\W\d_])(" + "|".join(alts) + r")(?![^\W\d_])", re.I)
+
+    def sub(m):
+        k = m.group(1).replace("\n", " ")
+        w = fixes.get(k) or fixes.get(k.lower())
+        if w is None:
+            return k
+        return w[0].upper() + w[1:] if k[0].isupper() else w
+
+    return [pat.sub(sub, t) for t in texts]
+
+
+def glyph_repair(texts):
+    """Some old PDFs' fonts have no Unicode map for a few glyphs, so pdftotext drops them: ligatures
+    ("nal", "coecient", "denition") or a letter ("se urity", "proto ols"). Detected per paper: many words
+    that one insertion turns into English words, and next to no intact ones. Then those words are repaired."""
+    if not dictionary():
+        return texts
+    # a dropped letter: one letter repairs far more words (and "a b" pairs) than any other
+    words = collections.Counter(m.group(0) for t in texts for m in LOWER_WORD.finditer(t))
+    unknown = {w: n for w, n in words.items() if not is_word(w)}
+    total = sum(words.values())
+    if total and sum(unknown.values()) > 0.06 * total:
+        pairs = collections.Counter((m.group(1), m.group(2)) for t in texts for m in WORD_PAIR.finditer(t))
+        # detected on words split where the letter was ("se urity"): sharp; repairs also single words ("hannel")
+        score, split = collections.Counter(), collections.defaultdict(dict)
+        for x in "abcdefghijklmnopqrstuvwxyz":
+            for (a, b), n in pairs.items():
+                halves_ok = not is_word(a.lower()) or b in unknown or (len(b) == 1 and b not in "ai")
+                if halves_ok and len(a + b) >= 3 and is_word((a + x + b).lower()):
+                    split[x][f"{a} {b}"] = (a + x + b).lower()
+                    score[x] += n
+        best = score.most_common(2)
+        if best and best[0][1] >= 30 and best[0][1] >= 4 * (best[1][1] if len(best) > 1 else 0):
+            x = best[0][0]
+            fixes = {w: r for w in unknown if len(w) >= 3 and (r := _insertions(w, (x,)))}
+            texts = _apply(texts, {**fixes, **split[x]})
+            words = collections.Counter(m.group(0) for t in texts for m in LOWER_WORD.finditer(t))
+    # dropped ligatures: many words need fi/ff/fl and almost none have one
+    fixes = {w: r for w, n in words.items() if len(w) >= 3 and not is_word(w) and (r := _insertions(w, LIGATURES))}
+    broken = sum(words[w] for w in fixes)
+    intact = sum(n for w, n in words.items() if any(x in w for x in ("fi", "ff", "fl")))
+    if broken >= 20 and intact * 10 <= broken:
+        texts = _apply(texts, fixes)
+    return texts
 
 
 def ocr_page(pdf_path, page):
