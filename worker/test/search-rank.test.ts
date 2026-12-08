@@ -247,3 +247,25 @@ test("best-page lookups split hyphenated phrases with stopwords", () => {
   assert.equal(ftsExpr(ts, "any", true), '"fly" OR "multikey" OR "proof" OR "stake" OR "out of band" OR "public key"');
   assert.equal(ftsExpr(ts, "all"), '"On the fly" "multikey" "proof of stake" "out of band" "public key"');
 });
+
+test("the search page's results come from the colo cache on a repeat", async () => {
+  const t = await setup(PAPERS);
+  const g = globalThis as unknown as { caches: { default: unknown } };
+  const before = g.caches.default;
+  const store = new Map<string, Response>();
+  g.caches.default = {
+    match: async (r: Request) => store.get(r.url)?.clone(),
+    put: async (r: Request, res: Response) => void store.set(r.url, res),
+  };
+  try {
+    const first = await t.text("/search?q=MASCOT");
+    const again = await t.fetch("/search?q=MASCOT");
+    assert.match(again.headers.get("server-timing") ?? "", /^cache;desc=hit/);
+    assert.match(await again.text(), /Faster Malicious Arithmetic/);
+    assert.match(first, /Faster Malicious Arithmetic/);
+    await t.text("/search?q=sort:new");
+    assert.equal(store.size, 1);
+  } finally {
+    g.caches.default = before;
+  }
+});

@@ -209,13 +209,34 @@ export async function runSearch(env: Env, sp: SearchParams) {
   }
 }
 
+/** runSearch for the /search page through the colo's cache (10 minutes): the page itself shows
+ *  who is signed in, but its results don't depend on it. Errors aren't kept. */
+async function cachedSearch(env: Env, sp: SearchParams, url: URL): Promise<Awaited<ReturnType<typeof runSearch>>> {
+  const key = new Request(`${url.origin}/__cache/search${url.search}`);
+  try {
+    const hit = await caches.default.match(key);
+    if (hit) return { ...((await hit.json()) as Awaited<ReturnType<typeof runSearch>>), timing: "cache;desc=hit" };
+  } catch {
+    /* no cache: search */
+  }
+  const r = await runSearch(env, sp);
+  if (!r.error && r.fts) {
+    try {
+      await caches.default.put(key, new Response(JSON.stringify(r), { headers: { "content-type": "application/json", "cache-control": "public, max-age=600" } }));
+    } catch {
+      /* no cache */
+    }
+  }
+  return r;
+}
+
 export async function searchPage(env: Env, url: URL): Promise<Response> {
   const sp = searchParams(url);
   sp.page = Math.min(sp.page, MAX_PAGE);
   const id = idFromQuery(sp.q);
   if (id) return Response.redirect(new URL(`/${id}`, url).toString(), 302);
   const [{ fts, total, hits, error, timing }, ms, people] = await Promise.all([
-    runSearch(env, sp),
+    cachedSearch(env, sp, url),
     sp.page === 1 && toFtsQuery(sp.q) ? searchManuscripts(env, sp.q, 10) : Promise.resolve({ rows: null, count: 0 }),
     sp.page === 1 && sp.q
       ? searchPeople(env, nameQuery(sp.q), { limit: 10 }).catch((e) => (console.warn("people search failed", String(e)), []))
