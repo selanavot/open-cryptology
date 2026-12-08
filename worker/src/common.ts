@@ -52,3 +52,177 @@ export const COMMON_PAPER = set(
   "queri purpos creat 2014 2008 minim rel clear phase volum binari foundat pp prime accept few 64 " +
   "appendix strong subset desir keyword remov program fail higher 50 begin ",
 );
+
+/** paper_fts stems in more than 10% of papers: best-page lookups pick by rarer terms */
+export const FREQUENT_PAPER = set(
+  "a the of in and is to on 1 2 for thi that 3 4 ar be as an by with it us s we 5 from 6 can not i " +
+  "have which 7 0 if ha comput follow or e two where then at 8 gener all onli such also c m " +
+  "abstract b 9 10 refer n p base r j first number other t k more set result same 11 x secur ani " +
+  "these d there 12 each when g time no our but than some valu given function case show 13 new work " +
+  "section kei their requir introduct 14 both note differ between 15 consid so paper 16 inform thei " +
+  "sinc need over algorithm into howev most applic f will doe y wa h do defin order l 17 provid " +
+  "present let make exist addit appli effici 18 without respect assum random correspond take been " +
+  "obtain possibl mai 20 output non while input call final construct denot even 19 second describ " +
+  "bit how 21 abov wai v cryptographi thu known problem after 22 relat cryptograph exampl cryptolog " +
+  "size see introduc well allow system part under them paramet propos depend includ mani therefor " +
+  "multipl now form properti springer give state o point w oper consist mean step 23 univers 24 " +
+  "attack similar perform up proof standard practic design scheme here about public analysi three " +
+  "would larg z 25 reduc out detail q independ techniqu becaus probabl specif against like befor " +
+  "equal pair complet combin instead anoth should implement achiev next singl approach hold must " +
+  "further improv complex contain definit model run intern least find term fix http remain discuss " +
+  "choos chosen compar 26 extend element correct satisfi distribut cannot observ still crypto main " +
+  "particular 28 version sever previou fact everi scienc prove process either due otherwis encrypt " +
+  "commun secret al small support shown 27 et repres assumpt advanc 30 32 origin bound were u high " +
+  "recent research veri zero get initi condit determin select ident end check ieee theori constant " +
+  "length simpl chang 29 evalu method theorem full polynomi whether could tabl through know return " +
+  "eprint those henc data start less acm structur contribut level 31 notat import messag directli " +
+  "verifi code name last confer total below linear natur increas valid access choic impli limit " +
+  "reason power interest alwai eurocrypt instanc posit idea proceed advantag optim author space " +
+  "type report equival solut adversari dure onc becom replac via studi except integ build indic " +
+  "alreadi similarli protocol accord map group org 33 ad knowledg real figur much block conclus " +
+  "formal hand avail ensur lead sai direct iacr deriv vector receiv current cost produc factor " +
+  "later actual suffici view variabl involv abl long moreov descript execut associ made reli " +
+  "arbitrari found 34 whose challeng variant archiv special done guarante expect what distinguish " +
+  "equat share com open extens 35 common just index recal simpli togeth round exactli hash " +
+  "transform appear lower necessari theoret hard restrict 40 easili primit adapt issu write close " +
+  "conclud again comparison preliminari among add 36 page solv list uniqu better modifi underli th " +
+  "larger neglig basic third rather best ii symposium within low break precis word sampl furthermor " +
+  "although certain claim smaller goal identifi suppos journal effect short separ success right " +
+  "uniformli reduct analyz come side field develop inde sequenc focu line de 37 easi experi avoid " +
+  "privat lemma itself essenti store enough keep remark xi send four simul compon argument enabl " +
+  "reveal mention specifi altern product distinct left log turn technolog 38 error acknowledg per " +
+  "signific network trivial signatur rang 39 sum fulli privaci notion concret 2013 li explain " +
+  "variou procedur help test occur 2016 randomli context usual multi interact who want consequ " +
+  "learn express yield 41 framework asiacrypt control parti target typic recov fast 2012 true " +
+  "address technic futur 2009 pr oracl potenti finit until measur class partial look 2015 2010 " +
+  "queri purpos creat 2014 2008 minim rel clear phase volum binari foundat pp prime accept few 64 " +
+  "appendix strong subset desir keyword remov program fail higher 50 begin demonstr often extract " +
+  "2011 preserv addition ideal 2017 string 45 back almost degre might entir question match uniform " +
+  "2005 approxim symmetr resist taken 2018 43 hi 42 seen suggest along amount maximum repeat far " +
+  "continu ciphertext fig mod toward represent upper 44 slightli latter verif subsequ rest user " +
+  "setup els discret significantli simplifi establish pass previous core mathemat instanti updat " +
+  "prevent famili tool 2006 statist 2020 digit loss decrypt wherea strategi divid annual 2004 48 " +
+  "overview proce scenario transact seem place upon 128 own 2019 project usa tupl 2007 simplic " +
+  "overal ai exponenti contrast good aim wang happen averag publish though yet matrix wide too " +
+  "parallel leav lectur determinist illustr probabilist authent re encod exploit handl 46 event " +
+  "2001 logarithm account intuit search go indistinguish immedi affect box institut computation " +
+  "summar relev suitabl 47 sens omit collect major domain he free calcul integr press notic 60 " +
+  "mechan statement appropri answer thank unlik classic correctli regard throughout world faster " +
+  "cryptosystem iter maintain review respons algebra 100 never entri protect estim 2003 featur " +
+  "guess literatur sign candid 256 forward 2000 clearli 2002 motiv workshop 49 ci individu invers " +
+  "off beyond straightforward written organ longer memori cc sourc why permut put connect channel " +
+  "stronger 51 captur www iii coeffici trust max circuit normal attempt si scale 56 activ reach " +
+  "plaintext count carri exact offer game 53 post local task honest basi plai 52 modif machin edu " +
+  "prior softwar exchang explicitli role compos split pk overhead concern yi constraint try 2021 " +
+  "1999 bi roughli pre 55 did 62 whenev realiz sk concept simultan argu 99 chen vol composit embed " +
+  "pi ask intermedi ab sent weak sub emploi 80 caus crucial grant lnc rsa 54 detect shamir area " +
+  "assign column multipli editor unknown societi root ca hide proven david decid imposs extra row " +
+  "leak manner provabl engin necessarili built adopt difficult cover forc min fundament hardwar " +
+  "zhang ri revisit vi nation investig collis august consider suffic arithmet believ especi hybrid " +
+  "whole record threshold gain earlier pick belong 61 decreas quit focus around reader succe 57 96 " +
+  "manag content grow briefli understand act util ignor heidelberg boneh 2022 dimens empti ct rule " +
+  "smart greater across explicit ti commit 63 elimin highli behavior malici unless successfulli " +
+  "modulo ed situat move expens symbol id convert analog 58 93 mi serv maxim down minimum hidden " +
+  "rate said half 65 homomorph simpler 97 black unfortun 75 distanc paradigm explor languag gap " +
+  "stage contradict treat impact squar di principl 01 particularli 59 perfect modular onlin top " +
+  "convers nor year layer michael pdf seri 98 curv liu weight ac deal transfer ring thoma 91 capabl " +
+  "progress read enhanc reject anonym devic cipher coin environ daniel unit 1997 lattic 90 noth " +
+  "invert experiment weaker presenc quadrat art pseudorandom outlin benefit 1996 89 ae neither 70 " +
+  "linearli object xn had abil despit 73 stoc feasibl trade kind fresh asymptot quantum failur aris " +
+  "coordin publicli 67 72 depart summari neg hellman doubl interpret novel 66 path boolean 2023 " +
+  "concaten option resourc none sound speed shift care berlin aspect highlight katz vari formula " +
+  "1998 expand abort conveni june cn request worst server 84 substitut perfectli decis pkc inequ " +
+  "meet cours former iv lee chain github corollari insid tree 68 retriev inher tcc 00 mark " +
+  "differenti resp etc central background dec translat characterist vulner cryptanalysi fals global " +
+  "nevertheless invok correl storag 92 extrem 88 decemb diffi april matric robust numer siam union " +
+  "94 convent leverag canetti smallest leakag implicitli outsid york wise trace behav xor novemb " +
+  "switch sometim 95 somewhat octob compact corrupt copi win critic confirm van counter twice alon " +
+  "doi 69 submit depth induc 71 yang electron 85 poli compromis mainli eventu ppt mode imag 86 nist " +
+  "cs arbitrarili particip regist recoveri ran mask node attent exclud sketch deviat byte track " +
+  "architectur reconstruct pattern strictli effort dimension compress save link behind ki st besid " +
+  "easier inner lack servic notabl ei domin 200 five locat littl tradit modern tran pn cyclic " +
+  "fraction foc center librari balanc therebi label tri perspect difficulti peter bellar " +
+  "accordingli 83 inspir comment subject fi 1994 predict 87 74 logic compat auxiliari 81 agre " +
+  "reflect partit sequenti ellipt remaind march 78 expon formul regular 05 inject 02 invalid enc " +
+  "instruct halevi dynam mix 04 physic cr 2024 vs 76 internet usag regardless 77 wish 79 graph " +
+  "incur compil xj pad obviou transit en document 82 intend juli proposit stand goldwass matter " +
+  "relax speak 120 scalabl termin evid revers ui reus depict nois drop incorpor sahai rank sp " +
+  "european pseudo sensit micali largest hope rais odd heurist substanti fit agreement pars fall " +
+  "wit constrain joint kim verlag 1993 cpu gate recommend overcom flexibl yung zi ishai plu lin " +
+  "usenix decod deploi themselv ratio 512 honestli co respond subsect complic yu examin analys " +
+  "intel sole uk thing insecur safe fewer violat wi goldreich master conduct relationship action " +
+  "ram impos platform tripl enforc virtual variat ma extern character mb overwhelm cycl scalar " +
+  "recurs 06 cambridg trapdoor topic identif gentri prepar static think popular commonli 160 106 " +
+  "dan unchang ni china emphas concurr attribut materi 08 consum 03 modulu stop threat append " +
+  "interv consecut entropi 000 date methodolog cf shorter client jean implic semi letter oblivi " +
+  "survei februari jonathan earli ith dual processor carefulli revis pure unbound rogawai tight zn " +
+  "germani configur np 07 proport naor zq barbara prefer promis sender varieti databas divis qi " +
+  "toler ny seed exce santa sake batch modul 09 middl 192 naiv html negl broken exhibit ineffici " +
+  "104 septemb insight period plain mitig automat goe brief lightweight gi sure vaikuntanathan " +
+  "stress transcript influenc big wu awar shi loop infeas nguyen 216 multiparti possess entiti " +
+  "format span benchmark confidenti miss prover 1991 103 od exhaust implicit bilinear anyth suit " +
+  "text ham resolv resili fund session obvious john 101 arxiv 218 adjust 129 scope primari ben " +
+  "delai signal 1007 branch bind constitut forg martin outcom innov 127 rn importantli tag " +
+  "incorrect song default she xu jan interfac 111 1987 eq file equip 125 flip micciancio her metric " +
+  "1986 108 asymmetr insert sec damgard finish thesi self minor expans 978 bad accur 1990 bring " +
+  "absolut quantiti meaning dedic 105 ostrovski face discard ind exp runtim shoup nearli decompos " +
+  "tell kept decomposit releas keygen retain prf 107 deduc articl aforement 229 lwe gaussian cpa " +
+  "past subgroup transmit 112 1988 300 januari 2025 232 ms parameter 126 style latenc 145 150 " +
+  "realist drawn proper expos demand 210 arrai nielsen semant increment invari marc manipul gave " +
+  "infer drawback franc water mostli subtract rabin lie member 500 suffer zk fair dodi refin induct " +
+  "financi aggreg fn san peikert gennaro 1992 paul lot 250 ye admit conceptu fourth cross facilit " +
+  "emerg iff 110 broadcast risk norm strengthen cryptol 220 fischlin 1109 highest 186 disjoint " +
+  "nonzero magnitud deploy apart emb readi stream 169 1000 lose 319 precomput mutual mere wrong 194 " +
+  "offlin accumul card exclus 113 213 christian pointchev zp unforg dai pj flow reliabl matthew " +
+  "light eas aj gb 224 edg firstli 102 clock syntax cham cj strongli ever programm item treatment " +
+  "assess properli andrew rijmen 238 kb worth 136 124 sort six frequent shacham held chose gen " +
+  "oppos convinc 1024 forgeri draw hypothesi competit fine bn justifi unifi mail person yuval " +
+  "friendli intersect smith pose fault predic 264 compris comprehens stefan blind 212 categori near " +
+  "shai 400 schedul conjectur 144 don math 140 1995 jointli 215 1989 garai fr 255 certif suppli " +
+  "invoc bj lu xk christoph mpc preprocess sj extractor wors cramer 109 slower 203 preneel rivest " +
+  "sac augment gov rise govern 180 197 amit tr slight permit awai huang deliv propag quickli proc " +
+  "zhou closer load california ak sigsac che discov tal frequenc inf fashion explan interestingli " +
+  "fiat canon rewrit sim soon hu trick io 223 bandwidth guo fp wagner sn infrastructur costli 162 " +
+  "prefix outperform orthogon redund cloud pairwis repeatedli spars mac 240 bottleneck md wait " +
+  "repetit margin synchron tradeoff rj steven countermeasur rotat isomorph stai malkin ax " +
+  "complement decision residu ek ln 114 blockchain quantifi affin enumer chanc gmail primarili adi " +
+  "emul counterpart ration yao 123 abus okamoto consumpt email 143 kiltz filter ck bernstein autom " +
+  "alic alter 130 139 craig truncat membership attract systemat submiss 1145 preprint laboratori " +
+  "122 preimag contract green acceler hong mind cardin sha decad ronald am defer fill 540 classifi " +
+  "robert 115 old 222 aid boldyreva secreci 1985 coron 156 280 tl polici lindel tailor succinct " +
+  "everyth passiv fulfil enter cancel chri coupl secondli krawczyk un mn 178 134 infinit gf harder " +
+  "fk inherit orient red 121 118 230 pc yj 151 led pai biject 219 elabor afterward swap skip 116 dk " +
+  "understood slow trigger lang rk wire isol scott moment custom bottom unabl great simon assert " +
+  "214 coincid machineri switzerland 167 288 rigor strict anyon 235 im 161 kernel william 119 " +
+  "portion align valuabl 211 industri histori subroutin preced player shall adam 177 263 qualiti " +
+  "196 newli fq net tion arriv bo inspect ahead price jun school truli deleg 206 164 dummi 257 " +
+  "oswald perhap likewis ddh pari cheon empir 384 versa paterson pki vk 239 japan phd you 800 vice " +
+  "realli 209 ml million bob acn la 191 shafi wei merg 147 mihir nonc pq subspac bodi vincent cca " +
+  "208 repli encapsul 163 252 kilian someth bold 265 131 assur victor 158 super 188 render " +
+  "terminolog todai pierr ivan canada owner live gt ultim johansson mount plug strength robshaw uc " +
+  "cash fan onto delet fc multivari au roi mobil rs silvio versu lai lift ij alexand pt 155 225 320 " +
+  "vertic 254 thought 221 interpol vinod accuraci decentr capac ordinari el menez rout law lowest " +
+  "159 293 bootstrap fse ip 142 assist guid schneider contrari concentr transmiss amort lookup 174 " +
+  "edit heavili 228 251 ture 152 sun noisi 168 kalai stem 179 lab profil 207 tend impract feedback " +
+  "sci web priori width xy 260 117 aug canteaut pm throughput india criteria ch moti 270 def signer " +
+  "261 obfusc commut 133 certifi mj 199 175 1982 cm 153 cut brakerski zheng 397 simplest barrier " +
+  "flag ot transpar cheat ph 157 1984 absenc galbraith deep 217 dishonest inclus vj 662 pariti alex " +
+  "heavi 149 da arch grain googl 241 bk fortun trial greatli 315 flaw 189 adv piec vaudenai " +
+  "nonlinear csrc int thread conserv untrust xavier il window rm encount densiti 231 doesn 135 " +
+  "weaken 267 attain minut 600 fouqu legitim routin juan 132 insuffici 249 642 opposit dl prohibit " +
+  "ari 243 huge eight dwork takagi recogn 253 lyubashevski 248 fm fhe latest merkl miller 226 brute " +
+  "classif baselin whatev 305 reyzin enjoi peyrin gcd subtl combinatori camenisch zm reproduc 170 " +
+  "ghz deg 299 clariti 146 overlap fold outsourc 030 conjunct ps 202 chaum singapor wich 281 favor " +
+  "prescrib sarkar ann kiayia tamper bitwis blue mk ib 181 233 unclear 193 pa ten 227 em feder 190 " +
+  "chines seek confid backward yevgenii zeroknowledg phillip ec regev duplic stehl behalf 1978 bia " +
+  "137 extent 266 degrad yn 244 moni joux 187 growth subscript tech syst 1979 recomput rafail sr " +
+  "region xt arrang host inconsist jr feng cach brent nicola 296 draft tj surprisingli exposit " +
+  "standaert benjamin push circumv london 201 304 fairli lysyanskaya trend 2026 took vanish dn 308 " +
+  "bigger plausibl token zhao 165 234 cell 302 326 cl ji quotient ik adjac 171 white xm stern join " +
+  "park statu disclos joseph monomi shortest pke speedup 148 announc icalp collud behaviour 273 " +
+  "remot han franklin se 176 nsf ski vote accomplish eval sig cryptanalyt noninteract hk ristenpart " +
+  "georg ndss tighter 236 247 nizk 388 agraw smooth cp 205 diagon lastli le indocrypt defens " +
+  "uncondition 141 334 hour jesper loos displai schnorr halv bc corr 245 138 rosario shape recipi " +
+  "325 inc talk 272 serg garg maurer ding intens oct monoton 291 rq collabor halt varianc artifici " +
+  "eli boundari 432 154 usabl feed nov joy andrea 172 ",
+);

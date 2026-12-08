@@ -22,6 +22,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const path = process.argv[2];
 if (!path) throw new Error("usage: node scripts/common-stems.mjs <sqlite db with meta_fts and all_fts>");
 const MIN = 0.5;
+const FREQUENT = 0.1; // best-page lookups pick by rarer terms than this (worker/src/rank.ts)
 
 const tmp = mkdtempSync(join(tmpdir(), "stems-"));
 execFileSync("npx", ["esbuild", "src/stem.ts", "--format=esm", `--outfile=${tmp}/stem.mjs`, "--log-level=error"], { cwd: join(root, "worker") });
@@ -29,14 +30,14 @@ const { porter } = await import(join(tmp, "stem.mjs"));
 
 const db = new DatabaseSync(path, { readOnly: true });
 const lists = {};
-for (const [name, table] of [["META", "meta_fts"], ["PAPER", "all_fts"]]) {
-  db.exec(`CREATE VIRTUAL TABLE temp.v_${table} USING fts5vocab(main, ${table}, row)`);
+for (const [name, table, min] of [["META", "meta_fts", MIN], ["PAPER", "all_fts", MIN], ["FREQUENT", "all_fts", FREQUENT]]) {
+  db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS temp.v_${table} USING fts5vocab(main, ${table}, row)`);
   const n = Number(db.prepare(`SELECT count(*) AS n FROM ${table}_docsize`).get().n);
-  const rows = db.prepare(`SELECT term FROM temp.v_${table} WHERE doc > ? ORDER BY doc DESC, term`).all(MIN * n);
+  const rows = db.prepare(`SELECT term FROM temp.v_${table} WHERE doc > ? ORDER BY doc DESC, term`).all(min * n);
   // Only stems the Worker can compute: plain a-z words, and numbers (porter leaves them as they
   // are; "2" of "2-party" is in most papers).
   lists[name] = rows.map((r) => r.term).filter((t) => /^([a-z]+|[0-9]+)$/.test(t));
-  console.log(`${table}: ${n} documents, ${lists[name].length} stems in more than ${MIN * 100}%`);
+  console.log(`${table}: ${n} documents, ${lists[name].length} stems in more than ${min * 100}%`);
 }
 
 // The Worker stems query words itself: check it agrees with SQLite on real words.
@@ -76,6 +77,11 @@ ${fmt(lists.META)},
 /** paper_fts (title, authors, abstract, PDF text); also used for pages_fts */
 export const COMMON_PAPER = set(
 ${fmt(lists.PAPER)},
+);
+
+/** paper_fts stems in more than ${FREQUENT * 100}% of papers: best-page lookups pick by rarer terms */
+export const FREQUENT_PAPER = set(
+${fmt(lists.FREQUENT)},
 );
 `;
 writeFileSync(join(root, "worker", "src", "common.ts"), out);
