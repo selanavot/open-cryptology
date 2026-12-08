@@ -144,14 +144,21 @@ def authors_text(js):
         return js or ""
 
 
+def pages_current(row, sha):
+    """Are the paper's stored pages already this PDF's text, by this extractor? (Then only its
+    paper_fts row is missing: rewriting the pages would only load the database.)"""
+    return bool(row.get("stored_sha")) and row["stored_sha"] == sha.lower()
+
+
 def paper_stmts(row, sha, pages, extractor, at):
     year, num = int(row["year"]), int(row["num"])
-    stmts = [("DELETE FROM pages_fts WHERE rowid BETWEEN ?1 AND ?2",
-              [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]),
-             ("DELETE FROM paper_fts WHERE rowid = ?1", [page_rowid(year, num, 0)])]
-    for i, body in enumerate(pages):
-        if body.strip():
-            stmts.append(("INSERT INTO pages_fts (rowid, body) VALUES (?1, ?2)", [page_rowid(year, num, i + 1), body]))
+    stmts = [("DELETE FROM paper_fts WHERE rowid = ?1", [page_rowid(year, num, 0)])]
+    if not pages_current(row, sha):
+        stmts.append(("DELETE FROM pages_fts WHERE rowid BETWEEN ?1 AND ?2",
+                      [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]))
+        for i, body in enumerate(pages):
+            if body.strip():
+                stmts.append(("INSERT INTO pages_fts (rowid, body) VALUES (?1, ?2)", [page_rowid(year, num, i + 1), body]))
     stmts.append(("INSERT INTO paper_fts (rowid, title, authors, abstract, body) VALUES (?1, ?2, ?3, ?4, ?5)",
                   [page_rowid(year, num, 0), row.get("title") or "", authors_text(row.get("authors")),
                    row.get("abstract") or "", "\n\n".join(p for p in pages if p.strip())[:MAX_RANK_CHARS]]))
@@ -255,6 +262,10 @@ def main():
     log(f"{f'shard {args.shard}: ' if shard_n > 1 else ''}{len(papers)} papers with a PDF, {len(docs)} extracted, {len(todo)} to do "
         f"(this run: {min(len(todo), args.limit)}), {len(gone)} to remove; extractor {extractor}")
     todo = todo[:args.limit]
+    for p in todo:
+        d = docs.get(p["id"])
+        if not args.ids and d and d["extractor"] == extractor and d["sha"] and d["sha"] == (p["sha"] or ""):
+            p["stored_sha"] = d["sha"]
     # title, authors and abstract for paper_fts, only for the papers of this run
     for i in range(0, len(todo), 100):
         chunk = todo[i:i + 100]
@@ -296,7 +307,7 @@ def main():
                 if not any(p.strip() for p in pages):
                     log(f"  {row['id']}: no text layer ({len(pages)} pages)")
                 stmts = paper_stmts(row, sha, pages, extractor, at)
-                size = 2 * sum(len(p) for p in pages)  # pages_fts and paper_fts
+                size = (1 if pages_current(row, sha) else 2) * sum(len(p) for p in pages)  # pages_fts and paper_fts
                 if pending and pending_bytes + size > BATCH_BYTES:
                     flush()
                 pending += stmts
