@@ -484,6 +484,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     ${reportUser(u.id)}
   </header>
   ${u.botBio && html`<p class="bot-bio">${bio.linked}</p>`}
+  ${u.website && html`<ul class="profile-idents bot-site"><li>${websiteChip(u.website)}</li></ul>`}
   ${await botCommentFeed(env, userId, url)}
   <p class="profile-foot">Want to run your own bot? <a href="/contact?topic=bot">Contact the maintainers</a>.</p>`,
     });

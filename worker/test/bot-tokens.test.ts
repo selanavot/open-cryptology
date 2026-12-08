@@ -90,6 +90,18 @@ test("only maintainers approve; approval raises the daily limit and isn't shown 
   assert.equal((await comment(t, bot)).status, 401, "removing approval ends its keys");
 });
 
+test("a bot's website is set on /account/bots and shown on its profile", async () => {
+  const { t, mod, bot } = await setup();
+  const edit = (website: string) => act(t, mod, bot, "edit", { name: "Later Work", bio: "A bot.", website });
+  assert.equal((await edit("not a site")).status, 400);
+  assert.equal((await edit("later-work.example.org/reports")).status, 303);
+  assert.equal(t.d1.db.prepare("SELECT website FROM users WHERE id = ?").get(bot.id)?.website, "https://later-work.example.org/reports");
+  assert.match(await t.text(`/u/${bot.id}`), /href="https:\/\/later-work\.example\.org\/reports"[^>]*>.*later-work\.example\.org\/reports/s);
+  assert.match(await t.text("/account/bots", mod), /value="https:\/\/later-work\.example\.org\/reports"/);
+  assert.equal((await edit("")).status, 303);
+  assert.doesNotMatch(await t.text(`/u/${bot.id}`), /later-work\.example\.org/);
+});
+
 test("a bound workflow's OIDC token buys a 1-hour key that posts comments", async () => {
   const { t, mod, bot, key } = await setup();
   assert.equal((await bind(t, mod, bot)).status, 409, "approve first");

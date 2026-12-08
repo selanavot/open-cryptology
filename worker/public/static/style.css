@@ -1067,6 +1067,7 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .bot-profile-name .page-title { margin: 0; }
 .bot-badge { display: inline-flex; align-items: center; color: #684400; background: #fff1c3; border: 1px solid #dfc572; padding: .2em .65em; }
 .bot-bio, .bot-feed-item { overflow-wrap: anywhere; }
+.bot-site { margin: -.25rem 0 1rem; }
 .bot-activity { margin: 2rem 0 1rem; }
 .bot-activity > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .bot-activity > header { border-bottom: 1px solid var(--line); padding-bottom: .6rem; }

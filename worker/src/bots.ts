@@ -1,10 +1,10 @@
-// Bot profiles are operator-supplied data. Only maintainers can register accounts and manage keys.
+// Bot profiles (name, bio, website, picture) are operator-supplied data. Only maintainers can register accounts and manage keys.
 // A maintainer can also approve a bot (a higher daily limit, comments.ts) and bind an approved bot
 // to a GitHub Actions workflow: POST /api/bots/token then trades that workflow's OIDC token for a
 // 1-hour key (docs/ACCOUNTS.md), so a scheduled job runs with no stored secret. Approval and the
 // binding are shown to maintainers only.
 import type { Env } from "./db";
-import { authJson, cleanName, isAuthFailure, NAME_MAX, nameProblem, redirect303, requireUser } from "./auth";
+import { authJson, cleanName, cleanWebsite, isAuthFailure, NAME_MAX, nameProblem, redirect303, requireUser, WEBSITE_MAX } from "./auth";
 import { err, json, mintWorkflowKey, replaceBotKey, revokeBotKeys, TOKEN_TTL_HOURS, WORKFLOW_KEY_MINUTES } from "./agentapi";
 import { html } from "./html";
 import { page } from "./layout";
@@ -19,6 +19,7 @@ interface Bot {
   id: string;
   custom_name: string;
   bot_bio: string;
+  website: string | null; // the operator's site for the bot, shown as a chip on its profile
   bot_approved_at: string | null;
   repository: string | null; // its bound workflow, if any
   workflow: string | null;
@@ -28,15 +29,16 @@ const REPO = /^[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/;
 const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9._-]{1,100}\.ya?ml$/;
 const REF = /^refs\/(heads|tags)\/[^\s@]{1,200}$/;
 
-function profileFields(name = "", bio = "") {
+function profileFields(name = "", bio = "", website = "") {
   return html`<label>Public name <input class="form-control" name="name" value="${name}" maxlength="${NAME_MAX}" required></label>
   <label>Public bio <span class="settings-hint">(links: [name](https://example.org))</span> <textarea class="form-control" name="bio" maxlength="${BIO_MAX}" rows="3">${bio}</textarea></label>
+  <label>Website (optional) <input class="form-control" name="website" value="${website}" maxlength="${WEBSITE_MAX}" inputmode="url" spellcheck="false" placeholder="https://example.org"></label>
   <label>Profile picture (optional JPEG, up to 128 KB) <input class="form-control" type="file" name="picture" accept="image/jpeg"></label>`;
 }
 
 async function botsPage(env: Env, url: URL) {
   const rows = await env.DB.prepare(
-    `SELECT u.id, u.custom_name, u.bot_bio, u.bot_approved_at, w.repository, w.workflow, w.ref
+    `SELECT u.id, u.custom_name, u.bot_bio, u.website, u.bot_approved_at, w.repository, w.workflow, w.ref
        FROM users u LEFT JOIN bot_workflows w ON w.bot_id = u.id
       WHERE u.bot_bio IS NOT NULL AND u.deleted_at IS NULL ORDER BY u.custom_name, u.id`,
   ).all<Bot>();
@@ -61,7 +63,7 @@ async function botsPage(env: Env, url: URL) {
   ${rows.results.map(bot => html`<section class="acct-section"><h2 class="acct-h"><a href="/u/${bot.id}">${bot.custom_name}</a></h2>
     <details><summary>Edit public profile</summary>
       <form class="contact-form" action="${PATH}" method="post" enctype="multipart/form-data">
-        <input type="hidden" name="id" value="${bot.id}">${profileFields(bot.custom_name, bot.bot_bio)}
+        <input type="hidden" name="id" value="${bot.id}">${profileFields(bot.custom_name, bot.bot_bio, bot.website ?? "")}
         <button class="btn btn-outline-dark" name="action" value="edit">Save profile</button>
       </form>
     </details>
@@ -102,6 +104,8 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
     const bio = field("bio");
     const problem = nameProblem(name);
     if (problem || [...bio].length > BIO_MAX) return err(400, "invalid_profile", problem ?? `Keep the bio within ${BIO_MAX} characters.`);
+    const website = cleanWebsite(field("website"));
+    if (website === undefined) return err(400, "invalid_website", "Use a web address such as https://example.org.");
     const file = form?.get("picture");
     let picture: ArrayBuffer | null = null;
     if (file instanceof File && file.size) {
@@ -114,13 +118,13 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
     if (action === "create") {
       const handle = field("handle");
       if (!HANDLE.test(handle)) return err(400, "invalid_handle", "Use 1–40 lowercase letters, numbers or hyphens. Start with a letter or number.");
-      const row = await env.DB.prepare("INSERT INTO users (id, custom_name, bot_bio, created_at, bot_avatar) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(id) DO NOTHING RETURNING id")
-        .bind(`bot-${handle}`, name, bio, new Date().toISOString(), picture).first();
+      const row = await env.DB.prepare("INSERT INTO users (id, custom_name, bot_bio, created_at, bot_avatar, website) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO NOTHING RETURNING id")
+        .bind(`bot-${handle}`, name, bio, new Date().toISOString(), picture, website).first();
       if (!row) return err(409, "handle_taken", "That bot handle is already in use.");
       return redirect303(PATH + "?saved=created");
     }
-    const row = await env.DB.prepare("UPDATE users SET custom_name = ?1, bot_bio = ?2, bot_avatar = COALESCE(?4, bot_avatar), photo_at = CASE WHEN ?4 IS NULL THEN photo_at ELSE ?5 END WHERE id = ?3 AND bot_bio IS NOT NULL AND deleted_at IS NULL RETURNING id")
-      .bind(name, bio, field("id"), picture, new Date().toISOString()).first();
+    const row = await env.DB.prepare("UPDATE users SET custom_name = ?1, bot_bio = ?2, website = ?6, bot_avatar = COALESCE(?4, bot_avatar), photo_at = CASE WHEN ?4 IS NULL THEN photo_at ELSE ?5 END WHERE id = ?3 AND bot_bio IS NOT NULL AND deleted_at IS NULL RETURNING id")
+      .bind(name, bio, field("id"), picture, new Date().toISOString(), website).first();
     return row ? redirect303(PATH + "?saved=saved") : err(404, "no_bot", "No such bot account.");
   }
   if (!["issue", "revoke", "approve", "unapprove", "bind", "unbind"].includes(action)) return err(400, "bad_action", "Unknown bot action.");
