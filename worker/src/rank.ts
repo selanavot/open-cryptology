@@ -112,14 +112,13 @@ async function textList(env: Env, expr: string): Promise<{ ids: string[]; meta?:
 
 /** For papers with text: which have every term, and each one's best page (best bm25 among its
  *  pages, picked first so that only that page gets a snippet: 2-4 times faster than a snippet of
- *  every matching page). On the primary: a replica took 10-30 times as long over pages_fts (0.5-1.4 s
- *  of SQL for a pasted title, against ~50 ms). */
+ *  every matching page). */
 async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string) {
   const all = new Set<string>();
   const best = new Map<string, { page: number; snip: string }>();
   let by = "-";
   if (!env.TEXT || !ids.length) return { all, best, by };
-  const T = env.TEXT_PRIMARY ?? env.TEXT;
+  const T = env.TEXT;
   const ph = ids.map((_, i) => `?${i + 2}`).join(",");
   const stmts = [T.prepare(`SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 AND rowid IN (${ph})`).bind(allExpr, ...ids.map(paperRowid))];
   if (pageExpr) {
