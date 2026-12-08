@@ -81,7 +81,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT_ID: f1a5c2273555ad714cc5911124e671a7
           D1_DATABASE_ID: 18ccadd9-a999-4b68-8ba6-8db45cd0d5a3
-          TEXT_DATABASE_ID: 82254109-e2a1-4d67-b476-6a30d70be163
+          TEXT_DATABASE_ID: 4172e375-2b70-4cf3-8512-8ef96ea7e7cc
           LIMIT: ${{ inputs.limit || '1500' }}
           IDS: ${{ inputs.ids || '' }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}

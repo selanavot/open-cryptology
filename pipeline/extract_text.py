@@ -23,7 +23,7 @@ Machine-generated text, for search; the PDF stays the source of truth.
 Env (--remote, the default):
   CLOUDFLARE_API_TOKEN   (required) API token with Account > D1 > Edit
   CF_ACCOUNT_ID, D1_DATABASE_ID   (default: production, as harvest_remote.py)
-  TEXT_DATABASE_ID       (required) the open-cryptology-text database
+  TEXT_DATABASE_ID       (required) the open-cryptology-text-2 database
 
 Usage:
   python3 -I pipeline/extract_text.py [--limit N] [--ids 2017/1230,2019/114] [--workers 4] [--dry-run]

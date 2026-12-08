@@ -1,4 +1,4 @@
--- Paper text database (binding TEXT, D1 database "open-cryptology-text"): the text of each paper's
+-- Paper text database (binding TEXT, D1 database "open-cryptology-text-2"): the text of each paper's
 -- default PDF, one row per PDF page, for full-text search and the .txt/.md text of a paper.
 -- Kept apart from db/schema.sql's database because a D1 database runs one query at a time: a slow
 -- full-text query must never hold up the site. Written only by pipeline/extract_text.py.

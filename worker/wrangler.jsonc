@@ -12,7 +12,7 @@
     // Machine-generated text of each paper's PDF, for full-text search and /YYYY/NNN.md
     // (db/text-schema.sql, filled by .github/workflows/text.yml). Its own database, so a slow
     // full-text query never holds up the site.
-    { "binding": "TEXT", "database_name": "open-cryptology-text", "database_id": "82254109-e2a1-4d67-b476-6a30d70be163" }
+    { "binding": "TEXT", "database_name": "open-cryptology-text-2", "database_id": "4172e375-2b70-4cf3-8512-8ef96ea7e7cc" }
   ],
   "r2_buckets": [
     { "binding": "PDFS", "bucket_name": "open-cryptology-pdfs" }
