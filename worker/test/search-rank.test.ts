@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
-import { ftsExpr, queryTerms, toFtsQuery } from "../src/db";
+import { ftsExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
 import { fuse } from "../src/rank";
 import { porter } from "../src/stem";
@@ -148,4 +148,13 @@ test("without the text database, relevance still ranks on metadata, partial matc
   t2.d1.run("INSERT INTO papers_fts(papers_fts) VALUES('rebuild')");
   const r2 = JSON.parse(await t2.text("/api/search?q=threshold"));
   assert.deepEqual(r2.results.map((h: { id: string }) => h.id), ["2020/001"]);
+});
+
+test("unknown operators are reported; titles, quotes and URLs are not operators", () => {
+  assert.equal(unknownOperator("SPDZ sort:new"), "sort");
+  assert.equal(unknownOperator("category:attacks lattice"), "category");
+  assert.equal(unknownOperator("title:SNARG* author:Boneh abstract:x fulltext:\"y\""), null);
+  assert.equal(unknownOperator("Graphiti: Secure Graph Computation"), null);
+  assert.equal(unknownOperator('"see sort:new" lattice'), null);
+  assert.equal(unknownOperator("https://eprint.iacr.org/2024/123"), null);
 });
