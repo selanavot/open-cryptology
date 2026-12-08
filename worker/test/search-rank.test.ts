@@ -7,6 +7,7 @@ import { ftsExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
 import { coinedExpr, fuse, hasRareTerm } from "../src/rank";
 import { porter } from "../src/stem";
+import { searchParams } from "../src/pages";
 
 interface P {
   id: string;
@@ -179,4 +180,13 @@ test("best pages by bm25 only when some word is rare", () => {
 test("best-page lookups match a prefix as its stem", () => {
   assert.equal(ftsExpr(queryTerms("lattic*"), "any", true), '"lattic"');
   assert.equal(ftsExpr(queryTerms("lattic*"), "any"), '"lattic"*');
+});
+
+test("sort=newest and sort=date mean sort=new", () => {
+  const sort = (v: string) => searchParams(new URL(`https://x/api/search?q=a&sort=${v}`)).sort;
+  assert.equal(sort("new"), "new");
+  assert.equal(sort("newest"), "new");
+  assert.equal(sort("Date"), "new");
+  assert.equal(sort("relevance"), "relevance");
+  assert.equal(sort("top"), "relevance");
 });
