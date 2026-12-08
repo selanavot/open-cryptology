@@ -19,6 +19,11 @@ export const RANKED_MAX = 200; // results of the fused list
 const RRF_K = 20;
 const WEIGHTS = [3, 1, 1, 3];
 
+/** Does the query have a word in under 10% of papers (not a prefix*)? Then bm25 is cheap and
+ *  telling enough to pick a paper's best page by. */
+export const hasRareTerm = (ts: Term[]): boolean =>
+  ts.some((t) => !t.col && !t.prefix && t.text.toLowerCase().split(" ").some((w) => !FREQUENT_PAPER.has(porter(w))));
+
 /** A one-word query that names something (the word is in under 10% of papers: "Kyber", not
  *  "lattice"): an expression for papers with it in their title, or "". */
 export function coinedExpr(ts: Term[]): string {
@@ -126,8 +131,10 @@ async function textList(env: Env, expr: string): Promise<{ ids: string[]; meta?:
  *  pages, picked first so that only that page gets a snippet: 2-4 times faster than a snippet of
  *  every matching page). The pick uses only the query's rarer terms (pickExpr): bm25 counts every
  *  term over the whole index again in each paper's statement, ~4 ms a paper for a word such as
- *  "threshold"; the snippet, which counts nothing, highlights all of pageExpr. */
-async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string, pickExpr: string) {
+ *  "threshold"; the snippet, which counts nothing, highlights all of pageExpr. With no rare term at
+ *  all ("zero knowledge", lattic*, "the security of") the first matching page is taken instead:
+ *  bm25 over such terms cost 10-15 ms a paper and has little to tell pages apart with. */
+async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string, pickExpr: string, byRank: boolean) {
   const all = new Set<string>();
   const best = new Map<string, { page: number; snip: string }>();
   let by = "-";
@@ -144,7 +151,7 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
         T.prepare(
           `WITH b AS (
              SELECT rowid AS r FROM pages_fts WHERE pages_fts MATCH ?6 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER)
-              ORDER BY bm25(pages_fts) LIMIT 1)
+              ORDER BY ${byRank ? "bm25(pages_fts)" : "rowid"} LIMIT 1)
            SELECT pages_fts.rowid AS r, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip
              FROM b CROSS JOIN pages_fts ON pages_fts.rowid = b.r WHERE pages_fts MATCH ?1`,
         ).bind(pageExpr, lo + 1, lo + 9999, HL_OPEN, HL_CLOSE, pickExpr),
@@ -177,6 +184,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const textExpr = ftsExpr(ts, "any", false, COMMON_PAPER);
   const pageExpr = ftsExpr(ts, "any", true, COMMON_PAPER);
   const pickExpr = ftsExpr(ts, "any", true, FREQUENT_PAPER);
+  const byRank = hasRareTerm(ts);
   const coined = coinedExpr(ts);
   const twoLists = !!anyExpr && anyExpr !== allExpr;
   const [metaRes, text] = await Promise.all([
@@ -210,7 +218,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   // page of each (all papers with a PDF have text; for the others the lookup finds nothing).
   const [[metaSlice, rowsMs], [details, pagesMs]] = await Promise.all([
     timed(slice.length ? env.DB.batch(sliceRows(env, slice, ftsExpr(ts, "any") || allExpr)) : Promise.resolve([] as D1Result[])),
-    timed(textDetails(env, slice, allExpr, pageExpr, pickExpr)),
+    timed(textDetails(env, slice, allExpr, pageExpr, pickExpr, byRank)),
   ]);
   const hl = new Map(((metaSlice[1]?.results ?? []) as Pick<SearchHit, "id" | "title_hl" | "authors_hl" | "snip">[]).map((r) => [r.id, r]));
   const rows = new Map<string, SearchHit>();

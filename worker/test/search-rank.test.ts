@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
 import { ftsExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
-import { coinedExpr, fuse } from "../src/rank";
+import { coinedExpr, fuse, hasRareTerm } from "../src/rank";
 import { porter } from "../src/stem";
 
 interface P {
@@ -166,4 +166,12 @@ test("coined names: one rare word gets the oldest-title list, topic words and ph
   assert.equal(coinedExpr(queryTerms("Kyber Dilithium")), "");
   assert.equal(coinedExpr(queryTerms('"Kyber"')), "");
   assert.equal(coinedExpr(queryTerms("title:Kyber")), "");
+});
+
+test("best pages by bm25 only when some word is rare", () => {
+  assert.equal(hasRareTerm(queryTerms("threshold ECDSA")), true);
+  assert.equal(hasRareTerm(queryTerms('"zero knowledge"')), false);
+  assert.equal(hasRareTerm(queryTerms("lattic*")), false);
+  assert.equal(hasRareTerm(queryTerms("the security of")), false);
+  assert.equal(hasRareTerm(queryTerms("Graphiti-style")), true);
 });
