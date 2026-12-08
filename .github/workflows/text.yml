@@ -3,7 +3,8 @@
 # (opencryptology.org, served from R2), never from eprint.iacr.org.
 # Each run takes the next --limit papers whose PDF changed or that have no text yet, newest first:
 # the first full pass (~29k papers) takes a few days of scheduled runs; after that a run handles
-# the few papers that changed. A failed run is the alert, as for the metadata harvest.
+# the few papers that changed. A run by hand can split the work over parallel jobs (shards: papers
+# by number mod N), for a big backfill. A failed run is the alert, as for the metadata harvest.
 name: Paper text
 
 on:
@@ -19,6 +20,10 @@ on:
         description: "Only these papers, re-extracted (comma-separated ids, e.g. 2017/1230,2019/114)"
         required: false
         default: ""
+      shards:
+        description: "Parallel jobs, each taking up to the limit (1-8; more for a big backfill)"
+        required: false
+        default: "1"
 
 concurrency:
   group: paper-text
@@ -28,9 +33,26 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.s.outputs.list }}
+    steps:
+      - id: s
+        env:
+          SHARDS: ${{ inputs.ids == '' && inputs.shards || '1' }}
+        run: |
+          case "$SHARDS" in [1-8]) ;; *) echo "::error::shards must be 1 to 8, not $SHARDS"; exit 1 ;; esac
+          echo "list=[$(seq -s, 0 $((SHARDS - 1)))]" >> "$GITHUB_OUTPUT"
+
   extract:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@v7
       - name: Check secret
@@ -51,9 +73,10 @@ jobs:
           TEXT_DATABASE_ID: 82254109-e2a1-4d67-b476-6a30d70be163
           LIMIT: ${{ inputs.limit || '1500' }}
           IDS: ${{ inputs.ids || '' }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           if [ -n "$IDS" ]; then
             python3 -I pipeline/extract_text.py --ids "$IDS"
           else
-            python3 -I pipeline/extract_text.py --limit "$LIMIT"
+            python3 -I pipeline/extract_text.py --limit "$LIMIT" --shard "$SHARD"
           fi
