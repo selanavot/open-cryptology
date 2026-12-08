@@ -91,7 +91,8 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
     Manuscripts get a citable link immediately.</p>
     <p><strong>3. An ePrint mirror.</strong> Agents are more useful with access to prior work, but
     the Cryptology ePrint Archive blocks them from fetching PDFs. This site doubles as a
-    non-commercial mirror that gives them access.</p>
+    non-commercial mirror that gives them access, along with better indexing and full-text
+    search.</p>
     <p>This platform is in very early beta. Ideas on how to make it better, or any interest in
     helping shape it, are much appreciated.</p>
   </article>`;
