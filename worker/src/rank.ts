@@ -250,12 +250,17 @@ export function textAllExpr(ts: Term[]): string {
 export const nearSnipExpr = (ts: Term[]): string => ftsExpr(ts, "any", true);
 
 /** Papers whose title holds the query's words as one phrase, as typed: a title typed in full or
- *  in part, alone or followed by author names (most script traffic). Exact titles came first 80%
- *  of the time without it (live, 60 papers); offline lookups @1 .85 -> .98, other sets level. */
+ *  in part (most script traffic). Exact titles came first 80% of the time without it (live, 60
+ *  papers); offline lookups @1 .85 -> .98, other sets level. Also the query without its last 1-4
+ *  words while 4 are left, for a title followed by author names (lookups @1 .977 -> .986). */
 export function titleExpr(ts: Term[]): string {
   const words = ts.filter((t) => !t.col && !t.prefix).flatMap((t) => t.text.replace(/"/g, " ").split(/\s+/)).filter(Boolean);
-  return words.length >= 2 ? `title : "${words.join(" ")}"` : "";
+  if (words.length < 2) return "";
+  const phrases = [words.join(" ")];
+  for (let k = words.length - 1; k >= Math.max(4, words.length - TITLE_DROP); k--) phrases.push(words.slice(0, k).join(" "));
+  return `title : (${phrases.map((p) => `"${p}"`).join(" OR ")})`;
 }
+const TITLE_DROP = 4;
 
 /** Relevance-ranked search: page `page` (from 1) of `perPage` results. */
 export async function rankedSearch(env: Env, q: string, page: number, perPage: number): Promise<Ranked> {
