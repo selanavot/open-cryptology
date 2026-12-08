@@ -48,6 +48,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import WORKER_DIR, sql_lit  # noqa: E402
+import pdfcheck  # noqa: E402
 from harvest_remote import DEFAULT_ACCOUNT, DEFAULT_DB, D1, HarvestError  # noqa: E402
 
 SITE = "https://opencryptology.org"
@@ -460,10 +461,23 @@ def download(site, pid, dest):
             time.sleep(5 * 2**attempt)
 
 
+class BrokenPdf(Exception):
+    """The PDF the site serves is not a complete file (pdfcheck.py): a repair, not an extraction bug."""
+
+
+def checked(pid, path):
+    why = pdfcheck.problem(path)
+    if why:
+        raise BrokenPdf(f"{pid}: {why}")
+    return path
+
+
 def process(site, row, tmp, pdf_dir=None):
     """Download and extract one paper -> (row, sha256, pages, pages read by OCR)."""
     try:
         return _process(site, row, tmp, pdf_dir)
+    except BrokenPdf:
+        raise
     except Exception as e:
         raise RuntimeError(f"{row['id']}: {e}") from e
 
@@ -474,11 +488,11 @@ def _process(site, row, tmp, pdf_dir):
         path = os.path.join(pdf_dir, pid.replace("/", "-") + ".pdf")
         with open(path, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
-        return (row, sha, *ocr_fallback(path, text_layer(path)))
+        return (row, sha, *ocr_fallback(checked(pid, path), text_layer(path)))
     path = os.path.join(tmp, pid.replace("/", "-") + ".pdf")
     try:
         sha = download(site, pid, path)
-        return (row, sha, *ocr_fallback(path, text_layer(path)))
+        return (row, sha, *ocr_fallback(checked(pid, path), text_layer(path)))
     finally:
         if os.path.exists(path):
             os.remove(path)
@@ -665,6 +679,7 @@ def main():
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     tmp = tempfile.mkdtemp(prefix="oc-text-")
     done = failed = 0
+    broken = []  # served PDFs that are not complete files
     pending, pending_bytes = [], 0
     t0 = time.time()
 
@@ -684,6 +699,10 @@ def main():
             for fut in concurrent.futures.as_completed(futs):
                 try:
                     row, sha, pages, ocr = fut.result()
+                except BrokenPdf as e:
+                    broken.append(str(e))
+                    log(f"  broken PDF: {e}")
+                    continue
                 except Exception as e:  # one bad PDF must not stop the run
                     failed += 1
                     log(f"  failed: {e}")
@@ -704,7 +723,13 @@ def main():
         flush()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    log(f"done: {done} extracted, {failed} failed, {time.time() - t0:.0f} s{' (dry run)' if args.dry_run else ''}")
+    log(f"done: {done} extracted, {failed} failed, {len(broken)} broken PDFs, {time.time() - t0:.0f} s{' (dry run)' if args.dry_run else ''}")
+    if broken:
+        # The site serves these PDFs, cut off: take them off it (newest complete version, or none).
+        ids = ",".join(sorted(b.split(":", 1)[0] for b in broken))
+        print(f"::error::{len(broken)} PDFs the site serves are not complete files ({ids}). "
+              f"Repair: python3 -I pipeline/repair_truncated.py plan --ids {ids}, read data/repair-truncated/report.md, then apply")
+        sys.exit(1)
     if failed and failed > done // 10:
         print(f"::error::text extraction: {failed} of {done + failed} papers failed")
         sys.exit(1)
