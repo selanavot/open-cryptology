@@ -142,7 +142,24 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
   const T = env.TEXT;
   const ph = ids.map((_, i) => `CAST(?${i + 2} AS INTEGER)`).join(",");
   const stmts = [T.prepare(`SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 AND rowid IN (${ph})`).bind(allExpr, ...ids.map(paperRowid))];
-  if (pageExpr) {
+  if (pageExpr && byRank) {
+    // One statement for every paper's best page: bm25 recounts each term over the whole index once
+    // per statement, so 20 statements paid it 20 times (~2-15 ms each). Paper rowids are integers
+    // we computed, written inline (D1 binds numbers as REAL, and FTS5 then ignores the range).
+    const los = ids.map(paperRowid);
+    const ranges = los.map((lo) => `rowid BETWEEN ${lo + 1} AND ${lo + 9999}`).join(" OR ");
+    stmts.push(
+      T.prepare(
+        `WITH s AS (
+           SELECT rowid AS r, bm25(pages_fts) AS o FROM pages_fts
+            WHERE pages_fts MATCH ?2 AND rowid BETWEEN ${Math.min(...los) + 1} AND ${Math.max(...los) + 9999} AND (${ranges})),
+         b AS (SELECT r FROM (SELECT r, row_number() OVER (PARTITION BY r / 10000 ORDER BY o, r) AS n FROM s) WHERE n = 1)
+         SELECT pages_fts.rowid AS r, snippet(pages_fts, 0, ?3, ?4, '…', 32) AS snip
+           FROM b CROSS JOIN pages_fts ON pages_fts.rowid = b.r WHERE pages_fts MATCH ?1`,
+      ).bind(pageExpr, pickExpr, HL_OPEN, HL_CLOSE),
+    );
+  } else if (pageExpr) {
+    // first matching page of each paper: a cheap seek per paper, no whole-index counts
     for (const id of ids) {
       const lo = paperRowid(id);
       stmts.push(
@@ -151,7 +168,7 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
         T.prepare(
           `WITH b AS (
              SELECT rowid AS r FROM pages_fts WHERE pages_fts MATCH ?6 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER)
-              ORDER BY ${byRank ? "bm25(pages_fts)" : "rowid"} LIMIT 1)
+              ORDER BY rowid LIMIT 1)
            SELECT pages_fts.rowid AS r, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip
              FROM b CROSS JOIN pages_fts ON pages_fts.rowid = b.r WHERE pages_fts MATCH ?1`,
         ).bind(pageExpr, lo + 1, lo + 9999, HL_OPEN, HL_CLOSE, pickExpr),
@@ -163,10 +180,11 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
     by = batchWhere(rs);
     const [allRows, ...pages] = rs;
     for (const x of (allRows.results ?? []) as { r: number }[]) all.add(decodeRowid(Number(x.r)).id);
-    pages.forEach((res, i) => {
-      const top = (res.results ?? [])[0] as { r: number; snip: string } | undefined;
-      if (top) best.set(ids[i], { page: decodeRowid(Number(top.r)).page, snip: String(top.snip ?? "").replace(/\s+/g, " ").trim() });
-    });
+    for (const res of pages)
+      for (const x of (res.results ?? []) as { r: number; snip: string }[]) {
+        const { id, page } = decodeRowid(Number(x.r));
+        best.set(id, { page, snip: String(x.snip ?? "").replace(/\s+/g, " ").trim() });
+      }
   } catch (e) {
     console.warn("page lookup failed", String(e));
   }
