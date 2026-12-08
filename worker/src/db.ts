@@ -6,8 +6,6 @@ export interface Env {
   PDFS: R2Bucket;
   /** Text of the papers' PDFs, one row per page (db/text-schema.sql). Unset = no full text. */
   TEXT?: D1Database;
-  /** TEXT without a session (nearestReplica): always the primary. */
-  TEXT_PRIMARY?: D1Database;
   ASSETS: Fetcher;
   SITE_NAME: string;
   REPO_URL: string;
@@ -294,7 +292,7 @@ export const toFtsQuery = (q: string): string => ftsExpr(queryTerms(q), "all");
 export function nearestReplica(env: Env): Env {
   const session = (d: D1Database | undefined): D1Database | undefined =>
     d && typeof d.withSession === "function" ? (d.withSession("first-unconstrained") as unknown as D1Database) : d;
-  return { ...env, DB: session(env.DB)!, TEXT: session(env.TEXT), TEXT_PRIMARY: env.TEXT };
+  return { ...env, DB: session(env.DB)!, TEXT: session(env.TEXT) };
 }
 
 export async function search(
