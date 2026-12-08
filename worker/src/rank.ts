@@ -125,11 +125,14 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
     for (const id of ids) {
       const lo = paperRowid(id);
       stmts.push(
+        // A join, not "rowid = (subquery)": when no page matches, FTS5 takes rowid = NULL for no
+        // constraint and snippets every matching page in the index (1.2 s, and another paper's page).
         T.prepare(
-          `SELECT rowid AS r, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip
-             FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid = (
-               SELECT rowid FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER)
-                ORDER BY bm25(pages_fts) LIMIT 1)`,
+          `WITH b AS (
+             SELECT rowid AS r FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER)
+              ORDER BY bm25(pages_fts) LIMIT 1)
+           SELECT pages_fts.rowid AS r, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip
+             FROM b CROSS JOIN pages_fts ON pages_fts.rowid = b.r WHERE pages_fts MATCH ?1`,
         ).bind(pageExpr, lo + 1, lo + 9999, HL_OPEN, HL_CLOSE),
       );
     }
