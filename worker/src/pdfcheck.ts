@@ -1,10 +1,11 @@
 // Is this a complete PDF? Used by the upload path (uploadguard.ts, verify.ts).
 //
-// Why: some Wayback Machine captures of ePrint PDFs were cut off at crawl time at exactly 1 MiB
-// (1,048,576 bytes; the archived payload itself is short, its CDX digest matches the short
-// bytes). A cut-off PDF still starts with %PDF-, so a header check accepts it, and pdf.js
+// Why: some Wayback Machine captures of ePrint PDFs were cut off at crawl time at a round size:
+// exactly 1 MiB (1,048,576 bytes) in 2019-2025 crawls, 5 MiB in some 2025 ones (the archived
+// payload itself is short, its CDX digest matches the short bytes). A cut-off PDF still starts with %PDF-, so a header check accepts it, and pdf.js
 // rebuilds the cross-reference table well enough to report a page count. What it lacks is the
-// end of the file: the trailer, `startxref` and `%%EOF`.
+// end of the file: the trailer, `startxref` and `%%EOF`, which is what pdfIntegrity checks, whatever
+// the size. The pipeline's twin is pipeline/pdfcheck.py.
 
 import { getDocumentProxy } from "unpdf";
 

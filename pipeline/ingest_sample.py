@@ -29,6 +29,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import (DATA_DIR, FetchError, d1_exec_statements, d1_query, log,  # noqa: E402
                     polite_get, r2_put, sql_lit)
+import pdfcheck  # noqa: E402
 
 MAX_BYTES = 20 * 1024 * 1024
 LICENSES = ["CC BY-NC-ND", "CC0", "CC BY-SA", "CC BY-NC", "CC BY-NC-SA", "CC BY"]
@@ -118,6 +119,10 @@ def ingest(p, dry_run=False):
             with open(tmp, "rb") as f:
                 if not f.read(5).startswith(b"%PDF-"):
                     raise FetchError("not a PDF (no %PDF- magic)")
+            why = pdfcheck.problem(tmp)  # a capture cut off at crawl time still starts with %PDF-
+            if why:
+                raise FetchError(why)
+            with open(tmp, "rb") as f:
                 f.seek(0)
                 digest = hashlib.file_digest(f, "sha256").hexdigest()
             r2_put(key, tmp)
