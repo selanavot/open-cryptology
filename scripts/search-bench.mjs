@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // How fast search is: a fixed set of queries against each search endpoint, timed from here (time
-// to first byte) and inside the Worker (its server-timing "app" duration), with p50/p95 per
-// endpoint. Each run is appended to data/search-bench.jsonl (gitignored), so runs compare over time.
+// to first byte) and inside the Worker (server-timing: "app" in all, and for relevance search its
+// two round trips, "lists" and "details"), with p50/p95 per endpoint. Each run is appended to data/search-bench.jsonl (gitignored), so runs compare over time.
 //
 //   node scripts/search-bench.mjs                         # https://opencryptology.org, 3 rounds
 //   node scripts/search-bench.mjs --base http://localhost:8787 --rounds 5
@@ -55,7 +55,7 @@ async function bench() {
   const rounds = Number(opt("rounds", "3"));
   const out = { at: new Date().toISOString(), base, rounds, endpoints: {} };
   for (const ep of ENDPOINTS) {
-    const ttfb = [], app = [];
+    const ttfb = [], app = [], lists = [], details = [];
     let errors = 0;
     for (let r = 0; r < rounds; r++) {
       for (const q of ep.qs) {
@@ -66,8 +66,12 @@ async function bench() {
           await res.arrayBuffer();
           if (!res.ok) errors++;
           ttfb.push(Math.round(t1 - t0));
-          const m = /app;dur=(\d+)/.exec(res.headers.get("server-timing") ?? "");
-          if (m) app.push(Number(m[1]));
+          const st = res.headers.get("server-timing") ?? "";
+          const dur = (name) => /** @type {RegExpExecArray | null} */ (new RegExp(`${name};dur=(\\d+)`).exec(st));
+          for (const [name, xs] of [["app", app], ["lists", lists], ["details", details]]) {
+            const m = dur(name);
+            if (m) xs.push(Number(m[1]));
+          }
         } catch {
           errors++;
         }
@@ -80,6 +84,8 @@ async function bench() {
       ttfb_p95: quantile(ttfb, 0.95),
       app_p50: quantile(app, 0.5),
       app_p95: quantile(app, 0.95),
+      lists_p50: quantile(lists, 0.5),
+      details_p50: quantile(details, 0.5),
     };
   }
   console.table(out.endpoints);
