@@ -498,7 +498,9 @@ def pages_current(row, sha):
     return bool(row.get("stored_sha")) and row["stored_sha"] == sha.lower()
 
 
-def paper_stmts(row, sha, pages, extractor, at):
+def paper_stmts(row, sha, pages, extractor, at, short=False):
+    """`short`: every statement stays short (for a SQL file: D1 refuses statements over 100 KB), so
+    paper_fts takes its text from the pages just inserted instead of a literal."""
     year, num = int(row["year"]), int(row["num"])
     stmts = [("DELETE FROM paper_fts WHERE rowid = ?1", [page_rowid(year, num, 0)])]
     if not pages_current(row, sha):
@@ -507,9 +509,15 @@ def paper_stmts(row, sha, pages, extractor, at):
         for i, body in enumerate(pages):
             if body.strip():
                 stmts.append(("INSERT INTO pages_fts (rowid, body) VALUES (?1, ?2)", [page_rowid(year, num, i + 1), body]))
-    stmts.append(("INSERT INTO paper_fts (rowid, title, authors, abstract, body) VALUES (?1, ?2, ?3, ?4, ?5)",
-                  [page_rowid(year, num, 0), row.get("title") or "", authors_text(row.get("authors")),
-                   row.get("abstract") or "", "\n\n".join(p for p in pages if p.strip())[:MAX_RANK_CHARS]]))
+    meta = [page_rowid(year, num, 0), row.get("title") or "", authors_text(row.get("authors")), row.get("abstract") or ""]
+    if short:
+        stmts.append(("INSERT INTO paper_fts (rowid, title, authors, abstract, body) "
+                      f"SELECT ?1, ?2, ?3, ?4, substr(coalesce(group_concat(body, char(10) || char(10)), ''), 1, {MAX_RANK_CHARS}) "
+                      "FROM (SELECT body FROM pages_fts WHERE rowid BETWEEN ?5 AND ?6 ORDER BY rowid)",
+                      meta + [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]))
+    else:
+        stmts.append(("INSERT INTO paper_fts (rowid, title, authors, abstract, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+                      meta + ["\n\n".join(p for p in pages if p.strip())[:MAX_RANK_CHARS]]))
     stmts.append((
         "INSERT INTO docs (paper_id, pdf_sha256, extractor, pages, chars, extracted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
         "ON CONFLICT (paper_id) DO UPDATE SET pdf_sha256 = excluded.pdf_sha256, extractor = excluded.extractor, "
@@ -523,6 +531,28 @@ def delete_stmts(pid):
     return [("DELETE FROM pages_fts WHERE rowid BETWEEN ?1 AND ?2", [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]),
             ("DELETE FROM paper_fts WHERE rowid = ?1", [page_rowid(year, num, 0)]),
             ("DELETE FROM docs WHERE paper_id = ?1", [pid])]
+
+
+class SqlOut:
+    """Writes the statements to a SQL file (for `wrangler d1 execute --file` into an empty TEXT
+    database) instead of running them: a bulk build that puts no load on the live database."""
+
+    MAX_STMT = 99_000  # bytes; D1 refuses longer statements
+
+    def __init__(self, path):
+        self.f = open(path, "a", encoding="utf-8")
+
+    def query(self, sql, params=()):
+        return []
+
+    def batch(self, stmts):
+        for sql, params in stmts:
+            line = LocalD1.inline(sql, params)
+            while len(line.encode()) > self.MAX_STMT and sql.startswith("INSERT INTO pages_fts"):
+                params = [params[0], params[1][: len(params[1]) * 9 // 10]]  # a pathological page
+                line = LocalD1.inline(sql, params)
+            self.f.write(line + ";\n")
+        self.f.flush()
 
 
 class LocalD1:
@@ -571,6 +601,8 @@ def main():
     ap.add_argument("--site", default=SITE, help="where to download PDFs from (the mirror)")
     ap.add_argument("--pdf-dir", help="read PDFs from here (YYYY-NNN.pdf) instead of downloading")
     ap.add_argument("--local", action="store_true", help="local Wrangler D1 instead of the D1 HTTP API")
+    ap.add_argument("--sql-out", help="append the TEXT statements to this SQL file (for an empty database) "
+                                      "instead of writing them; extracts every paper with a PDF")
     ap.add_argument("--persist-to", help="with --local: wrangler state directory")
     ap.add_argument("--dry-run", action="store_true", help="extract, but write nothing")
     ap.add_argument("--shard", default="0/1", help="K/N: only papers whose number is K mod N (parallel runs)")
@@ -589,11 +621,11 @@ def main():
     else:
         token = os.environ.get("CLOUDFLARE_API_TOKEN")
         text_id = os.environ.get("TEXT_DATABASE_ID")
-        if not token or not text_id:
+        if not token or not (text_id or args.sql_out):
             raise SystemExit("CLOUDFLARE_API_TOKEN and TEXT_DATABASE_ID are required (or use --local)")
         account = os.environ.get("CF_ACCOUNT_ID") or DEFAULT_ACCOUNT
         main_db = D1(token, account, os.environ.get("D1_DATABASE_ID") or DEFAULT_DB)
-        text_db = D1(token, account, text_id)
+        text_db = SqlOut(args.sql_out) if args.sql_out else D1(token, account, text_id)
 
     papers = main_db.query("SELECT id, year, num, lower(pdf_sha256) AS sha FROM papers "
                            "WHERE pdf_key IS NOT NULL ORDER BY year DESC, num DESC")
@@ -642,7 +674,8 @@ def main():
             t = time.time()
             text_db.batch(pending)
             # N shards write in turn: each idles N times longer, so the database's total load stays put
-            time.sleep(IDLE * shard_n * (time.time() - t))
+            if not args.sql_out:
+                time.sleep(IDLE * shard_n * (time.time() - t))
         pending, pending_bytes = [], 0
 
     try:
@@ -659,7 +692,7 @@ def main():
                     log(f"  {row['id']}: no text ({len(pages)} pages)")
                 elif ocr:
                     log(f"  {row['id']}: {ocr} of {len(pages)} pages by OCR")
-                stmts = paper_stmts(row, sha, pages, extractor, at)
+                stmts = paper_stmts(row, sha, pages, extractor, at, short=bool(args.sql_out))
                 size = (1 if pages_current(row, sha) else 2) * sum(len(p) for p in pages)  # pages_fts and paper_fts
                 if pending and pending_bytes + size > BATCH_BYTES:
                     flush()

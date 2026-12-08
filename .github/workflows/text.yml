@@ -25,9 +25,13 @@ on:
         description: "Parallel jobs, each taking up to the limit (1-8). They share the same D1 write budget: more jobs help only while pdftotext is the bottleneck"
         required: false
         default: "1"
+      bulk:
+        description: "yes = extract every paper into SQL files (artifacts) for an empty database, writing nothing to D1 (shards 1-20)"
+        required: false
+        default: "no"
 
 concurrency:
-  group: paper-text
+  group: ${{ inputs.bulk == 'yes' && 'paper-text-bulk' || 'paper-text' }}
   cancel-in-progress: false
 
 permissions:
@@ -42,14 +46,17 @@ jobs:
       - id: s
         env:
           SHARDS: ${{ inputs.ids == '' && inputs.shards || '1' }}
+          MAX: ${{ inputs.bulk == 'yes' && '20' || '8' }}
         run: |
-          case "$SHARDS" in [1-8]) ;; *) echo "::error::shards must be 1 to 8, not $SHARDS"; exit 1 ;; esac
+          if ! [[ "$SHARDS" =~ ^[0-9]+$ ]] || [ "$SHARDS" -lt 1 ] || [ "$SHARDS" -gt "$MAX" ]; then
+            echo "::error::shards must be 1 to $MAX, not $SHARDS"; exit 1
+          fi
           echo "list=[$(seq -s, 0 $((SHARDS - 1)))]" >> "$GITHUB_OUTPUT"
 
   extract:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.bulk == 'yes' && 300 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -78,9 +85,21 @@ jobs:
           LIMIT: ${{ inputs.limit || '1500' }}
           IDS: ${{ inputs.ids || '' }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          BULK: ${{ inputs.bulk || 'no' }}
         run: |
-          if [ -n "$IDS" ]; then
+          if [ "$BULK" = yes ]; then
+            python3 -I pipeline/extract_text.py --sql-out "text-${{ matrix.shard }}.sql" --limit 1000000 --shard "$SHARD"
+            gzip -9 "text-${{ matrix.shard }}.sql"
+          elif [ -n "$IDS" ]; then
             python3 -I pipeline/extract_text.py --ids "$IDS"
           else
             python3 -I pipeline/extract_text.py --limit "$LIMIT" --shard "$SHARD"
           fi
+      - name: Upload SQL
+        if: inputs.bulk == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: text-sql-${{ matrix.shard }}
+          path: text-${{ matrix.shard }}.sql.gz
+          retention-days: 7
+          compression-level: 0
