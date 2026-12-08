@@ -190,3 +190,17 @@ test("sort=newest and sort=date mean sort=new", () => {
   assert.equal(sort("relevance"), "relevance");
   assert.equal(sort("top"), "relevance");
 });
+
+test("author-only searches make one TEXT call (the ranked list), no page lookup", async () => {
+  const t = await setup(PAPERS);
+  const text = (t.env as unknown as { TEXT: { batch: (s: unknown[]) => Promise<unknown> } }).TEXT;
+  let batches = 0;
+  const batch = text.batch.bind(text);
+  text.batch = (s) => (batches++, batch(s));
+  const r = await api(t, "author:Lovelace");
+  assert.equal(r.results.length, 3);
+  assert.ok(r.results.every((h: { match: string; best_page: unknown }) => h.match === "all" && h.best_page === null));
+  assert.equal(batches, 0);
+  await api(t, "author:Lovelace MASCOT");
+  assert.equal(batches, 1);
+});
