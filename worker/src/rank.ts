@@ -75,7 +75,7 @@ export interface Ranked {
   /** Where each part of the second ran, and the SQL time D1 reports for it. */
   detailsBy: string;
   /** The dense list's steps in ms, e.g. "ai 80 vec 40", or where it timed out ("timeout" while
-   *  embedding, "ai 300 timeout" in Vectorize); "" when it didn't run. */
+   *  embedding, "ai 300 timeout" in Vectorize), "cache" from the colo's cache; "" when it didn't run. */
   denseBy: string;
 }
 
@@ -262,7 +262,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   // cipher" matches 8 papers, not 22 with one more token; copied phrases R@10 .806 -> .826)
   const chunk = chunkExpr(ts, 0, "body");
   const twoLists = !!anyExpr && anyExpr !== allExpr;
-  const dense: { ran?: boolean; ai?: number; vec?: number } = {};
+  const dense: { ran?: boolean; ai?: number; vec?: number; cached?: boolean } = {};
   const [metaRes, text, [denseIds, denseMs]] = await Promise.all([
     env.DB.batch([
       env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(allExpr),
@@ -325,7 +325,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
     timing: { lists: t1 - t0, details: Date.now() - t1, rows: rowsMs, pages: pagesMs, dense: dense.ran ? denseMs : 0 },
     servedBy,
     detailsBy: `db ${batchWhere(metaSlice)} text ${details.by}`,
-    denseBy: !dense.ran ? "" : dense.ai === undefined ? "timeout" : `ai ${dense.ai}${dense.vec === undefined ? " timeout" : ` vec ${dense.vec}`}`,
+    denseBy: !dense.ran ? "" : dense.cached ? "cache" : dense.ai === undefined ? "timeout" : `ai ${dense.ai}${dense.vec === undefined ? " timeout" : ` vec ${dense.vec}`}`,
   };
 }
 
