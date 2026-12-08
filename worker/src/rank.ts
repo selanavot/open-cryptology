@@ -38,14 +38,28 @@ export interface Ranked {
   total: number; // length of the ranked list (at most RANKED_MAX)
   totalAllTerms: number; // papers with every term in title/authors/abstract
   hits: RankedHit[];
-  /** ms: the ranked lists (first round trip), then the results' details (second). */
-  timing: { lists: number; details: number };
+  /** ms: the ranked lists (first round trip), then the results' details (second), and in the
+   *  second its two parts: the page's rows (main DB) and their best pages (TEXT DB). */
+  timing: { lists: number; details: number; rows: number; pages: number };
   /** Where the first round trip's queries ran: D1 region, "*" when the primary answered. */
   servedBy: string;
+  /** Where each part of the second ran, and the SQL time D1 reports for it. */
+  detailsBy: string;
 }
 
 const where = (m: D1Meta | undefined): string =>
   m ? `${m.served_by_region ?? "?"}${m.served_by_primary ? "*" : ""}` : "-";
+
+/** A batch's region and summed SQL time, e.g. "WNAM sql 23". */
+const batchWhere = (rs: D1Result[]): string =>
+  rs.length ? `${where(rs[0].meta)} sql ${Math.round(rs.reduce((n, r) => n + (r.meta?.duration ?? 0), 0))}` : "-";
+
+/** A promise and how long it took to settle, in ms. */
+const timed = async <T>(p: Promise<T>): Promise<[T, number]> => {
+  const t = Date.now();
+  const v = await p;
+  return [v, Date.now() - t];
+};
 
 const META_COLS = `p.id, p.year, p.num, p.title, p.authors, p.category, p.license_code, p.submitted,
   p.withdrawn, p.withdrawn_on, (p.pdf_key IS NOT NULL) AS has_pdf`;
@@ -102,7 +116,8 @@ async function textList(env: Env, expr: string): Promise<{ ids: string[]; meta?:
 async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string) {
   const all = new Set<string>();
   const best = new Map<string, { page: number; snip: string }>();
-  if (!env.TEXT || !ids.length) return { all, best };
+  let by = "-";
+  if (!env.TEXT || !ids.length) return { all, best, by };
   const T = env.TEXT;
   const ph = ids.map((_, i) => `?${i + 2}`).join(",");
   const stmts = [T.prepare(`SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 AND rowid IN (${ph})`).bind(allExpr, ...ids.map(paperRowid))];
@@ -120,7 +135,9 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
     }
   }
   try {
-    const [allRows, ...pages] = await T.batch(stmts);
+    const rs = await T.batch(stmts);
+    by = batchWhere(rs);
+    const [allRows, ...pages] = rs;
     for (const x of (allRows.results ?? []) as { r: number }[]) all.add(decodeRowid(Number(x.r)).id);
     pages.forEach((res, i) => {
       const top = (res.results ?? [])[0] as { r: number; snip: string } | undefined;
@@ -129,14 +146,14 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
   } catch (e) {
     console.warn("page lookup failed", String(e));
   }
-  return { all, best };
+  return { all, best, by };
 }
 
 /** Relevance-ranked search: page `page` (from 1) of `perPage` results. */
 export async function rankedSearch(env: Env, q: string, page: number, perPage: number): Promise<Ranked> {
   const ts = queryTerms(q);
   const allExpr = ftsExpr(ts, "all");
-  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [], timing: { lists: 0, details: 0 }, servedBy: "" };
+  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [], timing: { lists: 0, details: 0, rows: 0, pages: 0 }, servedBy: "", detailsBy: "" };
   const t0 = Date.now();
   // Any-term lists leave out words most documents hold (common.ts): same ranking, far less work.
   const anyExpr = ftsExpr(ts, "any", false, COMMON_META);
@@ -165,9 +182,9 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   // Round two: the page's rows with highlights (every query word, common ones too), and the best
   // pages of those with text.
   const textSet = new Set(textIds);
-  const [metaSlice, details] = await Promise.all([
-    slice.length ? env.DB.batch(sliceRows(env, slice, ftsExpr(ts, "any") || allExpr)) : Promise.resolve([]),
-    textDetails(env, slice.filter((id) => textSet.has(id)), allExpr, pageExpr),
+  const [[metaSlice, rowsMs], [details, pagesMs]] = await Promise.all([
+    timed(slice.length ? env.DB.batch(sliceRows(env, slice, ftsExpr(ts, "any") || allExpr)) : Promise.resolve([] as D1Result[])),
+    timed(textDetails(env, slice.filter((id) => textSet.has(id)), allExpr, pageExpr)),
   ]);
   const hl = new Map(((metaSlice[1]?.results ?? []) as Pick<SearchHit, "id" | "title_hl" | "authors_hl" | "snip">[]).map((r) => [r.id, r]));
   const rows = new Map<string, SearchHit>();
@@ -188,7 +205,14 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
       page_snip: b?.snip ?? null,
     });
   }
-  return { total: ranked.length, totalAllTerms, hits, timing: { lists: t1 - t0, details: Date.now() - t1 }, servedBy };
+  return {
+    total: ranked.length,
+    totalAllTerms,
+    hits,
+    timing: { lists: t1 - t0, details: Date.now() - t1, rows: rowsMs, pages: pagesMs },
+    servedBy,
+    detailsBy: `db ${batchWhere(metaSlice)} text ${details.by}`,
+  };
 }
 
 /** Does a hit's abstract snippet show a matched term? */
