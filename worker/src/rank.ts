@@ -254,26 +254,37 @@ export const nearSnipExpr = (ts: Term[]): string => ftsExpr(ts, "any", true);
  *  papers); offline lookups @1 .85 -> .98, other sets level. `short`: the query without its last
  *  1-4 words while 4 are left, for a title followed by author names, used only when no title
  *  holds the whole query (else "Reducing the Leakage in Practical Order-Revealing Encryption" beat
- *  the paper titled with the whole query); lookups @1 .977 -> .995. */
-export function titleExpr(ts: Term[]): { full: string; short: string } {
+ *  the paper titled with the whole query); lookups @1 .977 -> .995. `named`: every word in the
+ *  title or the authors, used only when neither phrase matches, for a name and its authors
+ *  ("FROST Komlo Goldberg": body text citing them came first); offline @1 .887 -> .988. */
+export function titleExpr(ts: Term[]): { full: string; short: string; named: string } {
   const words = ts.filter((t) => !t.col && !t.prefix).flatMap((t) => t.text.replace(/"/g, " ").split(/\s+/)).filter(Boolean);
-  if (words.length < 2) return { full: "", short: "" };
+  if (words.length < 2) return { full: "", short: "", named: "" };
   const shorter: string[] = [];
   for (let k = words.length - 1; k >= Math.max(4, words.length - TITLE_DROP); k--) shorter.push(`"${words.slice(0, k).join(" ")}"`);
-  return { full: `title : "${words.join(" ")}"`, short: shorter.length ? `title : (${shorter.join(" OR ")})` : "" };
+  return {
+    full: `title : "${words.join(" ")}"`,
+    short: shorter.length ? `title : (${shorter.join(" OR ")})` : "",
+    named: `{title authors} : (${words.map((w) => `"${w}"`).join(" AND ")})`,
+  };
 }
 
-/** The title list: papers whose title holds the whole query, else (if none) a shorter query. */
-const titleList = (env: Env, t: { full: string; short: string }) =>
+/** The title list: papers whose title holds the whole query, else (if none) a shorter query, else
+ *  papers whose title and authors hold every word. */
+const titleList = (env: Env, t: { full: string; short: string; named: string }) =>
   env.DB.prepare(
     `WITH f AS (
        SELECT rowid AS r, bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS s FROM papers_fts
         WHERE papers_fts MATCH ?1 ORDER BY s LIMIT 20),
      sh AS (
        SELECT rowid AS r, bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS s FROM papers_fts
-        WHERE NOT EXISTS (SELECT 1 FROM f) AND papers_fts MATCH ?2 ORDER BY s LIMIT 20)
-     SELECT p.id FROM (SELECT r, s FROM f UNION ALL SELECT r, s FROM sh) t CROSS JOIN papers p ON p.rowid = t.r ORDER BY t.s`,
-  ).bind(t.full, t.short || t.full);
+        WHERE NOT EXISTS (SELECT 1 FROM f) AND papers_fts MATCH ?2 ORDER BY s LIMIT 20),
+     nm AS (
+       SELECT rowid AS r, bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS s FROM papers_fts
+        WHERE NOT EXISTS (SELECT 1 FROM f) AND NOT EXISTS (SELECT 1 FROM sh) AND papers_fts MATCH ?3 ORDER BY s LIMIT 20)
+     SELECT p.id FROM (SELECT r, s FROM f UNION ALL SELECT r, s FROM sh UNION ALL SELECT r, s FROM nm) t
+       CROSS JOIN papers p ON p.rowid = t.r ORDER BY t.s`,
+  ).bind(t.full, t.short || t.full, t.named);
 const TITLE_DROP = 4;
 
 /** Relevance-ranked search: page `page` (from 1) of `perPage` results. */

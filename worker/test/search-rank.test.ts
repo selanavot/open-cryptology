@@ -293,10 +293,15 @@ function fakeDense(near: string[], opts: { fail?: boolean; slowMs?: number } = {
 }
 
 test("title phrase: a title typed in full or in part, alone or with author names, comes first", async () => {
-  assert.deepEqual(titleExpr(queryTerms('Piranha: A GPU "Platform" author:x')), { full: 'title : "Piranha A GPU Platform"', short: "" });
+  assert.deepEqual(titleExpr(queryTerms('Piranha: A GPU "Platform" author:x')), {
+    full: 'title : "Piranha A GPU Platform"',
+    short: "",
+    named: '{title authors} : ("Piranha" AND "A" AND "GPU" AND "Platform")',
+  });
   assert.deepEqual(titleExpr(queryTerms("An ID-Based Key Agreement Scheme Xie Li")), {
     full: 'title : "An ID Based Key Agreement Scheme Xie Li"',
     short: 'title : ("An ID Based Key Agreement Scheme Xie" OR "An ID Based Key Agreement Scheme" OR "An ID Based Key Agreement" OR "An ID Based Key")',
+    named: '{title authors} : ("An" AND "ID" AND "Based" AND "Key" AND "Agreement" AND "Scheme" AND "Xie" AND "Li")',
   });
   assert.equal(titleExpr(queryTerms("lattic* MASCOT")).full, "");
   const t = await setup(PAPERS);
@@ -304,6 +309,17 @@ test("title phrase: a title typed in full or in part, alone or with author names
     const r = await api(t, q);
     assert.equal(r.results[0].id, "2016/505", q);
   }
+});
+
+test("title list: a name and its authors find the paper, not later work citing them", async () => {
+  const cite = "We build on FROST by Komlo and Goldberg. FROST of Komlo and Goldberg is a threshold Schnorr scheme.";
+  const t = await setup([
+    { id: "2020/852", title: "FROST: Flexible Round-Optimized Schnorr Threshold Signatures", abstract: "A threshold Schnorr signature scheme.", authors: ["Chelsea Komlo", "Ian Goldberg"], pages: ["Introduction.", "Our scheme."] },
+    { id: "2025/1953", title: "Adaptively secure threshold Schnorr", abstract: "We revisit FROST by Komlo and Goldberg.", authors: ["Renas Bacho"], pages: [cite, cite] },
+    { id: "2026/2126", title: "Attacks on threshold Schnorr", abstract: "Attacks on FROST (Komlo and Goldberg).", authors: ["Stefano Tessaro"], pages: [cite, cite] },
+  ]);
+  const r = await api(t, "FROST Komlo Goldberg");
+  assert.equal(r.results[0].id, "2020/852");
 });
 
 test("dense list: only queries of 4+ content terms; operators and quotes left out of the embedded text", () => {
