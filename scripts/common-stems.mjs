@@ -33,8 +33,9 @@ for (const [name, table] of [["META", "meta_fts"], ["PAPER", "all_fts"]]) {
   db.exec(`CREATE VIRTUAL TABLE temp.v_${table} USING fts5vocab(main, ${table}, row)`);
   const n = Number(db.prepare(`SELECT count(*) AS n FROM ${table}_docsize`).get().n);
   const rows = db.prepare(`SELECT term FROM temp.v_${table} WHERE doc > ? ORDER BY doc DESC, term`).all(MIN * n);
-  // Only stems the Worker can compute: plain a-z words (porter leaves anything else unchanged).
-  lists[name] = rows.map((r) => r.term).filter((t) => /^[a-z]+$/.test(t));
+  // Only stems the Worker can compute: plain a-z words, and numbers (porter leaves them as they
+  // are; "2" of "2-party" is in most papers).
+  lists[name] = rows.map((r) => r.term).filter((t) => /^([a-z]+|[0-9]+)$/.test(t));
   console.log(`${table}: ${n} documents, ${lists[name].length} stems in more than ${MIN * 100}%`);
 }
 
