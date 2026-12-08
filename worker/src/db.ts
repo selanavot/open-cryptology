@@ -279,9 +279,11 @@ export function ftsExpr(ts: Term[], mode: "all" | "any", bodyOnly = false, commo
     if (rare.length || !keep.length) keep = rare;
     else keep = [keep.reduce((a, b) => ((rank(b) ?? 0) > (rank(a) ?? 0) ? b : a))];
   }
+  // Best-page lookups match a prefix* as its stem ("lattic" matches lattice and lattices): a
+  // prefix is expanded again in every paper's statement, ~10 ms each.
   return keep
     .map((t) => {
-      const s = `"${t.text}"${t.prefix ? "*" : ""}`;
+      const s = `"${t.text}"${t.prefix && !bodyOnly ? "*" : ""}`;
       return t.col ? `${t.col} : ${s}` : s;
     })
     .join(mode === "any" ? " OR " : " ");
