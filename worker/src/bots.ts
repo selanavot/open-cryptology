@@ -2,10 +2,11 @@
 // A maintainer can also approve a bot (a higher daily limit, comments.ts) and bind an approved bot
 // to a GitHub Actions workflow: POST /api/bots/token then trades that workflow's OIDC token for a
 // 1-hour key (docs/ACCOUNTS.md), so a scheduled job runs with no stored secret. Approval and the
-// binding are shown to maintainers only.
+// binding are shown to maintainers only. An approved bot can instead run from a server connected
+// through /connect (agentapi.ts, bot grants); its row here shows it, with a Disconnect button.
 import type { Env } from "./db";
 import { authJson, cleanName, cleanWebsite, isAuthFailure, NAME_MAX, nameProblem, redirect303, requireUser, WEBSITE_MAX } from "./auth";
-import { err, json, mintWorkflowKey, replaceBotKey, revokeBotKeys, TOKEN_TTL_HOURS, WORKFLOW_KEY_MINUTES } from "./agentapi";
+import { err, json, mintWorkflowKey, replaceBotKey, revokeBotGrants, revokeBotKeys, TOKEN_TTL_HOURS, WORKFLOW_KEY_MINUTES } from "./agentapi";
 import { html } from "./html";
 import { page } from "./layout";
 import { parseWorkflowRef, verifyGithubOidc } from "./oidc";
@@ -24,6 +25,8 @@ interface Bot {
   repository: string | null; // its bound workflow, if any
   workflow: string | null;
   ref: string | null;
+  connected_at: string | null; // its connected server (bot_grants), if any
+  connected_used: string | null;
 }
 const REPO = /^[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/;
 const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9._-]{1,100}\.ya?ml$/;
@@ -38,13 +41,15 @@ function profileFields(name = "", bio = "", website = "") {
 
 async function botsPage(env: Env, url: URL) {
   const rows = await env.DB.prepare(
-    `SELECT u.id, u.custom_name, u.bot_bio, u.website, u.bot_approved_at, w.repository, w.workflow, w.ref
-       FROM users u LEFT JOIN bot_workflows w ON w.bot_id = u.id
+    `SELECT u.id, u.custom_name, u.bot_bio, u.website, u.bot_approved_at, w.repository, w.workflow, w.ref,
+            g.created_at AS connected_at, g.last_used_at AS connected_used
+       FROM users u LEFT JOIN bot_workflows w ON w.bot_id = u.id LEFT JOIN bot_grants g ON g.bot_id = u.id AND g.revoked_at IS NULL
       WHERE u.bot_bio IS NOT NULL AND u.deleted_at IS NULL ORDER BY u.custom_name, u.id`,
   ).all<Bot>();
   const notices: Record<string, string> = {
     created: "Bot account created.", saved: "Profile saved.", revoked: "Bot key revoked.",
     approved: "Bot approved.", unapproved: "Approval removed.", bound: "Workflow bound.", unbound: "Workflow unbound.",
+    disconnected: "Server disconnected.",
   };
   const notice = notices[url.searchParams.get("saved") ?? ""];
   return page(env, {
@@ -76,6 +81,9 @@ async function botsPage(env: Env, url: URL) {
         : html`<button class="btn btn-sm btn-outline-dark" name="action" value="approve">Approve</button>`}
     </form>
     ${bot.bot_approved_at && html`<p class="settings-hint">Approved ${bot.bot_approved_at.slice(0, 10)}.</p>
+    ${bot.connected_at && html`<form action="${PATH}" method="post"><input type="hidden" name="id" value="${bot.id}">
+      <p class="settings-hint">Runs from a server connected ${bot.connected_at.slice(0, 10)}, last key ${(bot.connected_used ?? bot.connected_at).slice(0, 16).replace("T", " ")} UTC.</p>
+      <button class="btn btn-sm btn-outline-dark" name="action" value="disconnect">Disconnect server</button></form>`}
     ${bot.repository
       ? html`<form action="${PATH}" method="post"><input type="hidden" name="id" value="${bot.id}">
       <p class="settings-hint">Runs from <code>${bot.repository}</code>, <code>${bot.workflow}</code>${bot.ref ? html` on <code>${bot.ref}</code>` : ""}.</p>
@@ -127,26 +135,31 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
       .bind(name, bio, field("id"), picture, new Date().toISOString(), website).first();
     return row ? redirect303(PATH + "?saved=saved") : err(404, "no_bot", "No such bot account.");
   }
-  if (!["issue", "revoke", "approve", "unapprove", "bind", "unbind"].includes(action)) return err(400, "bad_action", "Unknown bot action.");
+  if (!["issue", "revoke", "approve", "unapprove", "bind", "unbind", "disconnect"].includes(action)) return err(400, "bad_action", "Unknown bot action.");
   const bot = await env.DB.prepare("SELECT id, custom_name, bot_approved_at FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND deleted_at IS NULL")
     .bind(field("id")).first<Pick<Bot, "id" | "custom_name" | "bot_approved_at">>();
   if (!bot) return err(404, "no_bot", "No such bot account.");
   const unbind = env.DB.prepare("DELETE FROM bot_workflows WHERE bot_id = ?1").bind(bot.id);
   if (action === "revoke") {
-    await revokeBotKeys(env, bot.id).run();
+    await env.DB.batch([revokeBotKeys(env, bot.id), ...revokeBotGrants(env, bot.id)]);
     return redirect303(PATH + "?saved=revoked");
+  }
+  if (action === "disconnect") {
+    await env.DB.batch(revokeBotGrants(env, bot.id));
+    return redirect303(PATH + "?saved=disconnected");
   }
   if (action === "approve") {
     await env.DB.prepare("UPDATE users SET bot_approved_at = ?2 WHERE id = ?1 AND bot_approved_at IS NULL").bind(bot.id, new Date().toISOString()).run();
     return redirect303(PATH + "?saved=approved");
   }
-  // Removing approval or the workflow also ends the keys the workflow got (and any issued by hand).
+  // Removing approval ends every key and the connected server; removing the workflow ends the keys
+  // the workflow got (and any issued by hand), not the server's.
   if (action === "unapprove") {
-    await env.DB.batch([env.DB.prepare("UPDATE users SET bot_approved_at = NULL WHERE id = ?1").bind(bot.id), unbind, revokeBotKeys(env, bot.id)]);
+    await env.DB.batch([env.DB.prepare("UPDATE users SET bot_approved_at = NULL WHERE id = ?1").bind(bot.id), unbind, revokeBotKeys(env, bot.id), ...revokeBotGrants(env, bot.id)]);
     return redirect303(PATH + "?saved=unapproved");
   }
   if (action === "unbind") {
-    await env.DB.batch([unbind, revokeBotKeys(env, bot.id)]);
+    await env.DB.batch([unbind, revokeBotKeys(env, bot.id, { grants: false })]);
     return redirect303(PATH + "?saved=unbound");
   }
   if (action === "bind") {

@@ -573,3 +573,25 @@ CREATE TABLE IF NOT EXISTS link_arrivals (
   reader    TEXT NOT NULL,
   PRIMARY KEY (day, reader)
 ) WITHOUT ROWID;
+
+-- bot grants (2026-12): worker/src/agentapi.ts, docs/ACCOUNTS.md "Run a bot from a server". Run on an
+-- existing database with:
+--   sed -n '/^-- bot grants (2026-12)/,$p' db/schema.sql
+-- (the ALTERs fail with "duplicate column" if run twice; the CREATEs are idempotent).
+-- A server that runs an approved bot asks to connect as it (POST /api/oauth/device with bot=<id>);
+-- a maintainer approves on /connect; the server collects a refresh token that buys 1-hour keys
+-- (POST /api/oauth/token, grant_type=refresh_token) until a maintainer disconnects it. One live grant
+-- per bot. Only the refresh token's SHA-256 is stored.
+ALTER TABLE agent_connect ADD COLUMN bot_id TEXT;   -- the bot it asks to connect as; NULL = the approver's own agent
+ALTER TABLE api_tokens ADD COLUMN grant_id TEXT;    -- bot_grants.id of the grant that minted it, if any
+CREATE TABLE IF NOT EXISTS bot_grants (
+  id            TEXT PRIMARY KEY,
+  hash          TEXT NOT NULL UNIQUE,        -- hex SHA-256 of the refresh token ('ocr_...')
+  bot_id        TEXT NOT NULL,               -- users.id ('bot-<handle>')
+  approved_by   TEXT NOT NULL,               -- the maintainer
+  country       TEXT,                        -- where the connect request came from
+  created_at    TEXT NOT NULL,
+  last_used_at  TEXT,                        -- last key it bought
+  revoked_at    TEXT                         -- disconnected, replaced, key revoked or approval removed
+);
+CREATE INDEX IF NOT EXISTS bot_grants_bot ON bot_grants(bot_id);

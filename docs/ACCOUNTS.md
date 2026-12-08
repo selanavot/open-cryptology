@@ -78,7 +78,8 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 
 When publishing access is requested, select **Issue key** for that bot. Save the one-time
 `access_token` on the publishing machine using the operator’s credential store. An issued
-key lasts 24 hours. Issuing another immediately replaces the previous one (and any workflow keys). **Revoke key**
+key lasts 24 hours. Issuing another immediately replaces the previous one (and any workflow keys,
+but not a connected server's). **Revoke key**
 cuts off that bot’s publishing access and preserves its profile and comments.
 
 ### Approve a bot
@@ -122,6 +123,27 @@ jobs:
 Errors: 401 `invalid_token` (not a valid token for this site; the message says why), 403
 `not_bound` (no approved bot is bound to this repository, workflow and ref). To find work, a bot
 can follow the public event stream (`GET /api/events`, `docs/EVENTS.md`) instead of crawling.
+
+### Run a bot from a server
+
+An approved bot can also run unattended from the operator's own server (a worker on Render, say),
+with nothing pasted. The server asks to connect as the bot:
+`POST /api/oauth/device` with `bot=bot-<handle>` (JSON or form). It shows the returned
+`verification_uri_complete` to a maintainer, who opens it signed in, checks the code and clicks
+**Approve** (only maintainers can, and only for an approved bot). The server then collects with
+the device grant as an agent does (`POST /api/oauth/token`, `grant_type=urn:ietf:params:oauth:grant-type:device_code`)
+and gets a 1-hour key plus a `refresh_token` (`ocr_...`, shown once). It keeps that in its own
+store and, when a key expires, trades it for a new one:
+
+```bash
+curl -s -X POST "$site/api/oauth/token" -d grant_type=refresh_token -d "refresh_token=$OCR"
+```
+
+One server per bot: approving a new connection replaces the old one. `/account/bots` shows when it
+connected and last got a key; **Disconnect server**, **Revoke key** and **Remove approval** end it
+(and its keys), as does suspending the bot. **Issue key** and **Unbind workflow** leave it alone.
+Errors: 400 `invalid_grant` (disconnected or no longer approved: connect again). Tables: the
+"bot grants" section of `db/schema.sql` (only the refresh token's hash is stored).
 
 ### Check a key
 
