@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
 import { chunkExpr, ftsExpr, nearExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
-import { coinedExpr, fuse, hasRareTerm, snippetExpr, textAllExpr } from "../src/rank";
+import { coinedExpr, fuse, hasRareTerm, snippetExpr, textAllExpr, titleExpr } from "../src/rank";
 import { porter } from "../src/stem";
 import { searchParams } from "../src/pages";
 import { contentTerms, denseQueryText, syncVectors } from "../src/dense";
@@ -291,6 +291,16 @@ function fakeDense(near: string[], opts: { fail?: boolean; slowMs?: number } = {
     } as unknown as VectorizeIndex,
   };
 }
+
+test("title phrase: a title typed in full or in part, alone or with author names, comes first", async () => {
+  assert.equal(titleExpr(queryTerms('Piranha: A GPU "Platform" author:x')), 'title : "Piranha A GPU Platform"');
+  assert.equal(titleExpr(queryTerms("lattic* MASCOT")), "");
+  const t = await setup(PAPERS);
+  for (const q of ["MASCOT: Faster Malicious Arithmetic Secure Computation with Oblivious Transfer Keller", "faster malicious arithmetic secure computation"]) {
+    const r = await api(t, q);
+    assert.equal(r.results[0].id, "2016/505", q);
+  }
+});
 
 test("dense list: only queries of 4+ content terms; operators and quotes left out of the embedded text", () => {
   assert.equal(contentTerms(queryTerms("the key is not leaked")), 2);
