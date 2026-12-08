@@ -187,9 +187,11 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   sort=relevance (default) searches title, authors, abstract and the PDF text of every paper with a
   PDF. It returns the top 200 papers ("total" is the size of that list; "total_all_terms" is the
   exact number with every term in title/authors/abstract), including papers with only some of the
-  terms ("match": "all"|"some"), so extra words never empty the results. sort=new lists only papers
+  terms ("match": "all"|"some"), so extra words never empty the results. Queries of 4+ words (not
+  counting stopwords or title:/author:/abstract: terms) also rank papers whose title and abstract
+  are close in meaning, which may hold none of the words ("match": "some"). sort=new lists only papers
   with every term in title/authors/abstract, newest first; its "total" is exact, but pages stop at
-  50 (1000 results).
+  50 (1000 results). For exact matches only, use sort=new or full-text search.
   Terms: words match stemmed (triple = triples) and whole (OLE doesn't match VOLE); "a phrase";
   prefix* (3+ characters); a hyphenated word is a phrase (public-key = "public key"); title:,
   author:, abstract: limit a term to that field; fulltext: switches to full-text search (below).
