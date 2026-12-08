@@ -191,6 +191,13 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
   return { all, best, by };
 }
 
+/** The all-terms check on paper text without words most papers hold (COMMON_PAPER): each one costs
+ *  ~10-20 ms over 20 papers' whole text, and a paper missing "of" or "scheme" is no partial match. */
+export function textAllExpr(ts: Term[]): string {
+  const keep = ts.filter((t) => t.quoted || t.prefix || t.col || t.text.includes(" ") || !COMMON_PAPER.has(porter(t.text.toLowerCase())));
+  return ftsExpr(keep.length ? keep : ts, "all");
+}
+
 /** Relevance-ranked search: page `page` (from 1) of `perPage` results. */
 export async function rankedSearch(env: Env, q: string, page: number, perPage: number): Promise<Ranked> {
   const ts = queryTerms(q);
@@ -237,7 +244,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const [[metaSlice, rowsMs], [details, pagesMs]] = await Promise.all([
     timed(slice.length ? env.DB.batch(sliceRows(env, slice, ftsExpr(ts, "any") || allExpr)) : Promise.resolve([] as D1Result[])),
     // author:/title:/abstract: only: no page can match, and the metadata lists already say "all"
-    timed(textDetails(env, ts.some((t) => !t.col) ? slice : [], allExpr, pageExpr, pickExpr, byRank)),
+    timed(textDetails(env, ts.some((t) => !t.col) ? slice : [], textAllExpr(ts), pageExpr, pickExpr, byRank)),
   ]);
   const hl = new Map(((metaSlice[1]?.results ?? []) as Pick<SearchHit, "id" | "title_hl" | "authors_hl" | "snip">[]).map((r) => [r.id, r]));
   const rows = new Map<string, SearchHit>();

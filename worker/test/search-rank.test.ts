@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
 import { ftsExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
-import { coinedExpr, fuse, hasRareTerm } from "../src/rank";
+import { coinedExpr, fuse, hasRareTerm, textAllExpr } from "../src/rank";
 import { porter } from "../src/stem";
 import { searchParams } from "../src/pages";
 
@@ -203,4 +203,11 @@ test("author-only searches make one TEXT call (the ranked list), no page lookup"
   assert.equal(batches, 0);
   await api(t, "author:Lovelace MASCOT");
   assert.equal(batches, 1);
+});
+
+test("the text all-terms check leaves out words most papers hold, keeping phrases and quotes", () => {
+  const e = (q: string) => textAllExpr(queryTerms(q));
+  assert.equal(e("Bounds of decryption failure in NTRUEncrypt"), '"decryption" "failure" "NTRUEncrypt"');
+  assert.equal(e('public-key "the" scheme of'), '"public key" "the"');
+  assert.equal(e("the of"), '"the" "of"');
 });
