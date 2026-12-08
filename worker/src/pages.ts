@@ -193,7 +193,8 @@ export async function runSearch(env: Env, sp: SearchParams) {
   try {
     if (sp.sort === "relevance") {
       const r = await rankedSearch(env, sp.q, sp.page, PER_PAGE);
-      const timing = `lists;dur=${r.timing.lists};desc="${r.servedBy}", details;dur=${r.timing.details}`;
+      const t = r.timing;
+      const timing = `lists;dur=${t.lists};desc="${r.servedBy}", details;dur=${t.details};desc="${r.detailsBy}", rows;dur=${t.rows}, pages;dur=${t.pages}`;
       return { fts, total: r.total, totalAllTerms: r.totalAllTerms as number | null, hits: r.hits as (SearchHit | RankedHit)[], error: null, timing };
     }
     const r = await search(env, fts, sp.page, PER_PAGE, sp.sort);

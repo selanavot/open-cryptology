@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // How fast search is: a fixed set of queries against each search endpoint, timed from here (time
 // to first byte) and inside the Worker (server-timing: "app" in all, and for relevance search its
-// two round trips, "lists" and "details"), with p50/p95 per endpoint. Each run is appended to data/search-bench.jsonl (gitignored), so runs compare over time.
+// two round trips, "lists" and "details", and the latter's parts "rows" and "pages"), with p50/p95 per endpoint. Each run is appended to data/search-bench.jsonl (gitignored), so runs compare over time.
 //
 //   node scripts/search-bench.mjs                         # https://opencryptology.org, 3 rounds
 //   node scripts/search-bench.mjs --base http://localhost:8787 --rounds 5
@@ -34,6 +34,9 @@ const QUERIES = [
   '"zero knowledge"',
   "lattic*",
   "the security of",
+  // pasted titles with authors: most real queries look like this
+  "Graphiti Secure Graph Computation Made More Scalable Koti",
+  "Multi-signatures in the plain public-key model and a general forking lemma",
 ];
 const FULLTEXT = ['"selective failure"', "threshold", '"random oracle model"', "of the"];
 
@@ -55,7 +58,7 @@ async function bench() {
   const rounds = Number(opt("rounds", "3"));
   const out = { at: new Date().toISOString(), base, rounds, endpoints: {} };
   for (const ep of ENDPOINTS) {
-    const ttfb = [], app = [], lists = [], details = [];
+    const ttfb = [], app = [], lists = [], details = [], rows = [], pages = [];
     let errors = 0;
     for (let r = 0; r < rounds; r++) {
       for (const q of ep.qs) {
@@ -68,7 +71,7 @@ async function bench() {
           ttfb.push(Math.round(t1 - t0));
           const st = res.headers.get("server-timing") ?? "";
           const dur = (name) => /** @type {RegExpExecArray | null} */ (new RegExp(`${name};dur=(\\d+)`).exec(st));
-          for (const [name, xs] of [["app", app], ["lists", lists], ["details", details]]) {
+          for (const [name, xs] of [["app", app], ["lists", lists], ["details", details], ["rows", rows], ["pages", pages]]) {
             const m = dur(name);
             if (m) xs.push(Number(m[1]));
           }
@@ -86,6 +89,9 @@ async function bench() {
       app_p95: quantile(app, 0.95),
       lists_p50: quantile(lists, 0.5),
       details_p50: quantile(details, 0.5),
+      details_p95: quantile(details, 0.95),
+      rows_p50: quantile(rows, 0.5),
+      pages_p50: quantile(pages, 0.5),
     };
   }
   console.table(out.endpoints);
