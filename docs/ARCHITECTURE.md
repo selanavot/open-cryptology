@@ -30,7 +30,7 @@ obtain and search for humans and AI assistants, while respecting each paper's li
 ## Routes (Worker)
 
 - `/` — purpose, search box, stats, recent papers, license guidance, issues link
-- `/search?q=` — FTS over title/authors/abstract
+- `/search?q=` — FTS over title/authors/abstract and, ranked by relevance, PDF text (`worker/src/rank.ts`)
 - `/YYYY/NNNN` — paper page (ePrint-like layout, yellow theme): title, authors, abstract,
   metadata (category, license, dates), PDF link if mirrored else upload form, link to the
   original ePrint page, BibTeX

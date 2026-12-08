@@ -11,7 +11,8 @@ Machine-generated text, for search; the PDF stays the source of truth.
      mode (not -layout, which interleaves two-column pages), splits pages on form feeds and
      NFKC-normalizes them;
   3. replaces the paper's pages in pages_fts (one row per non-empty PDF page, rowid encodes paper
-     and page) and its docs row, one D1 batch per group of papers;
+     and page), its paper_fts row (title, authors, abstract and all its text, for ranking) and its
+     docs row, one D1 batch per group of papers;
   4. removes text of papers that no longer have a PDF.
 
 Env (--remote, the default):
@@ -50,6 +51,7 @@ USER_AGENT = "open-cryptology-text-extract/1.0 (https://opencryptology.org)"
 # Bump when the normalization below changes: every paper is extracted again.
 EXTRACTOR_REV = 1
 MAX_PAGE = 9999
+MAX_RANK_CHARS = 1_000_000  # text of one paper in paper_fts (a D1 row holds at most 2 MB)
 PDFTOTEXT_TIMEOUT_S = 180
 BATCH_BYTES = 800_000  # text per D1 request
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -133,13 +135,25 @@ def _process(site, row, tmp, pdf_dir):
             os.remove(path)
 
 
+def authors_text(js):
+    try:
+        a = json.loads(js or "[]")
+        return ", ".join(str(x) for x in a) if isinstance(a, list) else str(a)
+    except ValueError:
+        return js or ""
+
+
 def paper_stmts(row, sha, pages, extractor, at):
     year, num = int(row["year"]), int(row["num"])
     stmts = [("DELETE FROM pages_fts WHERE rowid BETWEEN ?1 AND ?2",
-              [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)])]
+              [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]),
+             ("DELETE FROM paper_fts WHERE rowid = ?1", [page_rowid(year, num, 0)])]
     for i, body in enumerate(pages):
         if body.strip():
             stmts.append(("INSERT INTO pages_fts (rowid, body) VALUES (?1, ?2)", [page_rowid(year, num, i + 1), body]))
+    stmts.append(("INSERT INTO paper_fts (rowid, title, authors, abstract, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+                  [page_rowid(year, num, 0), row.get("title") or "", authors_text(row.get("authors")),
+                   row.get("abstract") or "", "\n\n".join(p for p in pages if p.strip())[:MAX_RANK_CHARS]]))
     stmts.append((
         "INSERT INTO docs (paper_id, pdf_sha256, extractor, pages, chars, extracted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
         "ON CONFLICT (paper_id) DO UPDATE SET pdf_sha256 = excluded.pdf_sha256, extractor = excluded.extractor, "
@@ -151,6 +165,7 @@ def paper_stmts(row, sha, pages, extractor, at):
 def delete_stmts(pid):
     year, num = (int(x) for x in pid.split("/"))
     return [("DELETE FROM pages_fts WHERE rowid BETWEEN ?1 AND ?2", [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]),
+            ("DELETE FROM paper_fts WHERE rowid = ?1", [page_rowid(year, num, 0)]),
             ("DELETE FROM docs WHERE paper_id = ?1", [pid])]
 
 
@@ -219,17 +234,28 @@ def main():
     papers = main_db.query("SELECT id, year, num, lower(pdf_sha256) AS sha FROM papers "
                            "WHERE pdf_key IS NOT NULL ORDER BY year DESC, num DESC")
     docs = {d["paper_id"]: d for d in text_db.query("SELECT paper_id, lower(pdf_sha256) AS sha, extractor FROM docs")}
+    # papers extracted before paper_fts existed have no row there: extract them again
+    ranked = {int(r["rowid"]) for r in text_db.query("SELECT rowid FROM paper_fts")}
     if args.ids:
         want = {x.strip() for x in args.ids.split(",") if x.strip()}
         todo = [p for p in papers if p["id"] in want]
     else:
         todo = [p for p in papers
-                if p["id"] not in docs or docs[p["id"]]["sha"] != (p["sha"] or "") or docs[p["id"]]["extractor"] != extractor]
+                if p["id"] not in docs or docs[p["id"]]["sha"] != (p["sha"] or "") or docs[p["id"]]["extractor"] != extractor
+                or page_rowid(int(p["year"]), int(p["num"]), 0) not in ranked]
     have_pdf = {p["id"] for p in papers}
     gone = [pid for pid in docs if pid not in have_pdf]
     log(f"{len(papers)} papers with a PDF, {len(docs)} extracted, {len(todo)} to do "
         f"(this run: {min(len(todo), args.limit)}), {len(gone)} to remove; extractor {extractor}")
     todo = todo[:args.limit]
+    # title, authors and abstract for paper_fts, only for the papers of this run
+    for i in range(0, len(todo), 100):
+        chunk = todo[i:i + 100]
+        meta = {m["id"]: m for m in main_db.query(
+            f"SELECT id, title, authors, abstract FROM papers WHERE id IN ({', '.join(f'?{j + 1}' for j in range(len(chunk)))})",
+            [p["id"] for p in chunk])}
+        for p in chunk:
+            p.update({k: meta.get(p["id"], {}).get(k) for k in ("title", "authors", "abstract")})
 
     if gone and not args.dry_run:
         for i in range(0, len(gone), 50):
@@ -260,7 +286,7 @@ def main():
                 if not any(p.strip() for p in pages):
                     log(f"  {row['id']}: no text layer ({len(pages)} pages)")
                 stmts = paper_stmts(row, sha, pages, extractor, at)
-                size = sum(len(p) for p in pages)
+                size = 2 * sum(len(p) for p in pages)  # pages_fts and paper_fts
                 if pending and pending_bytes + size > BATCH_BYTES:
                     flush()
                 pending += stmts

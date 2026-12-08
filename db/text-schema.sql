@@ -21,3 +21,11 @@ CREATE TABLE IF NOT EXISTS docs (
 CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(
   body, tokenize = 'porter unicode61 remove_diacritics 2'
 );
+
+-- One row per paper, for ranking: its title, authors, abstract (from papers, at extraction time) and
+-- all its page text. Contentless (it stores only the index; the text is in pages_fts and papers).
+-- rowid = the paper's page-0 rowid: (9999 - year) * 1e9 + (99999 - num) * 1e4.
+CREATE VIRTUAL TABLE IF NOT EXISTS paper_fts USING fts5(
+  title, authors, abstract, body,
+  content = '', contentless_delete = 1, tokenize = 'porter unicode61 remove_diacritics 2'
+);

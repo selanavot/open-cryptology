@@ -1,6 +1,7 @@
 import { homeData, parseAuthors, search, toFtsQuery, type Env, type ListItem, type SearchHit } from "./db";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
 import { apiFulltext, wantsFulltext } from "./fulltext";
+import { RANKED_MAX, rankedSearch, type RankedHit } from "./rank";
 import { pager, pills, row, rows, shortAuthors } from "./ui";
 import { card, categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard } from "./years";
@@ -21,7 +22,7 @@ function authorLine(names: string[], max = 6): string {
 }
 
 /** ePrint search-results entry. */
-function resultItem(p: ListItem, hit?: SearchHit): Html {
+function resultItem(p: ListItem, hit?: SearchHit | RankedHit): Html {
   const authors = (() => {
     if (!hit) return parseAuthors(p.authors);
     const a = parseAuthors(hit.authors_hl);
@@ -42,9 +43,19 @@ function resultItem(p: ListItem, hit?: SearchHit): Html {
       </div>
       ${p.category && html`<div class="result-cat">${categoryBadge(p.category)}</div>`}
     </div>
-    ${hit?.snip && html`<p class="search-abstract">${highlighted(hit.snip)}</p>`}
+    ${snippetLine(p, hit)}
   </div>
 </div>`;
+}
+
+/** The abstract snippet when it shows a matched word, else the best PDF page's. */
+function snippetLine(p: ListItem, hit?: SearchHit | RankedHit): Html | "" {
+  if (!hit) return "";
+  const r = "match" in hit ? hit : null;
+  if (r?.page && r.page_snip && !(hit.snip ?? "").includes(HL_OPEN)) {
+    return html`<p class="search-abstract"><a href="/${p.id}.pdf#page=${r.page}">p. ${r.page}</a> ${highlighted(r.page_snip)}</p>`;
+  }
+  return hit.snip ? html`<p class="search-abstract">${highlighted(hit.snip)}</p>` : "";
 }
 
 // ---------------------------------------------------------------------------- home
@@ -173,15 +184,22 @@ export function searchParams(url: URL): SearchParams {
   return { q, page, sort };
 }
 
+/** sort=relevance: the ranked list (papers with some of the terms too, at most RANKED_MAX);
+ *  sort=new: papers with every term in title/authors/abstract, newest first. */
 export async function runSearch(env: Env, sp: SearchParams) {
   const fts = toFtsQuery(sp.q);
-  if (!fts) return { fts, total: 0, hits: [] as SearchHit[], error: null as string | null };
+  const none = { fts, total: 0, totalAllTerms: null as number | null, hits: [] as (SearchHit | RankedHit)[] };
+  if (!fts) return { ...none, error: null as string | null };
   try {
+    if (sp.sort === "relevance") {
+      const r = await rankedSearch(env, sp.q, sp.page, PER_PAGE);
+      return { fts, total: r.total, totalAllTerms: r.totalAllTerms as number | null, hits: r.hits as (SearchHit | RankedHit)[], error: null };
+    }
     const r = await search(env, fts, sp.page, PER_PAGE, sp.sort);
-    return { fts, ...r, error: null };
+    return { fts, total: r.total, totalAllTerms: null, hits: r.hits as (SearchHit | RankedHit)[], error: null };
   } catch (e) {
     console.warn("search failed", fts, String(e));
-    return { fts, total: 0, hits: [] as SearchHit[], error: "Could not run that search." };
+    return { ...none, error: "Could not run that search." };
   }
 }
 
@@ -233,7 +251,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
       <div class="results">${recent.map((p) => resultItem(p))}</div>`
       : html`${ms.rows && html`<section class="search-ms"><h4 class="results-h">Original manuscripts</h4>${ms.rows}</section>`}
       <div class="results-bar">
-        <h4 class="results-h">${error ? error : html`${fmtInt(total)} ePrint paper${total === 1 ? "" : "s"} sorted by ${sp.sort === "new" ? "date" : "relevance"}`}</h4>
+        <h4 class="results-h">${error ? error : sp.sort === "new" || total < RANKED_MAX ? html`${fmtInt(total)} ePrint paper${total === 1 ? "" : "s"} sorted by ${sp.sort === "new" ? "date" : "relevance"}` : html`Top ${fmtInt(total)} ePrint papers by relevance`}</h4>
         <small class="ms-auto">Sort:
           ${sp.sort === "relevance" ? html`<strong>relevance</strong>` : html`<a href="${link(1, "relevance")}">relevance</a>`} ·
           ${sp.sort === "new" ? html`<strong>newest</strong>` : html`<a href="${link(1, "new")}">newest</a>`}
@@ -260,7 +278,7 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
   const origin = url.origin;
   const id = idFromQuery(sp.q);
   const beyond = sp.page > MAX_PAGE;
-  const { total, hits, error } = beyond ? { total: 0, hits: [], error: undefined } : await runSearch(env, sp);
+  const { total, totalAllTerms, hits, error } = beyond ? { total: 0, totalAllTerms: null, hits: [], error: undefined } : await runSearch(env, sp);
   const totalPages = Math.min(MAX_PAGE, Math.ceil(total / PER_PAGE));
   const next = sp.page < totalPages ? (() => { const u = new URL(url); u.searchParams.set("page", String(sp.page + 1)); return u.toString(); })() : null;
   return json(
@@ -268,6 +286,7 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
       query: sp.q,
       id_match: id ? { id, url: `${origin}/${id}`, api_url: `${origin}/api/papers/${id}` } : null,
       total,
+      ...(totalAllTerms !== null ? { total_all_terms: totalAllTerms } : {}),
       page: sp.page,
       per_page: PER_PAGE,
       total_pages: totalPages,
@@ -285,6 +304,12 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
         withdrawn_on: h.withdrawn_on ?? null,
         has_pdf: !!h.has_pdf,
         snippet: h.snip ? stripMarks(h.snip) : null,
+        ...("match" in h
+          ? {
+              match: h.match,
+              best_page: h.page ? { page: h.page, snippet: stripMarks(h.page_snip ?? ""), pdf_url: `${origin}/${h.id}.pdf#page=${h.page}` } : null,
+            }
+          : {}),
         url: `${origin}/${h.id}`,
         api_url: `${origin}/api/papers/${h.id}`,
         pdf_url: h.has_pdf ? `${origin}/${h.id}.pdf` : null,

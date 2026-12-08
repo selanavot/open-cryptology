@@ -1,0 +1,167 @@
+// Relevance order for /search and /api/search: three ranked lists fused with reciprocal rank
+// fusion (RRF), then each result's best PDF page. Measured on an eval set (38 queries from a
+// literature review, 100 from random body paragraphs) before it was built:
+//   - papers matching all terms in title/authors/abstract (the main DB's papers_fts), weight 3, so
+//     navigational queries (a title, an author, a scheme's name) keep their first place;
+//   - papers matching any term there, weight 1;
+//   - papers matching any term in title/authors/abstract/text (the TEXT DB's paper_fts), weight 1.
+// Without the TEXT database (or before paper_fts is filled) the first two lists still rank.
+import { ftsExpr, queryTerms, type Env, type ListItem, type SearchHit } from "./db";
+import { HL_CLOSE, HL_OPEN } from "./html";
+import { decodeRowid, pageRowid } from "./fulltext";
+
+const LIST = 100; // results taken from each list
+export const RANKED_MAX = 200; // results of the fused list
+const RRF_K = 20;
+const WEIGHTS = [3, 1, 1];
+
+/** Reciprocal rank fusion: score(d) = sum over lists of weight / (k + rank), rank from 1. */
+export function fuse(lists: string[][], weights: number[], k = RRF_K, max = RANKED_MAX): string[] {
+  const score = new Map<string, number>();
+  lists.forEach((l, i) => l.forEach((id, r) => score.set(id, (score.get(id) ?? 0) + (weights[i] ?? 1) / (k + r + 1))));
+  return [...score.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, max)
+    .map(([id]) => id);
+}
+
+export interface RankedHit extends SearchHit {
+  /** "all": the paper has every term (in its metadata or its text); "some": only some. */
+  match: "all" | "some";
+  /** The PDF page that matches best, and a snippet of it (papers with text only). */
+  page: number | null;
+  page_snip: string | null;
+}
+
+export interface Ranked {
+  total: number; // length of the ranked list (at most RANKED_MAX)
+  totalAllTerms: number; // papers with every term in title/authors/abstract
+  hits: RankedHit[];
+}
+
+const META_COLS = `p.id, p.year, p.num, p.title, p.authors, p.category, p.license_code, p.submitted,
+  p.withdrawn, p.withdrawn_on, (p.pdf_key IS NOT NULL) AS has_pdf`;
+
+/** One metadata list: ids by bm25, with highlights and an abstract snippet. */
+const metaList = (env: Env, expr: string) =>
+  env.DB.prepare(
+    `SELECT ${META_COLS},
+            highlight(papers_fts, 1, ?2, ?3) AS title_hl,
+            highlight(papers_fts, 2, ?2, ?3) AS authors_hl,
+            snippet(papers_fts, 3, ?2, ?3, '…', 36) AS snip
+       FROM papers_fts JOIN papers p ON p.rowid = papers_fts.rowid
+      WHERE papers_fts MATCH ?1
+      ORDER BY bm25(papers_fts, 0.0, 10.0, 5.0, 1.0)
+      LIMIT ${LIST}`,
+  ).bind(expr, HL_OPEN, HL_CLOSE);
+
+const paperRowid = (id: string): number => {
+  const [y, n] = id.split("/").map(Number);
+  return pageRowid(y, n, 0);
+};
+
+/** The TEXT database's list: papers by bm25 over title/authors/abstract/text. [] without it. */
+async function textList(env: Env, expr: string): Promise<string[]> {
+  if (!env.TEXT || !expr) return [];
+  try {
+    const r = await env.TEXT.prepare(
+      `SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 ORDER BY bm25(paper_fts, 20.0, 10.0, 5.0, 1.0) LIMIT ${LIST}`,
+    )
+      .bind(expr)
+      .all<{ r: number }>();
+    return (r.results ?? []).map((x) => decodeRowid(Number(x.r)).id);
+  } catch (e) {
+    console.warn("paper_fts search failed", expr, String(e));
+    return []; // the text index is optional: search still ranks on metadata
+  }
+}
+
+/** For papers with text: which have every term, and each one's best page (highest bm25 of its
+ *  pages; selecting bm25() and taking the max here is much cheaper than ORDER BY rank). */
+async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string) {
+  const all = new Set<string>();
+  const best = new Map<string, { page: number; snip: string }>();
+  if (!env.TEXT || !ids.length) return { all, best };
+  const T = env.TEXT;
+  const ph = ids.map((_, i) => `?${i + 2}`).join(",");
+  const stmts = [T.prepare(`SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 AND rowid IN (${ph})`).bind(allExpr, ...ids.map(paperRowid))];
+  if (pageExpr) {
+    for (const id of ids) {
+      const lo = paperRowid(id);
+      stmts.push(
+        T.prepare(
+          `SELECT rowid AS r, bm25(pages_fts) AS s, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip
+             FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN ?2 AND ?3`,
+        ).bind(pageExpr, lo + 1, lo + 9999, HL_OPEN, HL_CLOSE),
+      );
+    }
+  }
+  try {
+    const [allRows, ...pages] = await T.batch(stmts);
+    for (const x of (allRows.results ?? []) as { r: number }[]) all.add(decodeRowid(Number(x.r)).id);
+    pages.forEach((res, i) => {
+      let top: { r: number; s: number; snip: string } | null = null;
+      for (const x of (res.results ?? []) as { r: number; s: number; snip: string }[]) if (!top || x.s < top.s) top = x;
+      if (top) best.set(ids[i], { page: decodeRowid(Number(top.r)).page, snip: String(top.snip ?? "").replace(/\s+/g, " ").trim() });
+    });
+  } catch (e) {
+    console.warn("page lookup failed", String(e));
+  }
+  return { all, best };
+}
+
+/** Relevance-ranked search: page `page` (from 1) of `perPage` results. */
+export async function rankedSearch(env: Env, q: string, page: number, perPage: number): Promise<Ranked> {
+  const ts = queryTerms(q);
+  const allExpr = ftsExpr(ts, "all");
+  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [] };
+  const anyExpr = ftsExpr(ts, "any");
+  const pageExpr = ftsExpr(ts, "any", true);
+  const [metaRes, textIds] = await Promise.all([
+    env.DB.batch([
+      env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(allExpr),
+      metaList(env, allExpr),
+      ...(anyExpr && anyExpr !== allExpr ? [metaList(env, anyExpr)] : []),
+    ]),
+    textList(env, anyExpr),
+  ]);
+  const totalAllTerms = Number((metaRes[0].results?.[0] as { n?: number } | undefined)?.n ?? 0);
+  const allRows = (metaRes[1].results ?? []) as unknown as SearchHit[];
+  // one-word queries: the any-term list is the all-terms list, and counts again in the fusion
+  const anyRows = metaRes[2] ? ((metaRes[2].results ?? []) as unknown as SearchHit[]) : anyExpr ? allRows : [];
+  const rows = new Map<string, SearchHit>();
+  for (const r of [...anyRows, ...allRows]) rows.set(r.id, r); // all-terms highlights win
+  const metaAll = new Set(allRows.map((r) => r.id));
+  const ranked = fuse([allRows.map((r) => r.id), anyRows.map((r) => r.id), textIds], WEIGHTS);
+  const slice = ranked.slice((page - 1) * perPage, page * perPage);
+
+  // Papers found only through their text: their metadata, without highlights.
+  const missing = slice.filter((id) => !rows.has(id));
+  const textSet = new Set(textIds);
+  const [metaMissing, details] = await Promise.all([
+    missing.length
+      ? env.DB.prepare(`SELECT ${META_COLS} FROM papers p WHERE p.id IN (${missing.map((_, i) => `?${i + 1}`).join(",")})`)
+          .bind(...missing)
+          .all<ListItem>()
+      : Promise.resolve({ results: [] as ListItem[] }),
+    textDetails(env, slice.filter((id) => textSet.has(id)), allExpr, pageExpr),
+  ]);
+  for (const r of metaMissing.results ?? []) rows.set(r.id, { ...r, title_hl: "", authors_hl: "", snip: null });
+
+  const hits: RankedHit[] = [];
+  for (const id of slice) {
+    const r = rows.get(id);
+    if (!r) continue; // in the text index but no longer in papers
+    const b = details.best.get(id);
+    hits.push({
+      ...r,
+      match: metaAll.has(id) || details.all.has(id) ? "all" : "some",
+      page: b?.page ?? null,
+      page_snip: b?.snip ?? null,
+    });
+  }
+  return { total: ranked.length, totalAllTerms, hits };
+}
+
+/** Does a hit's abstract snippet show a matched term? */
+export const snipMatched = (s: string | null | undefined): boolean => !!s && s.includes(HL_OPEN);
