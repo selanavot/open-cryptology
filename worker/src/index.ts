@@ -14,6 +14,7 @@ import { apiSearch, eprintPage, homePage, json, notFound, searchPage } from "./p
 import { privacyPage } from "./privacy";
 import { severityPage } from "./severity";
 import { llmsTxt, robotsTxt } from "./text";
+import { handleFeedback, isFeedbackPath } from "./feedback";
 import { apiFulltext, serveText } from "./fulltext";
 import { indexNowKeyFile, pingIndexNow } from "./indexnow";
 import { siteOrigin, sitemap } from "./seo";
@@ -156,6 +157,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (isCommentsPath(path)) return handleComments(req, env, url);
   if (isPeoplePath(path)) return handlePeople(req, env, url);
   if (isAgentApiPath(path, req)) return handleAgentApi(req, env, url);
+  if (isFeedbackPath(path)) return handleFeedback(req, env, url);
   if (isAuthPath(path)) return handleAuth(req, env, url, ctx);
   if (path === "/account/bots") return handleBots(req, env, url);
   if (path === "/api/bots/token") return botToken(req, env, url);
@@ -218,7 +220,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     case "/sitemap.xml":
       return sitemap(env, url);
   }
-  if (path.startsWith("/api/")) return json({ error: "not_found", path }, 404, "public, max-age=60");
+  if (path.startsWith("/api/"))
+    return json({ error: "not_found", path, docs: `${url.origin}/llms.txt`, feedback: `${url.origin}/api/feedback` }, 404, "public, max-age=60");
   return notFound(env);
 }
 
