@@ -8,7 +8,7 @@
 // Without the TEXT database (or before paper_fts is filled) the first two lists still rank.
 import { ftsExpr, queryTerms, type Env, type ListItem, type SearchHit } from "./db";
 import { HL_CLOSE, HL_OPEN } from "./html";
-import { COMMON_META, COMMON_PAPER } from "./common";
+import { COMMON_META, COMMON_PAPER, FREQUENT_PAPER } from "./common";
 import { decodeRowid, pageRowid } from "./fulltext";
 
 const LIST = 100; // results taken from each list
@@ -112,8 +112,10 @@ async function textList(env: Env, expr: string): Promise<{ ids: string[]; meta?:
 
 /** For papers with text: which have every term, and each one's best page (best bm25 among its
  *  pages, picked first so that only that page gets a snippet: 2-4 times faster than a snippet of
- *  every matching page). */
-async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string) {
+ *  every matching page). The pick uses only the query's rarer terms (pickExpr): bm25 counts every
+ *  term over the whole index again in each paper's statement, ~4 ms a paper for a word such as
+ *  "threshold"; the snippet, which counts nothing, highlights all of pageExpr. */
+async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string, pickExpr: string) {
   const all = new Set<string>();
   const best = new Map<string, { page: number; snip: string }>();
   let by = "-";
@@ -129,11 +131,11 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
         // constraint and snippets every matching page in the index (1.2 s, and another paper's page).
         T.prepare(
           `WITH b AS (
-             SELECT rowid AS r FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER)
+             SELECT rowid AS r FROM pages_fts WHERE pages_fts MATCH ?6 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER)
               ORDER BY bm25(pages_fts) LIMIT 1)
            SELECT pages_fts.rowid AS r, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip
              FROM b CROSS JOIN pages_fts ON pages_fts.rowid = b.r WHERE pages_fts MATCH ?1`,
-        ).bind(pageExpr, lo + 1, lo + 9999, HL_OPEN, HL_CLOSE),
+        ).bind(pageExpr, lo + 1, lo + 9999, HL_OPEN, HL_CLOSE, pickExpr),
       );
     }
   }
@@ -162,6 +164,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const anyExpr = ftsExpr(ts, "any", false, COMMON_META);
   const textExpr = ftsExpr(ts, "any", false, COMMON_PAPER);
   const pageExpr = ftsExpr(ts, "any", true, COMMON_PAPER);
+  const pickExpr = ftsExpr(ts, "any", true, FREQUENT_PAPER);
   const [metaRes, text] = await Promise.all([
     env.DB.batch([
       env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(allExpr),
@@ -187,7 +190,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const textSet = new Set(textIds);
   const [[metaSlice, rowsMs], [details, pagesMs]] = await Promise.all([
     timed(slice.length ? env.DB.batch(sliceRows(env, slice, ftsExpr(ts, "any") || allExpr)) : Promise.resolve([] as D1Result[])),
-    timed(textDetails(env, slice.filter((id) => textSet.has(id)), allExpr, pageExpr)),
+    timed(textDetails(env, slice.filter((id) => textSet.has(id)), allExpr, pageExpr, pickExpr)),
   ]);
   const hl = new Map(((metaSlice[1]?.results ?? []) as Pick<SearchHit, "id" | "title_hl" | "authors_hl" | "snip">[]).map((r) => [r.id, r]));
   const rows = new Map<string, SearchHit>();
