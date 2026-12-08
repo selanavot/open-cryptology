@@ -66,7 +66,7 @@ test("query terms: all-terms query unchanged; any-term query drops unquoted stop
   const ts = queryTerms('"zero knowledge" lattic* author:boneh the of "the"');
   assert.equal(toFtsQuery('"zero knowledge" lattic* author:boneh the of "the"'), '"zero knowledge" "lattic"* authors : "boneh" "the" "of" "the"');
   assert.equal(ftsExpr(ts, "any"), '"zero knowledge" OR "lattic"* OR authors : "boneh" OR "the"');
-  assert.equal(ftsExpr(ts, "any", true), '"zero knowledge" OR "lattic"* OR "the"');
+  assert.equal(ftsExpr(ts, "any", true), '"zero knowledge" OR "lattic" OR "the"');
   assert.equal(toFtsQuery("zero-test a* x:y"), '"zero test" "a" "x y"');
 });
 
@@ -174,4 +174,9 @@ test("best pages by bm25 only when some word is rare", () => {
   assert.equal(hasRareTerm(queryTerms("lattic*")), false);
   assert.equal(hasRareTerm(queryTerms("the security of")), false);
   assert.equal(hasRareTerm(queryTerms("Graphiti-style")), true);
+});
+
+test("best-page lookups match a prefix as its stem", () => {
+  assert.equal(ftsExpr(queryTerms("lattic*"), "any", true), '"lattic"');
+  assert.equal(ftsExpr(queryTerms("lattic*"), "any"), '"lattic"*');
 });
