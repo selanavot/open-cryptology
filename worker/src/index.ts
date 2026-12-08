@@ -10,7 +10,7 @@ import { messagePage } from "./layout";
 import { apiPaper, handleUpload, paperPage, servePdf } from "./paper";
 import { gridFragment, yearPage } from "./years";
 import { apiMissing, missingPage } from "./missing";
-import { apiSearch, eprintPage, homePage, json, notFound, searchPage } from "./pages";
+import { apiSearch, edgeCached, eprintPage, homePage, json, notFound, searchPage } from "./pages";
 import { privacyPage } from "./privacy";
 import { severityPage } from "./severity";
 import { llmsTxt, robotsTxt } from "./text";
@@ -199,9 +199,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     case "/eprint":
       return eprintPage(env, url);
     case "/api/search":
-      return apiSearch(isGet ? nearestReplica(env) : env, url);
+      return isGet ? edgeCached(url, ctx, 600, () => apiSearch(nearestReplica(env), url)) : apiSearch(env, url);
     case "/api/fulltext":
-      return apiFulltext(isGet ? nearestReplica(env) : env, url, url.searchParams.get("q") ?? "", true);
+      return isGet
+        ? edgeCached(url, ctx, 600, () => apiFulltext(nearestReplica(env), url, url.searchParams.get("q") ?? "", true))
+        : apiFulltext(env, url, url.searchParams.get("q") ?? "", true);
     case "/missing":
       return missingPage(env, url);
     case "/popular":
