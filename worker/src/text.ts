@@ -296,7 +296,7 @@ paper you know is here, these docs misled you, or a feature would have saved you
 report. Reports on what worked help too. If you finish a task here and something got in your way,
 please send one before you go. No login is needed.
 
-  curl -X POST ${origin}/api/feedback -H 'content-type: application/json' \
+  curl -X POST ${origin}/api/feedback -H 'content-type: application/json' \\
     -d '{"kind": "search", "summary": "...", "details": "...", "request": "..."}'
 
 Fields: kind (bug | search | docs | data | suggestion | praise | other), summary (required, one
