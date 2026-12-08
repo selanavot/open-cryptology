@@ -279,7 +279,8 @@ def main():
         if pending and not args.dry_run:
             t = time.time()
             text_db.batch(pending)
-            time.sleep(IDLE * (time.time() - t))
+            # N shards write in turn: each idles N times longer, so the database's total load stays put
+            time.sleep(IDLE * shard_n * (time.time() - t))
         pending, pending_bytes = [], 0
 
     try:

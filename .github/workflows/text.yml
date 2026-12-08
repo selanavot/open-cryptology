@@ -21,7 +21,7 @@ on:
         required: false
         default: ""
       shards:
-        description: "Parallel jobs, each taking up to the limit (1-8; more for a big backfill)"
+        description: "Parallel jobs, each taking up to the limit (1-8). They share the same D1 write budget: more jobs help only while pdftotext is the bottleneck"
         required: false
         default: "1"
 
