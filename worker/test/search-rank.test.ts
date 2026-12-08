@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
 import { ftsExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
-import { fuse } from "../src/rank";
+import { coinedExpr, fuse } from "../src/rank";
 import { porter } from "../src/stem";
 
 interface P {
@@ -157,4 +157,13 @@ test("unknown operators are reported; titles, quotes and URLs are not operators"
   assert.equal(unknownOperator("Graphiti: Secure Graph Computation"), null);
   assert.equal(unknownOperator('"see sort:new" lattice'), null);
   assert.equal(unknownOperator("https://eprint.iacr.org/2024/123"), null);
+});
+
+test("coined names: one rare word gets the oldest-title list, topic words and phrases don't", () => {
+  assert.equal(coinedExpr(queryTerms("Kyber")), 'title : "Kyber"');
+  assert.equal(coinedExpr(queryTerms("Bulletproof*")), 'title : "Bulletproof"*');
+  assert.equal(coinedExpr(queryTerms("lattice")), "");
+  assert.equal(coinedExpr(queryTerms("Kyber Dilithium")), "");
+  assert.equal(coinedExpr(queryTerms('"Kyber"')), "");
+  assert.equal(coinedExpr(queryTerms("title:Kyber")), "");
 });
