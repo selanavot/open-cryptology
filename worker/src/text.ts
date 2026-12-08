@@ -197,6 +197,7 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
 - Text of a paper (Markdown): ${origin}/YYYY/NNN.md, one page: ${origin}/YYYY/NNN.md?page=N
   (front matter with the license and the PDF's sha256, then "## Page N" per PDF page).
   Machine-generated from the PDF for searchability: formulas, tables and figures may be garbled.
+  Raised and lowered text reads ^{..} and _{..} (Dec_{sk}); running headers and page numbers are left out.
   The PDF is the source of truth: quote and cite it, as ${origin}/YYYY/NNN.pdf#page=N (N is the
   PDF's page, not the printed page number). Not served for CC BY-NC-ND papers.
 - Search (HTML): ${origin}/search?q=QUERY   (also shows matching original manuscripts)

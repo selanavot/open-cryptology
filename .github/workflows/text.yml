@@ -1,5 +1,6 @@
 # Paper text: each paper's default PDF -> machine-generated text in the TEXT D1 database, for
-# full-text search and /YYYY/NNN.md (pipeline/extract_text.py). PDFs come from the mirror itself
+# full-text search and /YYYY/NNN.md (pipeline/extract_text.py; tesseract for pages without a usable
+# text layer). PDFs come from the mirror itself
 # (opencryptology.org, served from R2), never from eprint.iacr.org.
 # Each run takes the next --limit papers whose PDF changed or that have no text yet, newest first:
 # the first full pass (~29k papers) takes a few days of scheduled runs; after that a run handles
@@ -63,8 +64,11 @@ jobs:
             echo "::error title=Missing secret::Repository secret CLOUDFLARE_API_TOKEN is not set (Account > D1 > Edit)."
             exit 1
           fi
-      - name: Install pdftotext
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils && pdftotext -v
+      - name: Install pdftotext and tesseract
+        # tesseract reads pages without a usable text layer; the word list tells those pages apart
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils tesseract-ocr wamerican
+          pdftotext -v && tesseract --version | head -1
       - name: Extract
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
