@@ -302,16 +302,25 @@ test("dense list: a longer query brings in a paper no word list has; short queri
   const t = await setup(PAPERS);
   const d = fakeDense(["2024/1534", "2016/505"]);
   Object.assign(t.env, { AI: d.AI, VECTORIZE: d.VECTORIZE });
-  const q = "threshold signatures from oracles protocol";
+  const q = "threshold signatures from oracles committee"; // no paper has every term
   const r = await api(t, q);
   const ids = r.results.map((h: { id: string }) => h.id);
-  assert.equal(ids[0], "2019/114"); // the all-terms paper stays first
   assert.ok(ids.includes("2024/1534")); // only the dense list has it
   assert.deepEqual(d.calls.ai, [["Represent this sentence for searching relevant passages: " + q]]);
   await api(t, "threshold oracles");
   assert.equal(d.calls.ai.length, 1);
   const res = await t.fetch("/api/search?q=" + encodeURIComponent(q + " again"));
   assert.match(res.headers.get("server-timing") ?? "", /dense;dur=\d+;desc="ai \d+ vec \d+"/);
+});
+
+test("dense list: a lookup (1-3 papers hold every term) ranks without waiting for it", async () => {
+  const t = await setup(PAPERS);
+  const d = fakeDense(["2024/1534", "2016/505"], { slowMs: 50 });
+  Object.assign(t.env, { AI: d.AI, VECTORIZE: d.VECTORIZE });
+  const res = await t.fetch("/api/search?q=" + encodeURIComponent("threshold signatures from oracles protocol"));
+  assert.match(res.headers.get("server-timing") ?? "", /dense;dur=0;desc="lookup"/);
+  const ids = ((await res.json()) as { results: { id: string }[] }).results.map((h) => h.id);
+  assert.deepEqual(ids, ["2019/114"]);
 });
 
 test("dense list: a repeated query's list comes from the colo cache, without the model", async () => {
@@ -326,7 +335,7 @@ test("dense list: a repeated query's list comes from the colo cache, without the
     put: async (r: Request, res: Response) => void store.set(r.url, res),
   };
   try {
-    const q = "threshold signatures from oracles protocol";
+    const q = "threshold signatures from oracles committee";
     const first = await api(t, q);
     const res = await t.fetch(`/api/search?q=${encodeURIComponent(q)}&page=2`);
     assert.match(res.headers.get("server-timing") ?? "", /dense;dur=\d+;desc="cache"/);
@@ -342,8 +351,8 @@ test("dense list: a failing or slow model leaves the word lists' ranking", async
     const t = await setup(PAPERS);
     const d = fakeDense(["2024/1534"], opts);
     Object.assign(t.env, { AI: d.AI, VECTORIZE: d.VECTORIZE });
-    const r = await api(t, "threshold signatures from oracles protocol");
-    assert.deepEqual(r.results.map((h: { id: string }) => h.id), ["2019/114"]);
+    const r = await api(t, "threshold signatures from oracles committee");
+    assert.ok(r.results.length > 0 && !r.results.some((h: { id: string }) => h.id === "2024/1534"));
   }
 });
 

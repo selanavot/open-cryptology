@@ -28,6 +28,10 @@ const RRF_K = 20;
 const WEIGHTS = [3, 1, 1, 3, 1, 8, 8];
 /** Tokens allowed between the query's words beyond the query's own length (a word added or left out). */
 const NEAR_SLACK = 1;
+/** Don't wait for the dense list when this few papers (from 1) hold every term in their metadata:
+ *  a title or title-and-author lookup, which the word lists answer. 56% of real 4+ term searches
+ *  (2026-12-08); offline MRR review .612 -> .610, passages .671 -> .669, phrases the same. */
+const DENSE_SKIP_MAX = 3;
 
 /** Does the query have a word in under 10% of papers (not a prefix*)? Then bm25 is cheap and
  *  telling enough to pick a paper's best page by. */
@@ -75,7 +79,8 @@ export interface Ranked {
   /** Where each part of the second ran, and the SQL time D1 reports for it. */
   detailsBy: string;
   /** The dense list's steps in ms, e.g. "ai 80 vec 40", or where it timed out ("timeout" while
-   *  embedding, "ai 300 timeout" in Vectorize), "cache" from the colo's cache; "" when it didn't run. */
+   *  embedding, "ai 300 timeout" in Vectorize), "cache" from the colo's cache, "lookup" when the search
+   *  didn't wait for it (DENSE_SKIP_MAX); "" when it didn't run. */
   denseBy: string;
 }
 
@@ -262,9 +267,8 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   // cipher" matches 8 papers, not 22 with one more token; copied phrases R@10 .806 -> .826)
   const chunk = chunkExpr(ts, 0, "body");
   const twoLists = !!anyExpr && anyExpr !== allExpr;
-  const dense: { ran?: boolean; ai?: number; vec?: number; cached?: boolean } = {};
-  const [metaRes, text, [denseIds, denseMs]] = await Promise.all([
-    env.DB.batch([
+  const dense: { ran?: boolean; ai?: number; vec?: number; cached?: boolean; skipped?: boolean } = {};
+  const metaP = env.DB.batch([
       env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(allExpr),
       metaList(env, allExpr),
       ...(twoLists ? [metaList(env, anyExpr)] : []),
@@ -274,14 +278,23 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
               WHERE papers_fts MATCH ?1 ORDER BY p.year, p.num LIMIT 20`,
           ).bind(coined)]
         : []),
-    ]),
+  ]);
+  const allCount = (rs: D1Result[]): number => Number((rs[0]?.results?.[0] as { n?: number } | undefined)?.n ?? 0);
+  const never = new Promise<never>(() => {});
+  // the dense list keeps running (its answer goes to the cache), but this search ranks without it
+  const lookup = metaP.then(
+    (rs) => (allCount(rs) >= 1 && allCount(rs) <= DENSE_SKIP_MAX ? ((dense.skipped = true), [[] as string[], 0] as [string[], number]) : never),
+    () => never,
+  );
+  const [metaRes, text, [denseIds, denseMs]] = await Promise.all([
+    metaP,
     textList(env, textExpr, near && `body : ${near}`, chunk),
-    timed(denseList(env, q, ts, dense)),
+    Promise.race([timed(denseList(env, q, ts, dense)), lookup]),
   ]);
   const t1 = Date.now();
   const textIds = text.ids;
   const servedBy = `db ${where(metaRes[0]?.meta)} text ${where(text.meta)}`;
-  const totalAllTerms = Number((metaRes[0].results?.[0] as { n?: number } | undefined)?.n ?? 0);
+  const totalAllTerms = allCount(metaRes);
   const ids = (i: number) => ((metaRes[i]?.results ?? []) as { id: string }[]).map((r) => r.id);
   const allIds = ids(1);
   // one-word queries: the any-term list is the all-terms list, and counts again in the fusion
@@ -325,7 +338,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
     timing: { lists: t1 - t0, details: Date.now() - t1, rows: rowsMs, pages: pagesMs, dense: dense.ran ? denseMs : 0 },
     servedBy,
     detailsBy: `db ${batchWhere(metaSlice)} text ${details.by}`,
-    denseBy: !dense.ran ? "" : dense.cached ? "cache" : dense.ai === undefined ? "timeout" : `ai ${dense.ai}${dense.vec === undefined ? " timeout" : ` vec ${dense.vec}`}`,
+    denseBy: !dense.ran ? "" : dense.skipped ? "lookup" : dense.cached ? "cache" : dense.ai === undefined ? "timeout" : `ai ${dense.ai}${dense.vec === undefined ? " timeout" : ` vec ${dense.vec}`}`,
   };
 }
 
