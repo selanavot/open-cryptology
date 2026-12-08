@@ -6,6 +6,9 @@ export interface Env {
   PDFS: R2Bucket;
   /** Text of the papers' PDFs, one row per page (db/text-schema.sql). Unset = no full text. */
   TEXT?: D1Database;
+  /** Workers AI and the papers' title+abstract vectors (dense.ts). Unset = no meaning-based list. */
+  AI?: Ai;
+  VECTORIZE?: VectorizeIndex;
   ASSETS: Fetcher;
   SITE_NAME: string;
   REPO_URL: string;
@@ -225,7 +228,7 @@ export interface SearchHit extends ListItem {
 }
 
 /** Words left out of "any term" queries unless quoted: they match nearly every paper. */
-const STOP = new Set(
+export const STOP = new Set(
   "a an and are as at be by for from has have in is it its of on or that the this to was were with which via how what when where who why we our not no".split(" "),
 );
 

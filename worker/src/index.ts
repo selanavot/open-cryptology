@@ -28,6 +28,7 @@ import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
 import { prunePaperReads, recordPaperRead } from "./popular";
 import { countReads, popularPage, READS_CRON } from "./reads";
+import { syncVectors } from "./dense";
 import { handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
 
@@ -293,6 +294,13 @@ export default {
         countReads(env).then(
           (days) => console.log("reads counted", days.join(" ")),
           (e) => console.error("reads count failed", e instanceof Error ? e.message : String(e)),
+        ),
+      );
+      // New and changed papers into the search vectors (dense.ts).
+      ctx.waitUntil(
+        syncVectors(env).then(
+          (n) => console.log("vectors synced", n),
+          (e) => console.error("vectors sync failed", e instanceof Error ? e.message : String(e)),
         ),
       );
       return;

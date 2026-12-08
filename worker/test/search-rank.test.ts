@@ -8,6 +8,7 @@ import { pageRowid } from "../src/fulltext";
 import { coinedExpr, fuse, hasRareTerm, snippetExpr, textAllExpr } from "../src/rank";
 import { porter } from "../src/stem";
 import { searchParams } from "../src/pages";
+import { contentTerms, denseQueryText, syncVectors } from "../src/dense";
 
 interface P {
   id: string;
@@ -268,4 +269,73 @@ test("the search page's results come from the colo cache on a repeat", async () 
   } finally {
     g.caches.default = before;
   }
+});
+
+/** Fake Workers AI + Vectorize: the query vector is ignored, the index answers `near`. */
+function fakeDense(near: string[], opts: { fail?: boolean; slowMs?: number } = {}) {
+  const calls = { ai: [] as string[][], upserts: [] as string[] };
+  return {
+    calls,
+    AI: {
+      run: async (_m: string, i: { text: string[]; pooling?: string }) => {
+        assert.equal(i.pooling, "cls");
+        calls.ai.push(i.text);
+        if (opts.fail) throw new Error("AI down");
+        if (opts.slowMs) await new Promise((r) => setTimeout(r, opts.slowMs));
+        return { data: i.text.map(() => [1, 0, 0]) };
+      },
+    } as unknown as Ai,
+    VECTORIZE: {
+      query: async () => ({ matches: near.map((id, i) => ({ id, score: 1 - i / 100 })), count: near.length }),
+      upsert: async (vs: { id: string }[]) => (calls.upserts.push(...vs.map((v) => v.id)), { mutationId: "m" }),
+    } as unknown as VectorizeIndex,
+  };
+}
+
+test("dense list: only queries of 4+ content terms; operators and quotes left out of the embedded text", () => {
+  assert.equal(contentTerms(queryTerms("the key is not leaked")), 2);
+  assert.equal(contentTerms(queryTerms('selective failure attack on "oblivious transfer" title:MASCOT')), 4);
+  assert.equal(denseQueryText('title:MASCOT "oblivious transfer"  attack'), "MASCOT oblivious transfer attack");
+});
+
+test("dense list: a longer query brings in a paper no word list has; short queries don't embed", async () => {
+  const t = await setup(PAPERS);
+  const d = fakeDense(["2024/1534", "2016/505"]);
+  Object.assign(t.env, { AI: d.AI, VECTORIZE: d.VECTORIZE });
+  const q = "threshold signatures from oracles protocol";
+  const r = await api(t, q);
+  const ids = r.results.map((h: { id: string }) => h.id);
+  assert.equal(ids[0], "2019/114"); // the all-terms paper stays first
+  assert.ok(ids.includes("2024/1534")); // only the dense list has it
+  assert.deepEqual(d.calls.ai, [["Represent this sentence for searching relevant passages: " + q]]);
+  await api(t, "threshold oracles");
+  assert.equal(d.calls.ai.length, 1);
+});
+
+test("dense list: a failing or slow model leaves the word lists' ranking", async () => {
+  for (const opts of [{ fail: true }, { slowMs: 600 }]) {
+    const t = await setup(PAPERS);
+    const d = fakeDense(["2024/1534"], opts);
+    Object.assign(t.env, { AI: d.AI, VECTORIZE: d.VECTORIZE });
+    const r = await api(t, "threshold signatures from oracles protocol");
+    assert.deepEqual(r.results.map((h: { id: string }) => h.id), ["2019/114"]);
+  }
+});
+
+test("vector sync: embeds papers changed since the cursor, then moves it; starts where the offline fill stopped", async () => {
+  const t = await setup(PAPERS);
+  const d = fakeDense([]);
+  Object.assign(t.env, { AI: d.AI, VECTORIZE: d.VECTORIZE });
+  t.d1.run("UPDATE papers SET updated = '2026-01-0' || (rowid % 9) || 'T00:00:00Z'");
+  assert.equal(await syncVectors(t.env), 0); // all changed before the offline fill
+  const order = t.d1.rows<{ id: string; updated: string; title: string; abstract: string }>(
+    "SELECT id, updated, title, abstract FROM papers ORDER BY updated, id",
+  );
+  t.d1.run("INSERT INTO meta (key, value) VALUES ('dense_cursor', ?1)", `${order[0].updated}|${order[0].id}`);
+  assert.equal(await syncVectors(t.env), order.length - 1);
+  assert.deepEqual(d.calls.upserts, order.slice(1).map((p) => p.id));
+  assert.equal(d.calls.ai[0][0], `${order[1].title}. ${order[1].abstract}`);
+  const last = order[order.length - 1];
+  assert.equal(t.d1.rows<{ value: string }>("SELECT value FROM meta WHERE key = 'dense_cursor'")[0].value, `${last.updated}|${last.id}`);
+  assert.equal(await syncVectors(t.env), 0); // caught up
 });

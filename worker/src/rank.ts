@@ -6,18 +6,21 @@
 //   - papers matching any term there, weight 1;
 //   - papers matching any term in title/authors/abstract/text (the TEXT DB's paper_fts), weight 1;
 //   - for a one-word name (coinedExpr), papers with it in their title, oldest first, weight 3: the
-//     paper that named Kyber or PLONK has the name in its title like a hundred later ones, but first.
+//     paper that named Kyber or PLONK has the name in its title like a hundred later ones, but first;
+//   - for queries of 4+ content terms, papers whose title and abstract mean something close
+//     (dense.ts, Workers AI + Vectorize), weight 1.
 // Without the TEXT database (or before paper_fts is filled) the other lists still rank.
 import { ftsExpr, queryTerms, type Env, type ListItem, type SearchHit, type Term } from "./db";
 import { porter } from "./stem";
 import { HL_CLOSE, HL_OPEN } from "./html";
 import { COMMON_META, COMMON_PAPER, FREQUENT_PAPER } from "./common";
 import { decodeRowid, pageRowid } from "./fulltext";
+import { denseList } from "./dense";
 
 const LIST = 100; // results taken from each list
 export const RANKED_MAX = 200; // results of the fused list
 const RRF_K = 20;
-const WEIGHTS = [3, 1, 1, 3];
+const WEIGHTS = [3, 1, 1, 3, 1];
 
 /** Does the query have a word in under 10% of papers (not a prefix*)? Then bm25 is cheap and
  *  telling enough to pick a paper's best page by. */
@@ -57,7 +60,7 @@ export interface Ranked {
   hits: RankedHit[];
   /** ms: the ranked lists (first round trip), then the results' details (second), and in the
    *  second its two parts: the page's rows (main DB) and their best pages (TEXT DB). */
-  timing: { lists: number; details: number; rows: number; pages: number };
+  timing: { lists: number; details: number; rows: number; pages: number; dense: number };
   /** Where the first round trip's queries ran: D1 region, "*" when the primary answered. */
   servedBy: string;
   /** Where each part of the second ran, and the SQL time D1 reports for it. */
@@ -207,7 +210,7 @@ export function textAllExpr(ts: Term[]): string {
 export async function rankedSearch(env: Env, q: string, page: number, perPage: number): Promise<Ranked> {
   const ts = queryTerms(q);
   const allExpr = ftsExpr(ts, "all");
-  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [], timing: { lists: 0, details: 0, rows: 0, pages: 0 }, servedBy: "", detailsBy: "" };
+  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [], timing: { lists: 0, details: 0, rows: 0, pages: 0, dense: 0 }, servedBy: "", detailsBy: "" };
   const t0 = Date.now();
   // Any-term lists leave out words most documents hold (common.ts): same ranking, far less work.
   const anyExpr = ftsExpr(ts, "any", false, COMMON_META);
@@ -217,7 +220,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const byRank = hasRareTerm(ts);
   const coined = coinedExpr(ts);
   const twoLists = !!anyExpr && anyExpr !== allExpr;
-  const [metaRes, text] = await Promise.all([
+  const [metaRes, text, [denseIds, denseMs]] = await Promise.all([
     env.DB.batch([
       env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(allExpr),
       metaList(env, allExpr),
@@ -230,6 +233,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
         : []),
     ]),
     textList(env, textExpr),
+    timed(denseList(env, q, ts)),
   ]);
   const t1 = Date.now();
   const textIds = text.ids;
@@ -241,7 +245,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const anyIds = twoLists ? ids(2) : anyExpr ? allIds : [];
   const coinedIds = coined ? ids(twoLists ? 3 : 2) : [];
   const metaAll = new Set(allIds);
-  const ranked = fuse([allIds, anyIds, textIds, coinedIds], WEIGHTS);
+  const ranked = fuse([allIds, anyIds, textIds, coinedIds, denseIds], WEIGHTS);
   const slice = ranked.slice((page - 1) * perPage, page * perPage);
 
   // Round two: the page's rows with highlights (every query word, common ones too), and the best
@@ -274,7 +278,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
     total: ranked.length,
     totalAllTerms,
     hits,
-    timing: { lists: t1 - t0, details: Date.now() - t1, rows: rowsMs, pages: pagesMs },
+    timing: { lists: t1 - t0, details: Date.now() - t1, rows: rowsMs, pages: pagesMs, dense: denseIds.length ? denseMs : 0 },
     servedBy,
     detailsBy: `db ${batchWhere(metaSlice)} text ${details.by}`,
   };
