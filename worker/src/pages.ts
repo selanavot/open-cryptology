@@ -198,7 +198,7 @@ export async function runSearch(env: Env, sp: SearchParams) {
     if (sp.sort === "relevance") {
       const r = await rankedSearch(env, sp.q, sp.page, PER_PAGE);
       const t = r.timing;
-      const timing = `lists;dur=${t.lists};desc="${r.servedBy}", details;dur=${t.details};desc="${r.detailsBy}", rows;dur=${t.rows}, pages;dur=${t.pages}${t.dense ? `, dense;dur=${t.dense}` : ""}`;
+      const timing = `lists;dur=${t.lists};desc="${r.servedBy}", details;dur=${t.details};desc="${r.detailsBy}", rows;dur=${t.rows}, pages;dur=${t.pages}${r.denseBy ? `, dense;dur=${t.dense};desc="${r.denseBy}"` : ""}`;
       return { fts, total: r.total, totalAllTerms: r.totalAllTerms as number | null, hits: r.hits as (SearchHit | RankedHit)[], error: null, timing };
     }
     const r = await search(env, fts, sp.page, PER_PAGE, sp.sort);

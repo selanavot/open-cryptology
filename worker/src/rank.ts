@@ -65,6 +65,9 @@ export interface Ranked {
   servedBy: string;
   /** Where each part of the second ran, and the SQL time D1 reports for it. */
   detailsBy: string;
+  /** The dense list's steps in ms, e.g. "ai 80 vec 40", or where it timed out ("timeout" while
+   *  embedding, "ai 300 timeout" in Vectorize); "" when it didn't run. */
+  denseBy: string;
 }
 
 const where = (m: D1Meta | undefined): string =>
@@ -210,7 +213,7 @@ export function textAllExpr(ts: Term[]): string {
 export async function rankedSearch(env: Env, q: string, page: number, perPage: number): Promise<Ranked> {
   const ts = queryTerms(q);
   const allExpr = ftsExpr(ts, "all");
-  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [], timing: { lists: 0, details: 0, rows: 0, pages: 0, dense: 0 }, servedBy: "", detailsBy: "" };
+  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [], timing: { lists: 0, details: 0, rows: 0, pages: 0, dense: 0 }, servedBy: "", detailsBy: "", denseBy: "" };
   const t0 = Date.now();
   // Any-term lists leave out words most documents hold (common.ts): same ranking, far less work.
   const anyExpr = ftsExpr(ts, "any", false, COMMON_META);
@@ -220,6 +223,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const byRank = hasRareTerm(ts);
   const coined = coinedExpr(ts);
   const twoLists = !!anyExpr && anyExpr !== allExpr;
+  const dense: { ran?: boolean; ai?: number; vec?: number } = {};
   const [metaRes, text, [denseIds, denseMs]] = await Promise.all([
     env.DB.batch([
       env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(allExpr),
@@ -233,7 +237,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
         : []),
     ]),
     textList(env, textExpr),
-    timed(denseList(env, q, ts)),
+    timed(denseList(env, q, ts, dense)),
   ]);
   const t1 = Date.now();
   const textIds = text.ids;
@@ -278,9 +282,10 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
     total: ranked.length,
     totalAllTerms,
     hits,
-    timing: { lists: t1 - t0, details: Date.now() - t1, rows: rowsMs, pages: pagesMs, dense: denseIds.length ? denseMs : 0 },
+    timing: { lists: t1 - t0, details: Date.now() - t1, rows: rowsMs, pages: pagesMs, dense: dense.ran ? denseMs : 0 },
     servedBy,
     detailsBy: `db ${batchWhere(metaSlice)} text ${details.by}`,
+    denseBy: !dense.ran ? "" : dense.ai === undefined ? "timeout" : `ai ${dense.ai}${dense.vec === undefined ? " timeout" : ` vec ${dense.vec}`}`,
   };
 }
 
