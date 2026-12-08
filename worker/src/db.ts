@@ -301,6 +301,42 @@ export function ftsExpr(ts: Term[], mode: "all" | "any", bodyOnly = false, commo
     .join(mode === "any" ? " OR " : " ");
 }
 
+/** The query as typed, stricter than nearExpr: its unquoted words split at stopwords into runs,
+ *  each run an exact phrase, the runs near each other ("two calls to the cipher" ->
+ *  NEAR("two calls" "cipher", 3): the gap is the tokens outside the first and last run, plus
+ *  `slack`). One run is just that phrase ("selective failure attack"). No stopword is looked up,
+ *  which made the exact phrase cost 0.1-2.8 s. "" as nearExpr. */
+export function chunkExpr(ts: Term[], slack: number, column = ""): string {
+  const chunks: string[][] = [];
+  let cur: string[] = [];
+  let total = 0;
+  const close = () => {
+    if (cur.length) chunks.push(cur);
+    cur = [];
+  };
+  for (const t of ts.filter((t) => !t.col)) {
+    if (t.quoted || t.prefix) {
+      close();
+      chunks.push([t.prefix ? `${t.text}*` : t.text]);
+      total += t.text.split(" ").length;
+      continue;
+    }
+    for (const w of t.text.split(" ")) {
+      total++;
+      if (STOP.has(w.toLowerCase())) close();
+      else cur.push(w);
+    }
+  }
+  close();
+  const words = chunks.reduce((n, c) => n + c.join(" ").split(" ").length, 0);
+  if (words < 2 || words > 8) return "";
+  const phrase = (c: string[]) => (c.length === 1 && c[0].endsWith("*") ? `"${c[0].slice(0, -1)}"*` : `"${c.join(" ")}"`);
+  const col = column ? `${column} : ` : "";
+  if (chunks.length === 1) return col + phrase(chunks[0]);
+  const len = (c: string[]) => c.join(" ").split(" ").length;
+  return `${col}NEAR(${chunks.map(phrase).join(" ")}, ${total - len(chunks[0]) - len(chunks[chunks.length - 1]) + slack})`;
+}
+
 /** The query's words close together in a paper's text, as typed: an FTS5 NEAR group of its
  *  unquoted words (stopwords out, as they cost the most to match) and its "phrases" and prefix*
  *  terms, within as many tokens as the query has, plus `slack`. "two calls to the cipher" ->
