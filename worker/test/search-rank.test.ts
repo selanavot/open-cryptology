@@ -314,6 +314,29 @@ test("dense list: a longer query brings in a paper no word list has; short queri
   assert.match(res.headers.get("server-timing") ?? "", /dense;dur=\d+;desc="ai \d+ vec \d+"/);
 });
 
+test("dense list: a repeated query's list comes from the colo cache, without the model", async () => {
+  const t = await setup(PAPERS);
+  const d = fakeDense(["2024/1534", "2016/505"]);
+  Object.assign(t.env, { AI: d.AI, VECTORIZE: d.VECTORIZE });
+  const g = globalThis as unknown as { caches: { default: unknown } };
+  const before = g.caches.default;
+  const store = new Map<string, Response>();
+  g.caches.default = {
+    match: async (r: Request) => store.get(r.url)?.clone(),
+    put: async (r: Request, res: Response) => void store.set(r.url, res),
+  };
+  try {
+    const q = "threshold signatures from oracles protocol";
+    const first = await api(t, q);
+    const res = await t.fetch(`/api/search?q=${encodeURIComponent(q)}&page=2`);
+    assert.match(res.headers.get("server-timing") ?? "", /dense;dur=\d+;desc="cache"/);
+    assert.equal(d.calls.ai.length, 1);
+    assert.ok(first.results.some((h: { id: string }) => h.id === "2024/1534"));
+  } finally {
+    g.caches.default = before;
+  }
+});
+
 test("dense list: a failing or slow model leaves the word lists' ranking", async () => {
   for (const opts of [{ fail: true }, { slowMs: 600 }]) {
     const t = await setup(PAPERS);
