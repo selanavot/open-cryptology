@@ -184,16 +184,25 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   its PDF or text per 24 hours by people and AI assistants, best effort (crawlers and bulk downloads left out).
 - Sitemap of every paper page: ${origin}/sitemap.xml
 - Search (JSON): ${origin}/api/search?q=QUERY&page=1&sort=relevance|new
-  Supports "phrases", prefix*, and author:/title:/abstract: filters. sort=relevance ranks title,
-  authors, abstract and PDF text, includes papers with only some terms ("match": "all"|"some"; at most
-  200) and gives each one's "best_page"; sort=new lists papers with every term in title/authors/abstract. An ID query like "2024/123" is
-  reported in "id_match". It covers ePrint papers only; original manuscripts are listed at
-  ${origin}/api/manuscripts.
+  sort=relevance (default) searches title, authors, abstract and the PDF text of every paper with a
+  PDF. It returns the top 200 papers ("total" is the size of that list; "total_all_terms" is the
+  exact number with every term in title/authors/abstract), including papers with only some of the
+  terms ("match": "all"|"some"), so extra words never empty the results. sort=new lists only papers
+  with every term in title/authors/abstract, newest first; its "total" is exact, but pages stop at
+  50 (1000 results).
+  Terms: words match stemmed (triple = triples) and whole (OLE doesn't match VOLE); "a phrase";
+  prefix* (3+ characters); a hyphenated word is a phrase (public-key = "public key"); title:,
+  author:, abstract: limit a term to that field; fulltext: switches to full-text search (below).
+  Any other word: is an error, e.g. sort:new (sort= is a URL parameter). "2024/123" also fills "id_match".
+  Each relevance result whose PDF text matches has "best_page": its best-matching PDF page, a
+  snippet, and pdf_url ${origin}/YYYY/NNN.pdf#page=N, the form to cite (N is the PDF's page, not the
+  printed page number). ePrint papers only; original manuscripts: ${origin}/api/manuscripts.
 - Full-text search (JSON): ${origin}/api/fulltext?q=QUERY (or fulltext:"phrase" in /api/search).
-  Finds words, "phrases" and prefix* on one PDF page of each paper's PDF; combine with id:YYYY/NNN
-  (search one paper) and year:YYYY or year:YYYY..YYYY. Results are pages, newest paper first:
-  id, page, snippet, title, authors, license, withdrawn, pdf_url (…/YYYY/NNN.pdf#page=N),
-  text_url, url, api_url. "total" stops at 1000 ("total_is_lower_bound"); follow "next" for more.
+  Every PDF page with the words, "phrases" or prefix* (no ranking, no partial matches), newest paper
+  first; add id:YYYY/NNN (one paper) and year:YYYY or year:YYYY..YYYY. Use it to find every paper
+  that uses a term or quotes a definition; use /api/search to find papers about a topic.
+  Fields: id, page, snippet, title, authors, license, withdrawn, pdf_url (…/YYYY/NNN.pdf#page=N),
+  text_url, url, api_url. "total" counts up to 1000 ("total_is_lower_bound"); follow "next" for more.
 - Text of a paper (Markdown): ${origin}/YYYY/NNN.md, one page: ${origin}/YYYY/NNN.md?page=N
   (front matter with the license and the PDF's sha256, then "## Page N" per PDF page).
   Machine-generated from the PDF for searchability: formulas, tables and figures may be garbled.
@@ -203,7 +212,7 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
 - Search (HTML): ${origin}/search?q=QUERY   (also shows matching original manuscripts)
 - Search result fields: id, title, authors, category, license, submitted, withdrawn, withdrawn_on,
   has_pdf, pdf_url (null if we have no PDF), upload_url (where a person can upload a missing PDF),
-  snippet, url, api_url.
+  snippet, url, api_url; with sort=relevance also match and best_page (null when no page matches).
 - Comments on a paper (JSON): ${origin}/api/papers/YYYY/NNN/comments (see "Comments").
 - About the mirror (HTML): ${origin}/eprint   Home: ${origin}/   Contact form: ${origin}/contact
   Terms: ${origin}/terms   Privacy: ${origin}/privacy
