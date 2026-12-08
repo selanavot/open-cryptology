@@ -80,6 +80,8 @@ export function requestLine(req: Request, u: URL, status: number, ms: number, re
     secFetchDest: header(req, "sec-fetch-dest", 40),
     signedIn: /(?:^|;\s*)__Host-oc_session=/.test(req.headers.get("cookie") ?? ""),
     login: loginName(req),
+    // search stage times and which D1 region answered (Workers Logs only; with colo above)
+    timing: res?.headers.get("server-timing")?.slice(0, 300) || undefined,
   };
   return { ...line, ...clientOf(line) };
 }
