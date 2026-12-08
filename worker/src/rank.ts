@@ -160,7 +160,7 @@ async function textList(env: Env, expr: string, near: string, chunk: string): Pr
 export const snippetExpr = (pageExpr: string, pickExpr: string): string =>
   pageExpr.split(" OR ").length > 4 && pickExpr ? pickExpr : pageExpr;
 
-async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string, pickExpr: string, byRank: boolean, near = "", nearSnip = "") {
+async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string, pickExpr: string, byRank: boolean, near = "", nearSnip = "", chunk = "") {
   const all = new Set<string>();
   const best = new Map<string, { page: number; snip: string; near: boolean }>();
   let by = "-";
@@ -202,9 +202,21 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
       );
     }
   }
-  // Last, so it wins: the page where the query's words are close together, as typed (95% of
-  // copied phrases got their own page this way; the bm25 or first-page pick above, 22%).
-  if (near) stmts.push(bestPages(nearSnip, near));
+  // Last, so they win: the first page where the query's words are close together, then the first
+  // page with its runs of words as typed (copied phrases: 95% get their own page, as with bm25
+  // over the near pages, which cost 20-190 ms more; the picks above, 22%).
+  const firstPages = (pick: string) =>
+    T.prepare(
+      `WITH b AS (
+         SELECT min(rowid) AS r FROM pages_fts
+          WHERE pages_fts MATCH ?2 AND rowid BETWEEN ${Math.min(...los) + 1} AND ${Math.max(...los) + 9999} AND (${ranges})
+          GROUP BY rowid / 10000)
+       SELECT pages_fts.rowid AS r, snippet(pages_fts, 0, ?3, ?4, '…', 32) AS snip
+         FROM b CROSS JOIN pages_fts ON pages_fts.rowid = b.r WHERE pages_fts MATCH ?1`,
+    ).bind(nearSnip, pick, HL_OPEN, HL_CLOSE);
+  const nearFrom = stmts.length - 1;
+  if (near) stmts.push(firstPages(near));
+  if (near && chunk) stmts.push(firstPages(chunk));
   try {
     const rs = await T.batch(stmts);
     by = batchWhere(rs);
@@ -213,7 +225,7 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
     pages.forEach((res, i) => {
       for (const x of (res.results ?? []) as { r: number; snip: string }[]) {
         const { id, page } = decodeRowid(Number(x.r));
-        best.set(id, { page, snip: String(x.snip ?? "").replace(/\s+/g, " ").trim(), near: !!near && i === pages.length - 1 });
+        best.set(id, { page, snip: String(x.snip ?? "").replace(/\s+/g, " ").trim(), near: i >= nearFrom });
       }
     });
   } catch (e) {
@@ -284,7 +296,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const [[metaSlice, rowsMs], [details, pagesMs]] = await Promise.all([
     timed(slice.length ? env.DB.batch(sliceRows(env, slice, ftsExpr(ts, "any") || allExpr)) : Promise.resolve([] as D1Result[])),
     // author:/title:/abstract: only: no page can match, and the metadata lists already say "all"
-    timed(textDetails(env, ts.some((t) => !t.col) ? slice : [], textAllExpr(ts), pageExpr, pickExpr, byRank, near, nearSnipExpr(ts))),
+    timed(textDetails(env, ts.some((t) => !t.col) ? slice : [], textAllExpr(ts), pageExpr, pickExpr, byRank, near, nearSnipExpr(ts), chunkExpr(ts, 0))),
   ]);
   const hl = new Map(((metaSlice[1]?.results ?? []) as Pick<SearchHit, "id" | "title_hl" | "authors_hl" | "snip">[]).map((r) => [r.id, r]));
   const rows = new Map<string, SearchHit>();
