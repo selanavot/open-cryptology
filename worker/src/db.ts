@@ -301,6 +301,24 @@ export function ftsExpr(ts: Term[], mode: "all" | "any", bodyOnly = false, commo
     .join(mode === "any" ? " OR " : " ");
 }
 
+/** The query's words close together in a paper's text, as typed: an FTS5 NEAR group of its
+ *  unquoted words (stopwords out, as they cost the most to match) and its "phrases" and prefix*
+ *  terms, within as many tokens as the query has, plus `slack`. "two calls to the cipher" ->
+ *  NEAR("two" "calls" "cipher", 4). Finds a sentence or phrase typed without quotes, and the page
+ *  it is on. "" with fewer than 2 or more than 8 such terms (a long description is not a phrase).
+ *  `column` prefixes it (paper_fts has title/authors/abstract/body; pages_fts only body). */
+export function nearExpr(ts: Term[], slack: number, column = ""): string {
+  const free = ts.filter((t) => !t.col);
+  const parts: string[] = [];
+  for (const t of free) {
+    if (t.quoted || t.prefix) parts.push(`"${t.text}"${t.prefix ? "*" : ""}`);
+    else for (const w of t.text.split(" ")) if (!STOP.has(w.toLowerCase())) parts.push(`"${w}"`);
+  }
+  if (parts.length < 2 || parts.length > 8) return "";
+  const tokens = free.reduce((n, t) => n + t.text.split(" ").length, 0);
+  return `${column ? `${column} : ` : ""}NEAR(${parts.join(" ")}, ${Math.max(0, tokens - 2) + slack})`;
+}
+
 const OPERATORS = new Set(["title", "author", "authors", "abstract", "fulltext"]);
 
 /** The first `word:` in a query that isn't a search operator ("sort:new"), or null. Quoted text,

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
-import { ftsExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
+import { ftsExpr, nearExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
 import { coinedExpr, fuse, hasRareTerm, snippetExpr, textAllExpr } from "../src/rank";
 import { porter } from "../src/stem";
@@ -340,4 +340,37 @@ test("vector sync: embeds papers changed since the cursor, then moves it; starts
   const last = order[order.length - 1];
   assert.equal(t.d1.rows<{ value: string }>("SELECT value FROM meta WHERE key = 'dense_cursor'")[0].value, `${last.updated}|${last.id}`);
   assert.equal(await syncVectors(t.env), 0); // caught up
+});
+
+test("near expression: the query's words close together, stopwords out; not for one word or a description", () => {
+  assert.equal(nearExpr(queryTerms("two calls to the cipher"), 1), 'NEAR("two" "calls" "cipher", 4)');
+  assert.equal(nearExpr(queryTerms('"selective failure" attack author:Keller'), 1, "body"), 'body : NEAR("selective failure" "attack", 2)');
+  assert.equal(nearExpr(queryTerms("lattic* sieving"), 0), 'NEAR("lattic"* "sieving", 0)');
+  assert.equal(nearExpr(queryTerms("the cipher"), 1), "");
+  assert.equal(nearExpr(queryTerms("one two three four five six seven eight nine"), 1), "");
+});
+
+const PHRASE_PAPERS: P[] = [
+  {
+    id: "2013/618",
+    title: "Online authenticated encryption",
+    abstract: "A new mode of operation.",
+    pages: ["Introduction.", "Related work on modes.", "Each block costs two calls to the cipher in our mode."],
+  },
+  {
+    id: "2020/100",
+    title: "Two cipher calls are enough",
+    abstract: "A cipher whose calls take two rounds.",
+    pages: ["The cipher.", "Many calls are made here, and later on.", "Two of them."],
+  },
+];
+
+test("a phrase typed without quotes finds the paper whose text has it, and shows that page", async () => {
+  const t = await setup(PHRASE_PAPERS);
+  const r = await api(t, "two calls to the cipher");
+  assert.equal(r.results[0].id, "2013/618");
+  assert.equal(r.results[0].best_page.page, 3);
+  assert.match(r.results[0].best_page.snippet, /two calls to the cipher/);
+  const html = await t.text("/search?q=" + encodeURIComponent("two calls to the cipher"));
+  assert.match(html, /href="\/2013\/618\.pdf#page=3">p\. 3<\/a>/);
 });

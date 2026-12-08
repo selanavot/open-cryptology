@@ -48,11 +48,12 @@ function resultItem(p: ListItem, hit?: SearchHit | RankedHit): Html {
 </div>`;
 }
 
-/** The abstract snippet when it shows a matched word, else the best PDF page's. */
+/** The best PDF page's snippet when the page has the query's words close together (a phrase or
+ *  sentence typed) or the abstract shows none of them; else the abstract's. */
 function snippetLine(p: ListItem, hit?: SearchHit | RankedHit): Html | "" {
   if (!hit) return "";
   const r = "match" in hit ? hit : null;
-  if (r?.page && r.page_snip && !(hit.snip ?? "").includes(HL_OPEN)) {
+  if (r?.page && r.page_snip && (r.page_near || !(hit.snip ?? "").includes(HL_OPEN))) {
     return html`<p class="search-abstract"><a href="/${p.id}.pdf#page=${r.page}">p. ${r.page}</a> ${highlighted(r.page_snip)}</p>`;
   }
   return hit.snip ? html`<p class="search-abstract">${highlighted(hit.snip)}</p>` : "";
