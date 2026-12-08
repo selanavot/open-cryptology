@@ -65,4 +65,4 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: f1a5c2273555ad714cc5911124e671a7
-        run: bash scripts/deploy.sh --ci -c worker/wrangler.text.jsonc
+        run: bash scripts/deploy.sh --ci -c worker/wrangler.text.jsonc ${{ inputs.schema_applied && '--schema-applied' || '' }}
