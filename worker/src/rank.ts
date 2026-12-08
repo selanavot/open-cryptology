@@ -119,7 +119,7 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
   let by = "-";
   if (!env.TEXT || !ids.length) return { all, best, by };
   const T = env.TEXT;
-  const ph = ids.map((_, i) => `?${i + 2}`).join(",");
+  const ph = ids.map((_, i) => `CAST(?${i + 2} AS INTEGER)`).join(",");
   const stmts = [T.prepare(`SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 AND rowid IN (${ph})`).bind(allExpr, ...ids.map(paperRowid))];
   if (pageExpr) {
     for (const id of ids) {
@@ -128,7 +128,7 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
         T.prepare(
           `SELECT rowid AS r, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip
              FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid = (
-               SELECT rowid FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN ?2 AND ?3
+               SELECT rowid FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER)
                 ORDER BY bm25(pages_fts) LIMIT 1)`,
         ).bind(pageExpr, lo + 1, lo + 9999, HL_OPEN, HL_CLOSE),
       );

@@ -23,6 +23,9 @@ const MAX_PAGE = 9999;
 const MAX_QUERY = 1000; // characters of a query we read
 
 /** rowid of a page: newest paper first, then pages in order (db/text-schema.sql). */
+// D1 binds every JS number as REAL, and FTS5 uses a rowid constraint only against an INTEGER: bound
+// rowids go through CAST(? AS INTEGER), or a lookup scans the whole table (a .md page read all
+// 274k pages: 3.2 s against 0.3 ms).
 export const pageRowid = (year: number, num: number, page: number): number =>
   (9999 - year) * 1e9 + (99999 - num) * 1e4 + page;
 
@@ -158,12 +161,12 @@ export async function searchText(
   const lo = Math.max(tq.lo, after + 1);
   const [count, rows] = await text.batch([
     text
-      .prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN ?2 AND ?3 LIMIT ${COUNT_CAP + 1})`)
+      .prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER) LIMIT ${COUNT_CAP + 1})`)
       .bind(tq.fts, tq.lo, tq.hi),
     text
       .prepare(
         `SELECT rowid AS r, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip FROM pages_fts
-          WHERE pages_fts MATCH ?1 AND rowid BETWEEN ?2 AND ?3 ORDER BY rowid LIMIT ?6`,
+          WHERE pages_fts MATCH ?1 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER) ORDER BY rowid LIMIT ?6`,
       )
       .bind(tq.fts, lo, tq.hi, HL_OPEN, HL_CLOSE, limit + 1),
   ]);
@@ -293,7 +296,7 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
     if (!(n >= 1 && n <= doc.pages)) return plain(400, `page must be 1 to ${doc.pages}.`, "public, max-age=600");
     first = last = n;
   }
-  const r = await env.TEXT!.prepare("SELECT rowid AS r, body FROM pages_fts WHERE rowid BETWEEN ?1 AND ?2")
+  const r = await env.TEXT!.prepare("SELECT rowid AS r, body FROM pages_fts WHERE rowid BETWEEN CAST(?1 AS INTEGER) AND CAST(?2 AS INTEGER)")
     .bind(pageRowid(year, num, first), pageRowid(year, num, last))
     .all<{ r: number; body: string }>();
   const bodies = new Map<number, string>();
