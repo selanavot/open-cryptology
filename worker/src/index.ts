@@ -129,7 +129,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (suffix.startsWith("/versions")) return redirect(url, `/${id}#versions`, 302);
     if (suffix === ".md") {
       if (path !== `/${id}.md`) return redirect(url, `/${id}.md`);
-      return serveText(nearestReplica(env), url, year, num);
+      return serveText(nearestReplica(env, req), url, year, num);
     }
     if (suffix.startsWith("/text")) return redirect(url, `/${id}.md`, 302);
     if (suffix === ".pdf") {
@@ -196,14 +196,14 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     case "/":
       return homePage(env, url);
     case "/search":
-      return searchPage(isGet ? nearestReplica(env) : env, url);
+      return searchPage(isGet ? nearestReplica(env, req) : env, url);
     case "/eprint":
       return eprintPage(env, url);
     case "/api/search":
-      return isGet ? edgeCached(url, ctx, 600, () => apiSearch(nearestReplica(env), url)) : apiSearch(env, url);
+      return isGet ? edgeCached(url, ctx, 600, () => apiSearch(nearestReplica(env, req), url)) : apiSearch(env, url);
     case "/api/fulltext":
       return isGet
-        ? edgeCached(url, ctx, 600, () => apiFulltext(nearestReplica(env), url, url.searchParams.get("q") ?? "", true))
+        ? edgeCached(url, ctx, 600, () => apiFulltext(nearestReplica(env, req), url, url.searchParams.get("q") ?? "", true))
         : apiFulltext(env, url, url.searchParams.get("q") ?? "", true);
     case "/missing":
       return missingPage(env, url);
