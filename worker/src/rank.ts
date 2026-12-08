@@ -134,6 +134,11 @@ async function textList(env: Env, expr: string): Promise<{ ids: string[]; meta?:
  *  "threshold"; the snippet, which counts nothing, highlights all of pageExpr. With no rare term at
  *  all ("zero knowledge", lattic*, "the security of") the first matching page is taken instead:
  *  bm25 over such terms cost 10-15 ms a paper and has little to tell pages apart with. */
+/** Terms a best page's snippet highlights: all page terms for short queries; for long ones (pasted
+ *  titles) the rare terms that picked the page: snippet() costs ~3 ms a page with 8 terms. */
+export const snippetExpr = (pageExpr: string, pickExpr: string): string =>
+  pageExpr.split(" OR ").length > 4 && pickExpr ? pickExpr : pageExpr;
+
 async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: string, pickExpr: string, byRank: boolean) {
   const all = new Set<string>();
   const best = new Map<string, { page: number; snip: string }>();
@@ -156,7 +161,7 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
          b AS (SELECT r FROM (SELECT r, row_number() OVER (PARTITION BY r / 10000 ORDER BY o, r) AS n FROM s) WHERE n = 1)
          SELECT pages_fts.rowid AS r, snippet(pages_fts, 0, ?3, ?4, '…', 32) AS snip
            FROM b CROSS JOIN pages_fts ON pages_fts.rowid = b.r WHERE pages_fts MATCH ?1`,
-      ).bind(pageExpr, pickExpr, HL_OPEN, HL_CLOSE),
+      ).bind(snippetExpr(pageExpr, pickExpr), pickExpr, HL_OPEN, HL_CLOSE),
     );
   } else if (pageExpr) {
     // first matching page of each paper: a cheap seek per paper, no whole-index counts

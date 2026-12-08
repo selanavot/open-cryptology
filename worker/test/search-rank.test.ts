@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
 import { ftsExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
-import { coinedExpr, fuse, hasRareTerm, textAllExpr } from "../src/rank";
+import { coinedExpr, fuse, hasRareTerm, snippetExpr, textAllExpr } from "../src/rank";
 import { porter } from "../src/stem";
 import { searchParams } from "../src/pages";
 
@@ -210,4 +210,10 @@ test("the text all-terms check leaves out words most papers hold, keeping phrase
   assert.equal(e("Bounds of decryption failure in NTRUEncrypt"), '"decryption" "failure" "NTRUEncrypt"');
   assert.equal(e('public-key "the" scheme of'), '"public key" "the"');
   assert.equal(e("the of"), '"the" "of"');
+});
+
+test("long queries' snippets highlight only the rare terms that picked the page", () => {
+  assert.equal(snippetExpr('"selective failure" OR "attack" OR "MASCOT"', '"MASCOT"'), '"selective failure" OR "attack" OR "MASCOT"');
+  assert.equal(snippetExpr('"a" OR "b" OR "c" OR "d" OR "e"', '"e"'), '"e"');
+  assert.equal(snippetExpr('"a" OR "b" OR "c" OR "d" OR "e"', ""), '"a" OR "b" OR "c" OR "d" OR "e"');
 });
