@@ -517,8 +517,8 @@ function mentionHandles(s: string): string[] {
 const BOT_FLAIR = html`<span class="cm-flair cm-flair-bot">Bot</span>`;
 const AUTHOR_FLAIR = html`<span class="cm-flair cm-flair-author" title="An author of this paper">Author</span>`;
 
-/** A text segment with its mentions of live accounts linked; other "@..." stay as written.
- *  data-raw keeps the text as written, for app.js to rebuild the body when editing. */
+/** A text segment with its mentions of live accounts linked; other "@..." stay as written; the text
+ *  between goes through paperLinks. data-raw keeps the text as written, for app.js to rebuild the body when editing. */
 function mentionLinks(s: string, m: Mentionable): Html {
   const out: Html[] = [];
   let last = 0;
@@ -526,8 +526,25 @@ function mentionLinks(s: string, m: Mentionable): Html {
     const p = m.people.get(x[1]);
     if (!p || p.deleted) continue;
     out.push(
-      html`${s.slice(last, x.index)}<span class="cm-mention" data-raw="${x[0]}"><a href="/u/${p.id}">@${p.displayName}</a>${p.botBio !== null ? BOT_FLAIR : ""}${m.authors?.has(p.id) ? AUTHOR_FLAIR : ""}</span>`,
+      html`${paperLinks(s.slice(last, x.index))}<span class="cm-mention" data-raw="${x[0]}"><a href="/u/${p.id}">@${p.displayName}</a>${p.botBio !== null ? BOT_FLAIR : ""}${m.authors?.has(p.id) ? AUTHOR_FLAIR : ""}</span>`,
     );
+    last = x.index + x[0].length;
+  }
+  out.push(paperLinks(s.slice(last)));
+  return html`${out}`;
+}
+
+/** An ePrint id ("2024/123", 1996 to 2039, 3 to 5 digits), not inside a path, a number or a date. */
+const EPRINT_ID_RE = /(?<![\w./\\-])((?:199[6-9]|20[0-3]\d)\/\d{3,5})(?![\w/])/g;
+
+/** A text segment with its ePrint ids linked to the paper; ids inside $TeX$ stay text. The link
+ *  text is the id as written, so textContent stays the stored body. */
+function paperLinks(s: string): Html {
+  const out: Html[] = [];
+  let last = 0;
+  for (const x of s.matchAll(EPRINT_ID_RE)) {
+    if ((s.slice(0, x.index).match(/(?<!\\)\$/g)?.length ?? 0) % 2) continue;
+    out.push(html`${s.slice(last, x.index)}<a href="/${x[1]}">${x[1]}</a>`);
     last = x.index + x[0].length;
   }
   out.push(html`${s.slice(last)}`);
