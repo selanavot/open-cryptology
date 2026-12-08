@@ -241,3 +241,9 @@ test("API search answers come from the colo cache on a repeat; errors aren't kep
     g.caches.default = before;
   }
 });
+
+test("best-page lookups split hyphenated phrases with stopwords", () => {
+  const ts = queryTerms('On-the-fly multikey proof-of-stake "out of band" public-key');
+  assert.equal(ftsExpr(ts, "any", true), '"fly" OR "multikey" OR "proof" OR "stake" OR "out of band" OR "public key"');
+  assert.equal(ftsExpr(ts, "all"), '"On the fly" "multikey" "proof of stake" "out of band" "public key"');
+});

@@ -259,6 +259,15 @@ export function queryTerms(q: string): Term[] {
  *  documents hold: bm25 gives them no weight, but an OR visits every document that has them. If
  *  that leaves nothing, the rarest of them stays. */
 export function ftsExpr(ts: Term[], mode: "all" | "any", bodyOnly = false, common?: Map<string, number>): string {
+  // Best-page lookups split a hyphenated phrase with stopwords into its other words (on-the-fly ->
+  // fly, proof-of-stake -> proof, stake): the phrase reads the position lists of "the" and "of"
+  // across the whole index for bm25 and snippets (80-100 ms for 20 papers, 11-26 ms split).
+  if (bodyOnly)
+    ts = ts.flatMap((t) =>
+      !t.quoted && !t.prefix && !t.col && t.text.includes(" ") && t.text.split(" ").some((w) => STOP.has(w.toLowerCase()))
+        ? t.text.split(" ").filter((w) => !STOP.has(w.toLowerCase())).map((w) => ({ ...t, text: w }))
+        : [t],
+    );
   let keep = ts.filter(
     (t) => !(bodyOnly && t.col) && !(mode === "any" && !t.quoted && !t.text.includes(" ") && STOP.has(t.text.toLowerCase())),
   );
