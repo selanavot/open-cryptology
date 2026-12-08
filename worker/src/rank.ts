@@ -8,6 +8,7 @@
 // Without the TEXT database (or before paper_fts is filled) the first two lists still rank.
 import { ftsExpr, queryTerms, type Env, type ListItem, type SearchHit } from "./db";
 import { HL_CLOSE, HL_OPEN } from "./html";
+import { COMMON_META, COMMON_PAPER } from "./common";
 import { decodeRowid, pageRowid } from "./fulltext";
 
 const LIST = 100; // results taken from each list
@@ -115,15 +116,17 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const ts = queryTerms(q);
   const allExpr = ftsExpr(ts, "all");
   if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [] };
-  const anyExpr = ftsExpr(ts, "any");
-  const pageExpr = ftsExpr(ts, "any", true);
+  // Any-term lists leave out words most documents hold (common.ts): same ranking, far less work.
+  const anyExpr = ftsExpr(ts, "any", false, COMMON_META);
+  const textExpr = ftsExpr(ts, "any", false, COMMON_PAPER);
+  const pageExpr = ftsExpr(ts, "any", true, COMMON_PAPER);
   const [metaRes, textIds] = await Promise.all([
     env.DB.batch([
       env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(allExpr),
       metaList(env, allExpr),
       ...(anyExpr && anyExpr !== allExpr ? [metaList(env, anyExpr)] : []),
     ]),
-    textList(env, anyExpr),
+    textList(env, textExpr),
   ]);
   const totalAllTerms = Number((metaRes[0].results?.[0] as { n?: number } | undefined)?.n ?? 0);
   const allRows = (metaRes[1].results ?? []) as unknown as SearchHit[];
