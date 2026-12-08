@@ -68,7 +68,16 @@ dirty=$(git status --porcelain --untracked-files=no
 $dirty"
 
 # 2. The live version must be older than HEAD.
-live_version() { wr deployments status --json 2>/dev/null | node -e '
+live_version() {
+  local out err
+  err=$(mktemp)
+  if ! out=$(wr deployments status --json 2>"$err"); then
+    # a Worker never deployed (the first deploy of a new one): no live version
+    if grep -q "does not exist on your account" "$err"; then rm -f "$err"; return 0; fi
+    rm -f "$err"; return 1
+  fi
+  rm -f "$err"
+  printf '%s' "$out" | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
     const d = JSON.parse(s); const v = (d.versions || []).sort((a, b) => b.percentage - a.percentage)[0];
     process.stdout.write(v ? v.version_id : "");
