@@ -380,15 +380,17 @@ export const toFtsQuery = (q: string): string => ftsExpr(queryTerms(q), "all");
  * read replication is on, for read-only pages such as search: both databases run in eastern North
  * America, and a search from Asia waited about 0.2 s per round trip. A replica can lag the primary
  * by a few seconds; writes made in the request still go to the primary.
+ *
+ * Except TEXT for requests from North America: there its replica (5 GB, few reads) cost SQL +
+ * 65 ms at p50 and 300-1000 ms cold, the primary SQL + 44 (live, 2026-12-08: search p50/p95
+ * 365/623 ms from the primary, 440/733 from the replica). No session for that: a session moves
+ * to a replica after its first query.
  */
-export function nearestReplica(env: Env): Env {
+export function nearestReplica(env: Env, req?: Request): Env {
   const session = (d: D1Database | undefined): D1Database | undefined =>
     d && typeof d.withSession === "function" ? (d.withSession("first-unconstrained") as unknown as D1Database) : d;
-  // Trial (2026-12-08): a TEXT call from its replica costs its SQL + 50 ms warm and 300-1000 ms
-  // cold (5 GB, few reads), from the primary SQL + 40 (Dallas). Half the requests read TEXT
-  // without a session, so from the primary (a session moves to a replica after its first query);
-  // Server-Timing marks those "*". Keep the faster one.
-  return { ...env, DB: session(env.DB)!, TEXT: Math.random() < 0.5 ? env.TEXT : session(env.TEXT) };
+  const fromNA = (req?.cf as { continent?: string } | undefined)?.continent === "NA";
+  return { ...env, DB: session(env.DB)!, TEXT: fromNA ? env.TEXT : session(env.TEXT) };
 }
 
 export async function search(
