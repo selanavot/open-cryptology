@@ -246,7 +246,9 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const byRank = hasRareTerm(ts);
   const coined = coinedExpr(ts);
   const near = nearExpr(ts, NEAR_SLACK);
-  const chunk = chunkExpr(ts, NEAR_SLACK, "body");
+  // no slack: the runs as far apart as the query's stopwords, as typed ("two calls to the
+  // cipher" matches 8 papers, not 22 with one more token; copied phrases R@10 .806 -> .826)
+  const chunk = chunkExpr(ts, 0, "body");
   const twoLists = !!anyExpr && anyExpr !== allExpr;
   const dense: { ran?: boolean; ai?: number; vec?: number } = {};
   const [metaRes, text, [denseIds, denseMs]] = await Promise.all([
