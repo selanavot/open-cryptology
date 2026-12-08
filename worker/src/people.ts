@@ -60,6 +60,13 @@ function matches(u: User, q: string, qWords: string[]): boolean {
   );
 }
 
+const LIKE_MAX = 40; // bytes, leaving room for the two %
+const likeCut = (s: string): string => {
+  let out = s;
+  while (new TextEncoder().encode(out).length > LIKE_MAX) out = out.slice(0, -1);
+  return out;
+};
+
 /** Accounts whose name matches `q`; on a paper (`on`), its authors and commenters first. */
 export async function searchPeople(env: Env, q: string, o: { on?: string; limit?: number } = {}): Promise<PersonHit[]> {
   const limit = Math.max(1, Math.min(MAX_LIMIT, Math.floor(o.limit ?? 8)));
@@ -79,7 +86,10 @@ export async function searchPeople(env: Env, q: string, o: { on?: string; limit?
 
   // Everyone else: a coarse filter in SQL (the longest word in a name, or the whole query in a login
   // or iD), then the exact rule above on the names the accounts show.
-  const key = [...qWords].sort((a, b) => b.length - a.length)[0];
+  // D1 refuses LIKE patterns over 50 bytes ("pattern too complex"); no name is that long, so a
+  // longer query or word is cut (the exact rule below still applies to the whole query).
+  const key = likeCut([...qWords].sort((a, b) => b.length - a.length)[0] ?? "");
+  const whole = q.trim().toLowerCase();
   const found = key
     ? (
         await env.DB.prepare(
@@ -93,7 +103,7 @@ export async function searchPeople(env: Env, q: string, o: { on?: string; limit?
                    OR EXISTS (SELECT 1 FROM manuscripts m WHERE m.uploader_id = u.id AND m.removed_at IS NULL))
             LIMIT 200`,
         )
-          .bind(`%${q.trim().toLowerCase()}%`, `%${key}%`)
+          .bind(`%${likeCut(whole) === whole ? whole : key}%`, `%${key}%`)
           .all<{ id: string }>()
       ).results.map((r) => r.id)
     : [];

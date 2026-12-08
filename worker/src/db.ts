@@ -271,6 +271,18 @@ export function ftsExpr(ts: Term[], mode: "all" | "any", bodyOnly = false): stri
  */
 export const toFtsQuery = (q: string): string => ftsExpr(queryTerms(q), "all");
 
+/**
+ * The same Env, with DB and TEXT reading from the nearest D1 read replica (Sessions API) when
+ * read replication is on, for read-only pages such as search: both databases run in eastern North
+ * America, and a search from Asia waited about 0.2 s per round trip. A replica can lag the primary
+ * by a few seconds; writes made in the request still go to the primary.
+ */
+export function nearestReplica(env: Env): Env {
+  const session = (d: D1Database | undefined): D1Database | undefined =>
+    d && typeof d.withSession === "function" ? (d.withSession("first-unconstrained") as unknown as D1Database) : d;
+  return { ...env, DB: session(env.DB)!, TEXT: session(env.TEXT) };
+}
+
 export async function search(
   env: Env,
   ftsQuery: string,

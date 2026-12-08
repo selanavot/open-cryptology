@@ -208,11 +208,13 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
   sp.page = Math.min(sp.page, MAX_PAGE);
   const id = idFromQuery(sp.q);
   if (id) return Response.redirect(new URL(`/${id}`, url).toString(), 302);
-  const [{ fts, total, hits, error }, ms] = await Promise.all([
+  const [{ fts, total, hits, error }, ms, people] = await Promise.all([
     runSearch(env, sp),
     sp.page === 1 && toFtsQuery(sp.q) ? searchManuscripts(env, sp.q, 10) : Promise.resolve({ rows: null, count: 0 }),
+    sp.page === 1 && sp.q
+      ? searchPeople(env, nameQuery(sp.q), { limit: 10 }).catch((e) => (console.warn("people search failed", String(e)), []))
+      : Promise.resolve([]),
   ]);
-  const people = sp.page === 1 && sp.q ? await searchPeople(env, nameQuery(sp.q), { limit: 10 }) : [];
   // With no query, the results column lists the most recent papers ("Papers" in the navbar).
   const recent = fts ? [] : (await homeData(env, PER_PAGE)).latest;
   const pages = Math.min(MAX_PAGE, Math.ceil(total / PER_PAGE));
