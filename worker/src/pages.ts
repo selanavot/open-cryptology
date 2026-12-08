@@ -180,7 +180,8 @@ export interface SearchParams {
 export function searchParams(url: URL): SearchParams {
   const q = (url.searchParams.get("q") ?? "").slice(0, 300);
   const page = Math.max(1, parseInt(url.searchParams.get("page") ?? "1", 10) || 1);
-  const sort = url.searchParams.get("sort") === "new" ? "new" : "relevance";
+  // Scripts also send sort=newest or sort=date: same as sort=new.
+  const sort = ["new", "newest", "date"].includes((url.searchParams.get("sort") ?? "").toLowerCase()) ? "new" : "relevance";
   return { q, page, sort };
 }
 
