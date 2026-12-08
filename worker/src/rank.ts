@@ -103,11 +103,11 @@ const META_COLS = `p.id, p.year, p.num, p.title, p.authors, p.category, p.licens
 
 /** One metadata list: paper ids by bm25. Ranked inside the index first, then only the top rows
  *  join papers: joining every match (and highlighting it) cost 3-5 times as much. */
-const metaList = (env: Env, expr: string, limit = LIST) =>
+const metaList = (env: Env, expr: string) =>
   env.DB.prepare(
     `WITH top AS (
        SELECT rowid AS r, bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS s FROM papers_fts
-        WHERE papers_fts MATCH ?1 ORDER BY s LIMIT ${limit})
+        WHERE papers_fts MATCH ?1 ORDER BY s LIMIT ${LIST})
      SELECT p.id FROM top CROSS JOIN papers p ON p.rowid = top.r ORDER BY top.s`,
   ).bind(expr);
 
@@ -251,15 +251,29 @@ export const nearSnipExpr = (ts: Term[]): string => ftsExpr(ts, "any", true);
 
 /** Papers whose title holds the query's words as one phrase, as typed: a title typed in full or
  *  in part (most script traffic). Exact titles came first 80% of the time without it (live, 60
- *  papers); offline lookups @1 .85 -> .98, other sets level. Also the query without its last 1-4
- *  words while 4 are left, for a title followed by author names (lookups @1 .977 -> .986). */
-export function titleExpr(ts: Term[]): string {
+ *  papers); offline lookups @1 .85 -> .98, other sets level. `short`: the query without its last
+ *  1-4 words while 4 are left, for a title followed by author names, used only when no title
+ *  holds the whole query (else "Reducing the Leakage in Practical Order-Revealing Encryption" beat
+ *  the paper titled with the whole query); lookups @1 .977 -> .995. */
+export function titleExpr(ts: Term[]): { full: string; short: string } {
   const words = ts.filter((t) => !t.col && !t.prefix).flatMap((t) => t.text.replace(/"/g, " ").split(/\s+/)).filter(Boolean);
-  if (words.length < 2) return "";
-  const phrases = [words.join(" ")];
-  for (let k = words.length - 1; k >= Math.max(4, words.length - TITLE_DROP); k--) phrases.push(words.slice(0, k).join(" "));
-  return `title : (${phrases.map((p) => `"${p}"`).join(" OR ")})`;
+  if (words.length < 2) return { full: "", short: "" };
+  const shorter: string[] = [];
+  for (let k = words.length - 1; k >= Math.max(4, words.length - TITLE_DROP); k--) shorter.push(`"${words.slice(0, k).join(" ")}"`);
+  return { full: `title : "${words.join(" ")}"`, short: shorter.length ? `title : (${shorter.join(" OR ")})` : "" };
 }
+
+/** The title list: papers whose title holds the whole query, else (if none) a shorter query. */
+const titleList = (env: Env, t: { full: string; short: string }) =>
+  env.DB.prepare(
+    `WITH f AS (
+       SELECT rowid AS r, bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS s FROM papers_fts
+        WHERE papers_fts MATCH ?1 ORDER BY s LIMIT 20),
+     sh AS (
+       SELECT rowid AS r, bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS s FROM papers_fts
+        WHERE NOT EXISTS (SELECT 1 FROM f) AND papers_fts MATCH ?2 ORDER BY s LIMIT 20)
+     SELECT p.id FROM (SELECT r, s FROM f UNION ALL SELECT r, s FROM sh) t CROSS JOIN papers p ON p.rowid = t.r ORDER BY t.s`,
+  ).bind(t.full, t.short || t.full);
 const TITLE_DROP = 4;
 
 /** Relevance-ranked search: page `page` (from 1) of `perPage` results. */
@@ -292,7 +306,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
               WHERE papers_fts MATCH ?1 ORDER BY p.year, p.num LIMIT 20`,
           ).bind(coined)]
         : []),
-      ...(title ? [metaList(env, title, 20)] : []),
+      ...(title.full ? [titleList(env, title)] : []),
   ]);
   const allCount = (rs: D1Result[]): number => Number((rs[0]?.results?.[0] as { n?: number } | undefined)?.n ?? 0);
   const never = new Promise<never>(() => {});
@@ -315,7 +329,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   // one-word queries: the any-term list is the all-terms list, and counts again in the fusion
   const anyIds = twoLists ? ids(2) : anyExpr ? allIds : [];
   const coinedIds = coined ? ids(twoLists ? 3 : 2) : [];
-  const titleIds = title ? ids(2 + (twoLists ? 1 : 0) + (coined ? 1 : 0)) : [];
+  const titleIds = title.full ? ids(2 + (twoLists ? 1 : 0) + (coined ? 1 : 0)) : [];
   const metaAll = new Set(allIds);
   const ranked = fuse([allIds, anyIds, textIds, coinedIds, denseIds, text.nearIds, text.chunkIds, titleIds], WEIGHTS);
   const slice = ranked.slice((page - 1) * perPage, page * perPage);
