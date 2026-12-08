@@ -53,7 +53,8 @@ EXTRACTOR_REV = 1
 MAX_PAGE = 9999
 MAX_RANK_CHARS = 1_000_000  # text of one paper in paper_fts (a D1 row holds at most 2 MB)
 PDFTOTEXT_TIMEOUT_S = 180
-BATCH_BYTES = 800_000  # text per D1 request
+BATCH_BYTES = 300_000  # text per D1 request: short writes, since a write holds up the site's searches
+IDLE = 2  # after each write, leave the TEXT database idle this many times as long, for the site
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -270,7 +271,9 @@ def main():
     def flush():
         nonlocal pending, pending_bytes
         if pending and not args.dry_run:
+            t = time.time()
             text_db.batch(pending)
+            time.sleep(IDLE * (time.time() - t))
         pending, pending_bytes = [], 0
 
     try:
