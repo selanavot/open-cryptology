@@ -217,3 +217,27 @@ test("long queries' snippets highlight only the rare terms that picked the page"
   assert.equal(snippetExpr('"a" OR "b" OR "c" OR "d" OR "e"', '"e"'), '"e"');
   assert.equal(snippetExpr('"a" OR "b" OR "c" OR "d" OR "e"', ""), '"a" OR "b" OR "c" OR "d" OR "e"');
 });
+
+test("API search answers come from the colo cache on a repeat; errors aren't kept", async () => {
+  const t = await setup(PAPERS);
+  const g = globalThis as unknown as { caches: { default: unknown } };
+  const before = g.caches.default;
+  const store = new Map<string, Response>();
+  g.caches.default = {
+    match: async (r: Request) => store.get(r.url)?.clone(),
+    put: async (r: Request, res: Response) => void store.set(r.url, res),
+  };
+  try {
+    const first = await t.fetch("/api/search?q=MASCOT");
+    await t.settle();
+    const again = await t.fetch("/api/search?q=MASCOT");
+    assert.match(again.headers.get("server-timing") ?? "", /^cache;desc=hit/);
+    assert.deepEqual(await again.json(), await first.json());
+    await t.fetch("/api/search?q=sort:new");
+    await t.settle();
+    assert.equal((await t.fetch("/api/search?q=sort:new")).status, 400);
+    assert.equal(store.size, 1);
+  } finally {
+    g.caches.default = before;
+  }
+});

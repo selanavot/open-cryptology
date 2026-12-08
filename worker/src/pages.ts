@@ -281,6 +281,33 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
   return res;
 }
 
+/** GET API answers kept in the colo's cache for a few minutes: scripts repeat the same queries
+ *  (a third of /api/search), and a hit skips D1. Only 200s; the JSON holds nothing per user. */
+export async function edgeCached(url: URL, ctx: ExecutionContext, ttl: number, make: () => Promise<Response>): Promise<Response> {
+  const key = new Request(url.toString());
+  try {
+    const hit = await caches.default.match(key);
+    if (hit) {
+      const r = new Response(hit.body, hit);
+      r.headers.set("server-timing", "cache;desc=hit");
+      return r;
+    }
+  } catch {
+    /* no cache: compute */
+  }
+  const res = await make();
+  if (res.status === 200) {
+    try {
+      const copy = new Response(res.clone().body, res);
+      copy.headers.set("cache-control", `public, max-age=${ttl}`);
+      ctx.waitUntil(caches.default.put(key, copy).catch(() => {}));
+    } catch {
+      /* no cache */
+    }
+  }
+  return res;
+}
+
 export async function apiSearch(env: Env, url: URL): Promise<Response> {
   const fq = url.searchParams.get("q") ?? "";
   if (wantsFulltext(fq)) return apiFulltext(env, url, fq, false);

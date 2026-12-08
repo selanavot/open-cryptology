@@ -66,7 +66,9 @@ async function bench() {
       for (const q of ep.qs) {
         const t0 = performance.now();
         try {
-          const res = await fetch(base + ep.url(q), { headers: { "user-agent": "open-cryptology-bench/1.0" } });
+          // a unique parameter: the API's colo cache would answer repeats without touching D1
+          const u = base + ep.url(q) + `&bench=${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+          const res = await fetch(u, { headers: { "user-agent": "open-cryptology-bench/1.0" } });
           const t1 = performance.now();
           await res.arrayBuffer();
           if (!res.ok) (errors++, (codes[res.status] = (codes[res.status] ?? 0) + 1));
