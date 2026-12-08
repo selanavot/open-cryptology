@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
-import { ftsExpr, nearExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
+import { chunkExpr, ftsExpr, nearExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
 import { coinedExpr, fuse, hasRareTerm, snippetExpr, textAllExpr } from "../src/rank";
 import { porter } from "../src/stem";
@@ -373,4 +373,11 @@ test("a phrase typed without quotes finds the paper whose text has it, and shows
   assert.match(r.results[0].best_page.snippet, /two calls to the cipher/);
   const html = await t.text("/search?q=" + encodeURIComponent("two calls to the cipher"));
   assert.match(html, /href="\/2013\/618\.pdf#page=3">p\. 3<\/a>/);
+});
+
+test("chunk expression: runs of words between stopwords as phrases, near each other", () => {
+  assert.equal(chunkExpr(queryTerms("two calls to the cipher"), 1, "body"), 'body : NEAR("two calls" "cipher", 3)');
+  assert.equal(chunkExpr(queryTerms("selective failure attack"), 1), '"selective failure attack"');
+  assert.equal(chunkExpr(queryTerms('proof of "zero knowledge" lattic*'), 1), 'NEAR("proof" "zero knowledge" "lattic"*, 4)');
+  assert.equal(chunkExpr(queryTerms("the cipher"), 1), "");
 });

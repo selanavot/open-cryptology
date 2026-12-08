@@ -10,10 +10,12 @@
 //   - for queries of 4+ content terms, papers whose title and abstract mean something close
 //     (dense.ts, Workers AI + Vectorize), weight 1;
 //   - papers whose text has the query's words close together, as typed (nearExpr: a phrase or
-//     sentence without quotes), weight 8. On 60 phrases copied from papers' pages, the paper
-//     was in the top 10 for 17% without it and 85% with it; the other sets gained a little.
+//     sentence without quotes), weight 8, and the stricter list of papers with its runs of words
+//     between stopwords as exact phrases, near each other (chunkExpr), weight 8. On 60 phrases
+//     copied from papers' pages, the paper was in the top 10 for 17% without them, 85% with the
+//     first, 87% with both (MRR .09 / .75 / .81); the other sets gained a little.
 // Without the TEXT database (or before paper_fts is filled) the other lists still rank.
-import { ftsExpr, nearExpr, queryTerms, type Env, type ListItem, type SearchHit, type Term } from "./db";
+import { chunkExpr, ftsExpr, nearExpr, queryTerms, type Env, type ListItem, type SearchHit, type Term } from "./db";
 import { porter } from "./stem";
 import { HL_CLOSE, HL_OPEN } from "./html";
 import { COMMON_META, COMMON_PAPER, FREQUENT_PAPER } from "./common";
@@ -23,7 +25,7 @@ import { denseList } from "./dense";
 const LIST = 100; // results taken from each list
 export const RANKED_MAX = 200; // results of the fused list
 const RRF_K = 20;
-const WEIGHTS = [3, 1, 1, 3, 1, 8];
+const WEIGHTS = [3, 1, 1, 3, 1, 8, 8];
 /** Tokens allowed between the query's words beyond the query's own length (a word added or left out). */
 const NEAR_SLACK = 1;
 
@@ -125,20 +127,24 @@ const paperRowid = (id: string): number => {
 };
 
 /** The TEXT database's lists, in one batch: papers by bm25 over title/authors/abstract/text
- *  (`expr`), and papers whose text has the query's words close together (`near`). [] without it. */
-async function textList(env: Env, expr: string, near: string): Promise<{ ids: string[]; nearIds: string[]; meta?: D1Meta }> {
-  if (!env.TEXT || (!expr && !near)) return { ids: [], nearIds: [] };
+ *  (`expr`), papers whose text has the query's words close together (`near`), and its runs of
+ *  words as phrases (`chunk`). [] without it. */
+async function textList(env: Env, expr: string, near: string, chunk: string): Promise<{ ids: string[]; nearIds: string[]; chunkIds: string[]; meta?: D1Meta }> {
+  const none = { ids: [], nearIds: [], chunkIds: [] };
+  if (!env.TEXT || (!expr && !near)) return none;
   const T = env.TEXT;
   const list = (e: string) =>
     T.prepare(`SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 ORDER BY bm25(paper_fts, 20.0, 10.0, 5.0, 1.0) LIMIT ${LIST}`).bind(e);
   const ids = (r?: D1Result) => ((r?.results ?? []) as { r: number }[]).map((x) => decodeRowid(Number(x.r)).id);
   try {
-    const stmts = [...(expr ? [list(expr)] : []), ...(near ? [list(near)] : [])];
+    const exprs = [expr, near, chunk];
+    const stmts = exprs.filter(Boolean).map(list);
     const rs = stmts.length === 1 ? [await stmts[0].all()] : await T.batch(stmts);
-    return { ids: expr ? ids(rs[0]) : [], nearIds: near ? ids(rs[expr ? 1 : 0]) : [], meta: rs[0]?.meta };
+    const at = (i: number) => (exprs[i] ? ids(rs[exprs.slice(0, i).filter(Boolean).length]) : []);
+    return { ids: at(0), nearIds: at(1), chunkIds: at(2), meta: rs[0]?.meta };
   } catch (e) {
-    console.warn("paper_fts search failed", expr, near, String(e));
-    return { ids: [], nearIds: [] }; // the text index is optional: search still ranks on metadata
+    console.warn("paper_fts search failed", expr, near, chunk, String(e));
+    return none; // the text index is optional: search still ranks on metadata
   }
 }
 
@@ -240,6 +246,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const byRank = hasRareTerm(ts);
   const coined = coinedExpr(ts);
   const near = nearExpr(ts, NEAR_SLACK);
+  const chunk = chunkExpr(ts, NEAR_SLACK, "body");
   const twoLists = !!anyExpr && anyExpr !== allExpr;
   const dense: { ran?: boolean; ai?: number; vec?: number } = {};
   const [metaRes, text, [denseIds, denseMs]] = await Promise.all([
@@ -254,7 +261,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
           ).bind(coined)]
         : []),
     ]),
-    textList(env, textExpr, near && `body : ${near}`),
+    textList(env, textExpr, near && `body : ${near}`, chunk),
     timed(denseList(env, q, ts, dense)),
   ]);
   const t1 = Date.now();
@@ -267,7 +274,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   const anyIds = twoLists ? ids(2) : anyExpr ? allIds : [];
   const coinedIds = coined ? ids(twoLists ? 3 : 2) : [];
   const metaAll = new Set(allIds);
-  const ranked = fuse([allIds, anyIds, textIds, coinedIds, denseIds, text.nearIds], WEIGHTS);
+  const ranked = fuse([allIds, anyIds, textIds, coinedIds, denseIds, text.nearIds, text.chunkIds], WEIGHTS);
   const slice = ranked.slice((page - 1) * perPage, page * perPage);
 
   // Round two: the page's rows with highlights (every query word, common ones too), and the best
