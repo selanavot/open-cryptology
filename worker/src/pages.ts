@@ -1,4 +1,4 @@
-import { homeData, parseAuthors, search, toFtsQuery, type Env, type ListItem, type SearchHit } from "./db";
+import { homeData, parseAuthors, search, toFtsQuery, unknownOperator, type Env, type ListItem, type SearchHit } from "./db";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
 import { apiFulltext, wantsFulltext } from "./fulltext";
 import { RANKED_MAX, rankedSearch, type RankedHit } from "./rank";
@@ -190,6 +190,9 @@ export async function runSearch(env: Env, sp: SearchParams) {
   const fts = toFtsQuery(sp.q);
   const none = { fts, total: 0, totalAllTerms: null as number | null, hits: [] as (SearchHit | RankedHit)[], timing: "" };
   if (!fts) return { ...none, error: null as string | null };
+  const op = unknownOperator(sp.q);
+  if (op)
+    return { ...none, error: `Unknown operator "${op}:". Use title:, author:, abstract: or fulltext: (sort= and page= are URL parameters), or quote the text.` };
   try {
     if (sp.sort === "relevance") {
       const r = await rankedSearch(env, sp.q, sp.page, PER_PAGE);

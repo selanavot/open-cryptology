@@ -285,6 +285,18 @@ export function ftsExpr(ts: Term[], mode: "all" | "any", bodyOnly = false, commo
     .join(mode === "any" ? " OR " : " ");
 }
 
+const OPERATORS = new Set(["title", "author", "authors", "abstract", "fulltext"]);
+
+/** The first `word:` in a query that isn't a search operator ("sort:new"), or null. Quoted text,
+ *  "Title: subtitle" (a space after the colon) and URLs don't count. */
+export function unknownOperator(q: string): string | null {
+  const re = /(?:^|\s)([A-Za-z][\w-]*):(?=[^\s/])/g;
+  const bare = q.replace(/"[^"]*"?/g, " ");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(bare))) if (!OPERATORS.has(m[1].toLowerCase())) return m[1];
+  return null;
+}
+
 /**
  * Turn free-form user input into a safe FTS5 query: every term is quoted (so FTS syntax
  * characters are inert), terms are ANDed, a trailing * keeps prefix search (on terms of 3+
