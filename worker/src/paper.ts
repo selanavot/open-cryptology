@@ -598,6 +598,9 @@ export async function apiPaper(
           size: p.pdf_size,
           source: p.pdf_source,
           source_date: p.pdf_source_date,
+          // Is this ePrint's current PDF? From ePrint's own size for the paper as it is now
+          // (RSS feed, read by the harvest): null when we have not seen it since the last change.
+          current: eprintSize(p) == null || p.pdf_size == null ? null : eprintSize(p) === p.pdf_size,
           maybe_stale: !!p.pdf_maybe_stale,
           // true: ePrint's current PDF has a different size (a newer PDF, or ours isn't ePrint's
           // file byte for byte); false: same size (ours is current); null: unknown.

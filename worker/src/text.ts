@@ -257,7 +257,7 @@ anything else is checked by a person first.
 id, title, authors[], affiliations[] | null, abstract (may contain TeX: $...$), category,
 license {code, url, label, attribution, retroactive, redistribute_verbatim_only, non_commercial},
 dates {submitted, updated, withdrawn}, original_url,
-pdf {url, sha256, size, source, source_date, maybe_stale, newer_on_eprint, eprint_size, withdrawn} | null,
+pdf {url, sha256, size, source, source_date, current, maybe_stale, newer_on_eprint, eprint_size, withdrawn} | null,
 text {url, pages, pdf_sha256, from_current_pdf, extracted_at, note} | null (the PDF's text, above),
 versions[] {url, captured_at, label, source, source_url, size, sha256, is_default_pdf} (newest first),
 other_sources[], withdrawn, withdrawn_on, bibtex.
@@ -284,6 +284,7 @@ field and in the PDF's \`Link: <...>; rel="license"\` and \`X-License\` headers.
 - ND (BY-NC-ND): redistribute verbatim only; do not distribute modified or derived versions.
 - Papers posted before 2022 had their license assigned retroactively by the IACR.
 - When citing, cite the ePrint entry (see "bibtex"), not this mirror.
+- "current": true when the PDF we serve is ePrint's current version, false when ePrint has a different one, null when unknown.
 - "maybe_stale": ePrint changed the paper after our copy was captured, so the mirrored PDF may be
   an older revision. "newer_on_eprint": true when we know ePrint's current PDF differs from ours,
   false when it is the same file, null when unknown (the change may be metadata only); "eprint_size"
