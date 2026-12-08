@@ -188,15 +188,16 @@ export function searchParams(url: URL): SearchParams {
  *  sort=new: papers with every term in title/authors/abstract, newest first. */
 export async function runSearch(env: Env, sp: SearchParams) {
   const fts = toFtsQuery(sp.q);
-  const none = { fts, total: 0, totalAllTerms: null as number | null, hits: [] as (SearchHit | RankedHit)[] };
+  const none = { fts, total: 0, totalAllTerms: null as number | null, hits: [] as (SearchHit | RankedHit)[], timing: "" };
   if (!fts) return { ...none, error: null as string | null };
   try {
     if (sp.sort === "relevance") {
       const r = await rankedSearch(env, sp.q, sp.page, PER_PAGE);
-      return { fts, total: r.total, totalAllTerms: r.totalAllTerms as number | null, hits: r.hits as (SearchHit | RankedHit)[], error: null };
+      const timing = `lists;dur=${r.timing.lists}, details;dur=${r.timing.details}`;
+      return { fts, total: r.total, totalAllTerms: r.totalAllTerms as number | null, hits: r.hits as (SearchHit | RankedHit)[], error: null, timing };
     }
     const r = await search(env, fts, sp.page, PER_PAGE, sp.sort);
-    return { fts, total: r.total, totalAllTerms: null, hits: r.hits as (SearchHit | RankedHit)[], error: null };
+    return { fts, total: r.total, totalAllTerms: null, hits: r.hits as (SearchHit | RankedHit)[], error: null, timing: "" };
   } catch (e) {
     console.warn("search failed", fts, String(e));
     return { ...none, error: "Could not run that search." };
@@ -208,7 +209,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
   sp.page = Math.min(sp.page, MAX_PAGE);
   const id = idFromQuery(sp.q);
   if (id) return Response.redirect(new URL(`/${id}`, url).toString(), 302);
-  const [{ fts, total, hits, error }, ms, people] = await Promise.all([
+  const [{ fts, total, hits, error, timing }, ms, people] = await Promise.all([
     runSearch(env, sp),
     sp.page === 1 && toFtsQuery(sp.q) ? searchManuscripts(env, sp.q, 10) : Promise.resolve({ rows: null, count: 0 }),
     sp.page === 1 && sp.q
@@ -263,7 +264,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
       ${pager({ prev: sp.page > 1 ? link(sp.page - 1) : null, next: sp.page < pages ? link(sp.page + 1) : null, at: { page: sp.page, pages }, label: "Results pages" })}`}
   </div>
 </div>`;
-  return page(env, {
+  const res = await page(env, {
     title: sp.q ? `Search: ${sp.q}` : "Search",
     body,
     query: sp.q,
@@ -271,6 +272,8 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
     katex: !!ms.rows || (fts ? hasTex(...hits.map((h) => stripMarks(h.title_hl ?? ""))) : hasTex(...recent.map((p) => p.title))),
     cache: "public, max-age=60",
   });
+  if (timing) res.headers.set("server-timing", timing);
+  return res;
 }
 
 export async function apiSearch(env: Env, url: URL): Promise<Response> {
@@ -280,7 +283,9 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
   const origin = url.origin;
   const id = idFromQuery(sp.q);
   const beyond = sp.page > MAX_PAGE;
-  const { total, totalAllTerms, hits, error } = beyond ? { total: 0, totalAllTerms: null, hits: [], error: undefined } : await runSearch(env, sp);
+  const { total, totalAllTerms, hits, error, timing } = beyond
+    ? { total: 0, totalAllTerms: null, hits: [], error: undefined, timing: "" }
+    : await runSearch(env, sp);
   const totalPages = Math.min(MAX_PAGE, Math.ceil(total / PER_PAGE));
   const next = sp.page < totalPages ? (() => { const u = new URL(url); u.searchParams.set("page", String(sp.page + 1)); return u.toString(); })() : null;
   return json(
@@ -320,10 +325,11 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
     },
     error ? 400 : 200,
     "public, max-age=60",
+    timing,
   );
 }
 
-export function json(data: unknown, status = 200, cache = "public, max-age=300"): Response {
+export function json(data: unknown, status = 200, cache = "public, max-age=300", timing = ""): Response {
   return new Response(JSON.stringify(data, null, 2) + "\n", {
     status,
     headers: {
@@ -331,6 +337,7 @@ export function json(data: unknown, status = 200, cache = "public, max-age=300")
       "cache-control": cache,
       "access-control-allow-origin": "*",
       "x-content-type-options": "nosniff",
+      ...(timing ? { "server-timing": timing } : {}),
     },
   });
 }

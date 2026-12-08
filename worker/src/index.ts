@@ -75,17 +75,18 @@ const HSTS = "max-age=31536000";
 
 export function withBaseHeaders(res: Response, https: boolean, ms?: number): Response {
   const set: Array<[string, string]> = [];
-  // Time spent in the Worker, so a client can tell it from the network (scripts/search-bench.mjs).
+  // Time spent in the Worker, so a client can tell it from the network (scripts/search-bench.mjs),
+  // after any stages the route timed itself (search: lists, details).
   if (ms !== undefined) set.push(["server-timing", `app;dur=${ms}`]);
   if (https) set.push(["strict-transport-security", HSTS]);
   if (!set.length) return res;
   let out = res;
   try {
-    for (const [k, v] of set) out.headers.set(k, v);
+    for (const [k, v] of set) out.headers.append(k, v);
   } catch {
     // Immutable headers (Response.redirect, cached responses): copy, then set.
     out = new Response(res.body, res);
-    for (const [k, v] of set) out.headers.set(k, v);
+    for (const [k, v] of set) out.headers.append(k, v);
   }
   if (!https) return out;
   if (!out.headers.has("x-content-type-options")) out.headers.set("x-content-type-options", "nosniff");

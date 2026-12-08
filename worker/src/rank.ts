@@ -38,6 +38,8 @@ export interface Ranked {
   total: number; // length of the ranked list (at most RANKED_MAX)
   totalAllTerms: number; // papers with every term in title/authors/abstract
   hits: RankedHit[];
+  /** ms: the ranked lists (first round trip), then the results' details (second). */
+  timing: { lists: number; details: number };
 }
 
 const META_COLS = `p.id, p.year, p.num, p.title, p.authors, p.category, p.license_code, p.submitted,
@@ -115,7 +117,8 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
 export async function rankedSearch(env: Env, q: string, page: number, perPage: number): Promise<Ranked> {
   const ts = queryTerms(q);
   const allExpr = ftsExpr(ts, "all");
-  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [] };
+  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [], timing: { lists: 0, details: 0 } };
+  const t0 = Date.now();
   // Any-term lists leave out words most documents hold (common.ts): same ranking, far less work.
   const anyExpr = ftsExpr(ts, "any", false, COMMON_META);
   const textExpr = ftsExpr(ts, "any", false, COMMON_PAPER);
@@ -128,6 +131,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
     ]),
     textList(env, textExpr),
   ]);
+  const t1 = Date.now();
   const totalAllTerms = Number((metaRes[0].results?.[0] as { n?: number } | undefined)?.n ?? 0);
   const allRows = (metaRes[1].results ?? []) as unknown as SearchHit[];
   // one-word queries: the any-term list is the all-terms list, and counts again in the fusion
@@ -163,7 +167,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
       page_snip: b?.snip ?? null,
     });
   }
-  return { total: ranked.length, totalAllTerms, hits };
+  return { total: ranked.length, totalAllTerms, hits, timing: { lists: t1 - t0, details: Date.now() - t1 } };
 }
 
 /** Does a hit's abstract snippet show a matched term? */
