@@ -25,7 +25,7 @@ import { denseList } from "./dense";
 const LIST = 100; // results taken from each list
 export const RANKED_MAX = 200; // results of the fused list
 const RRF_K = 20;
-const WEIGHTS = [3, 1, 1, 3, 1, 8, 8];
+const WEIGHTS = [3, 1, 1, 3, 1, 8, 8, 16];
 /** Tokens allowed between the query's words beyond the query's own length (a word added or left out). */
 const NEAR_SLACK = 1;
 /** Don't wait for the dense list when this few papers (from 1) hold every term in their metadata:
@@ -103,11 +103,11 @@ const META_COLS = `p.id, p.year, p.num, p.title, p.authors, p.category, p.licens
 
 /** One metadata list: paper ids by bm25. Ranked inside the index first, then only the top rows
  *  join papers: joining every match (and highlighting it) cost 3-5 times as much. */
-const metaList = (env: Env, expr: string) =>
+const metaList = (env: Env, expr: string, limit = LIST) =>
   env.DB.prepare(
     `WITH top AS (
        SELECT rowid AS r, bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS s FROM papers_fts
-        WHERE papers_fts MATCH ?1 ORDER BY s LIMIT ${LIST})
+        WHERE papers_fts MATCH ?1 ORDER BY s LIMIT ${limit})
      SELECT p.id FROM top CROSS JOIN papers p ON p.rowid = top.r ORDER BY top.s`,
   ).bind(expr);
 
@@ -249,6 +249,14 @@ export function textAllExpr(ts: Term[]): string {
 /** What a near page's snippet highlights: the words of the NEAR group (stopwords out). */
 export const nearSnipExpr = (ts: Term[]): string => ftsExpr(ts, "any", true);
 
+/** Papers whose title holds the query's words as one phrase, as typed: a title typed in full or
+ *  in part, alone or followed by author names (most script traffic). Exact titles came first 80%
+ *  of the time without it (live, 60 papers); offline lookups @1 .85 -> .98, other sets level. */
+export function titleExpr(ts: Term[]): string {
+  const words = ts.filter((t) => !t.col && !t.prefix).flatMap((t) => t.text.replace(/"/g, " ").split(/\s+/)).filter(Boolean);
+  return words.length >= 2 ? `title : "${words.join(" ")}"` : "";
+}
+
 /** Relevance-ranked search: page `page` (from 1) of `perPage` results. */
 export async function rankedSearch(env: Env, q: string, page: number, perPage: number): Promise<Ranked> {
   const ts = queryTerms(q);
@@ -267,6 +275,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   // cipher" matches 8 papers, not 22 with one more token; copied phrases R@10 .806 -> .826)
   const chunk = chunkExpr(ts, 0, "body");
   const twoLists = !!anyExpr && anyExpr !== allExpr;
+  const title = titleExpr(ts);
   const dense: { ran?: boolean; ai?: number; vec?: number; cached?: boolean; skipped?: boolean } = {};
   const metaP = env.DB.batch([
       env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(allExpr),
@@ -278,6 +287,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
               WHERE papers_fts MATCH ?1 ORDER BY p.year, p.num LIMIT 20`,
           ).bind(coined)]
         : []),
+      ...(title ? [metaList(env, title, 20)] : []),
   ]);
   const allCount = (rs: D1Result[]): number => Number((rs[0]?.results?.[0] as { n?: number } | undefined)?.n ?? 0);
   const never = new Promise<never>(() => {});
@@ -300,8 +310,9 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   // one-word queries: the any-term list is the all-terms list, and counts again in the fusion
   const anyIds = twoLists ? ids(2) : anyExpr ? allIds : [];
   const coinedIds = coined ? ids(twoLists ? 3 : 2) : [];
+  const titleIds = title ? ids(2 + (twoLists ? 1 : 0) + (coined ? 1 : 0)) : [];
   const metaAll = new Set(allIds);
-  const ranked = fuse([allIds, anyIds, textIds, coinedIds, denseIds, text.nearIds, text.chunkIds], WEIGHTS);
+  const ranked = fuse([allIds, anyIds, textIds, coinedIds, denseIds, text.nearIds, text.chunkIds, titleIds], WEIGHTS);
   const slice = ranked.slice((page - 1) * perPage, page * perPage);
 
   // Round two: the page's rows with highlights (every query word, common ones too), and the best
