@@ -25,6 +25,8 @@ export interface Env {
   API_UPLOAD_LIMITER?: RateLimit;
   /** Agent connect and token requests, per network (agentapi.ts). */
   CONNECT_LIMITER?: RateLimit;
+  /** Agent feedback reports (POST /api/feedback), per salted IP (feedback.ts). */
+  FEEDBACK_LIMITER?: RateLimit;
   /** Cloudflare Web Analytics beacon token (public; cookieless page-view analytics for browsers). */
   CF_BEACON_TOKEN?: string;
   /** Public origin (https://...), for links in emails sent from the cron (review reminders). */

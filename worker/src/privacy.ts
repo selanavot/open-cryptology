@@ -64,7 +64,8 @@ export function privacyPage(env: Env): Response {
 
   <h2>Contact form and uploads</h2>
   <p>Messages sent with the contact form are emailed to the maintainer, with your email address if you
-  choose to give one. The form uses Cloudflare Turnstile to block spam. For paper uploads we keep a
+  choose to give one. The form uses Cloudflare Turnstile to block spam. Reports agents send to
+  /api/feedback are emailed the same way. For paper uploads we keep a
   salted hash of your IP address to limit abuse, never the address itself.</p>
 
   <h2>Deleting your account</h2>
