@@ -45,18 +45,30 @@ export interface Ranked {
 const META_COLS = `p.id, p.year, p.num, p.title, p.authors, p.category, p.license_code, p.submitted,
   p.withdrawn, p.withdrawn_on, (p.pdf_key IS NOT NULL) AS has_pdf`;
 
-/** One metadata list: ids by bm25, with highlights and an abstract snippet. */
+/** One metadata list: paper ids by bm25. Ranked inside the index first, then only the top rows
+ *  join papers: joining every match (and highlighting it) cost 3-5 times as much. */
 const metaList = (env: Env, expr: string) =>
   env.DB.prepare(
-    `SELECT ${META_COLS},
-            highlight(papers_fts, 1, ?2, ?3) AS title_hl,
-            highlight(papers_fts, 2, ?2, ?3) AS authors_hl,
-            snippet(papers_fts, 3, ?2, ?3, '…', 36) AS snip
-       FROM papers_fts JOIN papers p ON p.rowid = papers_fts.rowid
-      WHERE papers_fts MATCH ?1
-      ORDER BY bm25(papers_fts, 0.0, 10.0, 5.0, 1.0)
-      LIMIT ${LIST}`,
-  ).bind(expr, HL_OPEN, HL_CLOSE);
+    `WITH top AS (
+       SELECT rowid AS r, bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS s FROM papers_fts
+        WHERE papers_fts MATCH ?1 ORDER BY s LIMIT ${LIST})
+     SELECT p.id FROM top CROSS JOIN papers p ON p.rowid = top.r ORDER BY top.s`,
+  ).bind(expr);
+
+/** The page's results: their metadata, and highlights of the query's words where their title,
+ *  authors or abstract hold any (papers found through their text only have none). */
+const sliceRows = (env: Env, ids: string[], hlExpr: string) => [
+  env.DB.prepare(`SELECT ${META_COLS} FROM json_each(?1) j CROSS JOIN papers p ON p.id = j.value`).bind(JSON.stringify(ids)),
+  env.DB.prepare(
+    `SELECT p.id,
+            highlight(papers_fts, 1, ?3, ?4) AS title_hl,
+            highlight(papers_fts, 2, ?3, ?4) AS authors_hl,
+            snippet(papers_fts, 3, ?3, ?4, '…', 36) AS snip
+       FROM json_each(?1) j CROSS JOIN papers p ON p.id = j.value
+            CROSS JOIN papers_fts ON papers_fts.rowid = p.rowid
+      WHERE papers_fts MATCH ?2`,
+  ).bind(JSON.stringify(ids), hlExpr, HL_OPEN, HL_CLOSE),
+];
 
 const paperRowid = (id: string): number => {
   const [y, n] = id.split("/").map(Number);
@@ -133,27 +145,27 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   ]);
   const t1 = Date.now();
   const totalAllTerms = Number((metaRes[0].results?.[0] as { n?: number } | undefined)?.n ?? 0);
-  const allRows = (metaRes[1].results ?? []) as unknown as SearchHit[];
+  const ids = (i: number) => ((metaRes[i]?.results ?? []) as { id: string }[]).map((r) => r.id);
+  const allIds = ids(1);
   // one-word queries: the any-term list is the all-terms list, and counts again in the fusion
-  const anyRows = metaRes[2] ? ((metaRes[2].results ?? []) as unknown as SearchHit[]) : anyExpr ? allRows : [];
-  const rows = new Map<string, SearchHit>();
-  for (const r of [...anyRows, ...allRows]) rows.set(r.id, r); // all-terms highlights win
-  const metaAll = new Set(allRows.map((r) => r.id));
-  const ranked = fuse([allRows.map((r) => r.id), anyRows.map((r) => r.id), textIds], WEIGHTS);
+  const anyIds = metaRes[2] ? ids(2) : anyExpr ? allIds : [];
+  const metaAll = new Set(allIds);
+  const ranked = fuse([allIds, anyIds, textIds], WEIGHTS);
   const slice = ranked.slice((page - 1) * perPage, page * perPage);
 
-  // Papers found only through their text: their metadata, without highlights.
-  const missing = slice.filter((id) => !rows.has(id));
+  // Round two: the page's rows with highlights (every query word, common ones too), and the best
+  // pages of those with text.
   const textSet = new Set(textIds);
-  const [metaMissing, details] = await Promise.all([
-    missing.length
-      ? env.DB.prepare(`SELECT ${META_COLS} FROM papers p WHERE p.id IN (${missing.map((_, i) => `?${i + 1}`).join(",")})`)
-          .bind(...missing)
-          .all<ListItem>()
-      : Promise.resolve({ results: [] as ListItem[] }),
+  const [metaSlice, details] = await Promise.all([
+    slice.length ? env.DB.batch(sliceRows(env, slice, ftsExpr(ts, "any") || allExpr)) : Promise.resolve([]),
     textDetails(env, slice.filter((id) => textSet.has(id)), allExpr, pageExpr),
   ]);
-  for (const r of metaMissing.results ?? []) rows.set(r.id, { ...r, title_hl: "", authors_hl: "", snip: null });
+  const hl = new Map(((metaSlice[1]?.results ?? []) as Pick<SearchHit, "id" | "title_hl" | "authors_hl" | "snip">[]).map((r) => [r.id, r]));
+  const rows = new Map<string, SearchHit>();
+  for (const r of (metaSlice[0]?.results ?? []) as ListItem[]) {
+    const h = hl.get(r.id);
+    rows.set(r.id, { ...r, title_hl: h?.title_hl ?? "", authors_hl: h?.authors_hl ?? "", snip: h?.snip ?? null });
+  }
 
   const hits: RankedHit[] = [];
   for (const id of slice) {
