@@ -1,4 +1,5 @@
-// The agent API for original manuscripts (docs: llms.txt, "Posting original manuscripts").
+// The agent API for original manuscripts (docs: llms.txt, "Posting original manuscripts"), and
+// connecting a server that runs a bot account (docs/ACCOUNTS.md, "Run a bot from a server").
 // People never make or paste keys: an agent asks to connect (OAuth device flow), the person clicks
 // Approve, and the agent collects a bearer token. Like a browser login, a token is short-lived
 // (TOKEN_TTL_HOURS from approval, or until the person logs out) and there's nothing to manage:
@@ -32,7 +33,7 @@ export function json(data: unknown, status = 200, headers: Record<string, string
   });
 }
 export const err = (status: number, error: string, message: string, headers: Record<string, string> = {}) => json({ error, message }, status, headers);
-const CONNECT_AGAIN = "For a bot account, get a new key (from a maintainer, or POST /api/bots/token from its bound workflow). For a personal agent, connect again (POST /api/oauth/device).";
+const CONNECT_AGAIN = "For a bot account, get a new key (with its refresh_token at POST /api/oauth/token, from a maintainer, or POST /api/bots/token from its bound workflow). For a personal agent, connect again (POST /api/oauth/device).";
 const unauthorized = (error: string, message: string) => err(401, error, message, { "www-authenticate": `Bearer error="invalid_token"` });
 
 // ---------------------------------------------------------------------------------------------
@@ -46,13 +47,13 @@ interface TokenRow {
 }
 
 /** Prepare the insert so a bot key can be replaced atomically with its predecessor. */
-async function prepareToken(env: Env, userId: string, scopes: string, keepExpiry?: string) {
+async function prepareToken(env: Env, userId: string, scopes: string, keepExpiry?: string, grantId: string | null = null) {
   const token = TOKEN_PREFIX + randomToken(32);
   const id = randomId(16);
   const now = new Date();
   const expires = keepExpiry ?? new Date(now.getTime() + TOKEN_TTL_HOURS * 3600_000).toISOString();
-  const insert = env.DB.prepare("INSERT INTO api_tokens (id, hash, user_id, scopes, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
-    .bind(id, await sha256hex(token), userId, scopes, now.toISOString(), expires);
+  const insert = env.DB.prepare("INSERT INTO api_tokens (id, hash, user_id, scopes, created_at, expires_at, grant_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+    .bind(id, await sha256hex(token), userId, scopes, now.toISOString(), expires, grantId);
   return { insert, key: { id, token, expires } };
 }
 
@@ -62,10 +63,11 @@ async function mintToken(env: Env, userId: string, keepExpiry?: string, scopes =
   return key;
 }
 
-/** Called for a registered bot after checking the maintainer session. */
+/** Called for a registered bot after checking the maintainer session. Replaces the keys issued by
+ *  hand and by its workflow; a connected server (bot grant) keeps its own. */
 export async function replaceBotKey(env: Env, userId: string) {
   const { insert, key } = await prepareToken(env, userId, "comments");
-  await env.DB.batch([revokeBotKeys(env, userId), insert]);
+  await env.DB.batch([revokeBotKeys(env, userId, { grants: false }), insert]);
   return key;
 }
 
@@ -76,9 +78,26 @@ export async function mintWorkflowKey(env: Env, botId: string) {
   return mintToken(env, botId, new Date(Date.now() + WORKFLOW_KEY_MINUTES * 60_000).toISOString(), "comments");
 }
 
-export function revokeBotKeys(env: Env, userId: string) {
-  return env.DB.prepare("UPDATE api_tokens SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL")
+/** End a bot's keys: all of them, or (grants: false) all but those its connected server bought. */
+export function revokeBotKeys(env: Env, userId: string, o: { grants?: boolean } = {}) {
+  return env.DB.prepare(`UPDATE api_tokens SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL${o.grants === false ? " AND grant_id IS NULL" : ""}`)
     .bind(userId, nowIso());
+}
+
+/** Disconnect a bot's server: its grant, and the keys the grant bought. */
+export function revokeBotGrants(env: Env, botId: string, keep = "") {
+  const now = nowIso();
+  return [
+    env.DB.prepare("UPDATE api_tokens SET revoked_at = ?3 WHERE revoked_at IS NULL AND grant_id IN (SELECT id FROM bot_grants WHERE bot_id = ?1 AND id != ?2)").bind(botId, keep, now),
+    env.DB.prepare("UPDATE bot_grants SET revoked_at = ?3 WHERE bot_id = ?1 AND id != ?2 AND revoked_at IS NULL").bind(botId, keep, now),
+  ];
+}
+
+/** A bot that may be connected and get keys: approved, not suspended or deleted. */
+async function approvedBot(env: Env, botId: string): Promise<User | null> {
+  const ok = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND bot_approved_at IS NOT NULL AND deleted_at IS NULL AND suspended_at IS NULL")
+    .bind(botId).first();
+  return ok ? loadUser(env, botId) : null;
 }
 
 /** The person and token behind `Authorization: Bearer oct_...`, or an error response. Never
@@ -323,10 +342,18 @@ interface ConnectRow {
   expires_at: string;
   status: "pending" | "approved" | "denied" | "claimed";
   user_id: string | null;
+  bot_id: string | null;
 }
 
-/** POST /api/oauth/device: an agent asks to connect. */
+/** POST /api/oauth/device: an agent asks to connect; with bot=<id>, a server asks to run that bot. */
 async function startConnect(env: Env, req: Request, ip: string, loginOrigin: string): Promise<Response> {
+  const asked = ((await bodyFields(req)).bot ?? "").trim().toLowerCase();
+  let botId: string | null = null;
+  if (asked) {
+    botId = asked.startsWith("bot-") ? asked : `bot-${asked}`;
+    const b = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND deleted_at IS NULL").bind(botId).first();
+    if (!b) return oauthErr(400, "invalid_request", "No bot account with that id (bot=bot-<handle>, as in its profile URL).");
+  }
   const now = new Date();
   const recent = new Date(now.getTime() - CONNECT_TTL_MS).toISOString();
   const [, mine, all] = await env.DB.batch([
@@ -345,9 +372,9 @@ async function startConnect(env: Env, req: Request, ip: string, loginOrigin: str
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = newUserCode();
     const ok = await env.DB.prepare(
-      `INSERT OR IGNORE INTO agent_connect (id, user_code, ip_hash, country, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+      `INSERT OR IGNORE INTO agent_connect (id, user_code, ip_hash, country, created_at, expires_at, bot_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
     )
-      .bind(await sha256hex(deviceCode), code, ip, country, now.toISOString(), expires)
+      .bind(await sha256hex(deviceCode), code, ip, country, now.toISOString(), expires, botId)
       .run();
     if (!ok.meta.changes) continue;
     const link = `${loginOrigin}/connect?code=${showCode(code)}`;
@@ -358,7 +385,7 @@ async function startConnect(env: Env, req: Request, ip: string, loginOrigin: str
       verification_uri_complete: link,
       expires_in: CONNECT_TTL_MS / 1000,
       interval: POLL_INTERVAL_S,
-      message: `Ask the person to open ${link}, check that it shows the code ${showCode(code)}, and click Approve (it expires in 15 minutes). Then POST /api/oauth/token with grant_type=${DEVICE_GRANT} and this device_code.`,
+      message: `Ask ${botId ? "a maintainer" : "the person"} to open ${link}, check that it shows the code ${showCode(code)}, and click Approve (it expires in 15 minutes). Then POST /api/oauth/token with grant_type=${DEVICE_GRANT} and this device_code.`,
     });
   }
   return oauthErr(503, "temporarily_unavailable", "Please try again.");
@@ -367,12 +394,13 @@ async function startConnect(env: Env, req: Request, ip: string, loginOrigin: str
 /** POST /api/oauth/token: the agent collects its token once the person approved. */
 async function collectToken(env: Env, req: Request, origin: string): Promise<Response> {
   const f = await bodyFields(req);
-  if (f.grant_type && f.grant_type !== DEVICE_GRANT) return oauthErr(400, "unsupported_grant_type", `Use grant_type=${DEVICE_GRANT}.`);
+  if (f.grant_type === REFRESH_GRANT) return refreshBotKey(env, origin, f.refresh_token ?? "");
+  if (f.grant_type && f.grant_type !== DEVICE_GRANT) return oauthErr(400, "unsupported_grant_type", `Use grant_type=${DEVICE_GRANT} (or ${REFRESH_GRANT} for a connected bot).`);
   if (!f.device_code) return oauthErr(400, "invalid_request", "Send the device_code from POST /api/oauth/device.");
   const id = await sha256hex(f.device_code);
-  const row = await env.DB.prepare("SELECT status, expires_at, user_id, token_id FROM agent_connect WHERE id = ?1")
+  const row = await env.DB.prepare("SELECT status, expires_at, user_id, token_id, bot_id, country FROM agent_connect WHERE id = ?1")
     .bind(id)
-    .first<Pick<ConnectRow, "status" | "expires_at" | "user_id"> & { token_id: string | null }>();
+    .first<Pick<ConnectRow, "status" | "expires_at" | "user_id" | "bot_id" | "country"> & { token_id: string | null }>();
   const startOver = "Start over with POST /api/oauth/device.";
   if (!row) return oauthErr(400, "expired_token", `Unknown or expired device_code. ${startOver}`);
   if (row.status === "denied") return oauthErr(400, "access_denied", "The person declined.");
@@ -384,6 +412,7 @@ async function collectToken(env: Env, req: Request, origin: string): Promise<Res
     }[row.status];
     return oauthErr(400, "expired_token", `${why} ${startOver}`);
   }
+  if (row.bot_id && row.status !== "pending") return collectBotGrant(env, origin, id, row as typeof row & { bot_id: string });
   if (row.status === "claimed") return reissue(env, origin, id, row);
   if (row.status === "pending")
     return oauthErr(400, "authorization_pending", `Waiting for the person to approve. Ask again in ${POLL_INTERVAL_S} seconds, or once they say they approved.`);
@@ -423,6 +452,78 @@ async function reissue(env: Env, origin: string, id: string, row: { user_id: str
   }
   await revokeToken(env, row.token_id!);
   return tokenJson(origin, user, t);
+}
+
+// ---------------------------------------------------------------------------------------------
+// a server running a bot: a maintainer approves its connect request once; it collects a refresh
+// token (a bot grant) and trades it for 1-hour keys until a maintainer disconnects it.
+
+const REFRESH_PREFIX = "ocr_";
+const REFRESH_GRANT = "refresh_token";
+export const BOT_KEY_MINUTES = 60;
+
+async function botKey(env: Env, botId: string, grantId: string) {
+  return prepareToken(env, botId, "comments", new Date(Date.now() + BOT_KEY_MINUTES * 60_000).toISOString(), grantId);
+}
+
+const botKeyJson = (origin: string, bot: User, key: { token: string; expires: string }, refresh?: string) =>
+  json({
+    access_token: key.token,
+    token_type: "Bearer",
+    expires_in: BOT_KEY_MINUTES * 60,
+    expires_at: key.expires,
+    scope: "comments",
+    ...(refresh ? { refresh_token: refresh } : {}),
+    user: { displayName: bot.displayName, profile_url: `${origin}/u/${bot.id}` },
+    ...(refresh
+      ? { note: `Keep refresh_token on this server (it is shown once). When the key expires, POST /api/oauth/token with grant_type=${REFRESH_GRANT} and refresh_token for a new one. A maintainer can disconnect it on /account/bots.` }
+      : {}),
+  });
+
+/** The device grant for a bot: a new grant (replacing the bot's earlier one) and its first key. A
+ *  second collect within 15 minutes of approval replaces both, as for personal agents. */
+async function collectBotGrant(
+  env: Env,
+  origin: string,
+  id: string,
+  row: { status: string; token_id: string | null; bot_id: string; user_id: string | null; country: string | null },
+): Promise<Response> {
+  const bot = await approvedBot(env, row.bot_id);
+  if (!bot) return oauthErr(400, "access_denied", "That bot account isn't approved, or is suspended.");
+  if (row.status === "claimed") {
+    const g = row.token_id ? await env.DB.prepare("SELECT revoked_at FROM bot_grants WHERE id = ?1").bind(row.token_id).first<{ revoked_at: string | null }>() : null;
+    if (!g || g.revoked_at) return oauthErr(400, "access_denied", "This connection was cut off.");
+  }
+  const grantId = randomId(16);
+  const refresh = REFRESH_PREFIX + randomToken(32);
+  const now = nowIso();
+  const claimed = await env.DB.prepare(
+    "UPDATE agent_connect SET status = 'claimed', token_id = ?2 WHERE id = ?1 AND status = ?3 AND token_id IS ?4 AND expires_at > ?5",
+  )
+    .bind(id, grantId, row.status, row.token_id, now)
+    .run();
+  if (!claimed.meta.changes) return oauthErr(409, "temporarily_unavailable", "Another request just collected a token with this device_code. Try again.");
+  const key = await botKey(env, bot.id, grantId);
+  await env.DB.batch([
+    ...revokeBotGrants(env, bot.id, grantId),
+    env.DB.prepare("INSERT INTO bot_grants (id, hash, bot_id, approved_by, country, created_at, last_used_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)")
+      .bind(grantId, await sha256hex(refresh), bot.id, row.user_id ?? "", row.country, now),
+    key.insert,
+  ]);
+  return botKeyJson(origin, bot, key.key, refresh);
+}
+
+/** grant_type=refresh_token: a new 1-hour key for the bot behind a live grant. */
+async function refreshBotKey(env: Env, origin: string, refresh: string): Promise<Response> {
+  if (!refresh.startsWith(REFRESH_PREFIX)) return oauthErr(400, "invalid_request", `Send the refresh_token (${REFRESH_PREFIX}...) this server collected when it connected.`);
+  const g = await env.DB.prepare("SELECT id, bot_id FROM bot_grants WHERE hash = ?1 AND revoked_at IS NULL").bind(await sha256hex(refresh)).first<{ id: string; bot_id: string }>();
+  const again = "Connect again: POST /api/oauth/device with bot=<its id>, and ask a maintainer to approve.";
+  if (!g) return oauthErr(400, "invalid_grant", `That refresh token is unknown or was disconnected. ${again}`);
+  const bot = await approvedBot(env, g.bot_id);
+  if (!bot) return oauthErr(400, "invalid_grant", `The bot isn't approved, or is suspended. ${again}`);
+  const key = await botKey(env, bot.id, g.id);
+  await env.DB.batch([key.insert, env.DB.prepare("UPDATE bot_grants SET last_used_at = ?2 WHERE id = ?1").bind(g.id, nowIso())]);
+  return botKeyJson(origin, bot, key.key);
 }
 
 const revokeToken = (env: Env, id: string) =>
@@ -497,6 +598,12 @@ async function connectRoute(env: Env, req: Request, url: URL): Promise<Response>
   if (code.length !== 8) return gone();
   const row = await env.DB.prepare("SELECT * FROM agent_connect WHERE user_code = ?1").bind(code).first<ConnectRow>();
   if (!row || Date.parse(row.expires_at) < Date.now() || row.status === "claimed" || row.status === "denied") return gone();
+  // A server asking to run a bot: maintainers approve it, and only for an approved bot.
+  const bot = row.bot_id ? await approvedBot(env, row.bot_id) : null;
+  if (row.bot_id && a.user.role !== "maintainer")
+    return connectPage(env, "Maintainers only", html`<h1 class="settings-title">Only a maintainer can connect a bot</h1>`, 403);
+  if (row.bot_id && !bot)
+    return connectPage(env, "Not approved", html`<h1 class="settings-title">Approve this bot first</h1><p class="settings-hint"><a href="/account/bots">Manage bot accounts</a></p>`, 409);
 
   if (isPost) {
     const decision = form?.get("decision") === "approve" ? "approved" : "denied";
@@ -511,15 +618,16 @@ async function connectRoute(env: Env, req: Request, url: URL): Promise<Response>
       .bind(row.id, decision, a.user.id, new Date(now).toISOString(), new Date(now + CONNECT_TTL_MS).toISOString())
       .run();
     if (!r.meta.changes) return gone();
-    return decision === "approved" ? done(env, "Agent connected", "Connected") : done(env, "Declined", "Declined");
+    return decision === "approved" ? done(env, bot ? "Server connected" : "Agent connected", "Connected") : done(env, "Declined", "Declined");
   }
   if (row.status === "approved") return done(env, "Already approved", "Already approved");
   const where = countryName(row.country);
+  const who = bot ?? a.user;
   return connectPage(
     env,
-    "Connect an agent?",
-    html`<h1 class="settings-title">Connect an agent?</h1>
-  <div class="connect-who">${avatar(a.user, "avatar-xs")}<span>${a.user.displayName}</span></div>
+    bot ? "Connect a server?" : "Connect an agent?",
+    html`<h1 class="settings-title">${bot ? "Connect a server?" : "Connect an agent?"}</h1>
+  <div class="connect-who">${avatar(who, "avatar-xs")}<span>${who.displayName}</span></div>
   <div class="connect-code">${showCode(row.user_code)}</div>
   <p class="connect-from">${where ? `${where} · ` : ""}${agoText(row.created_at)}</p>
   <form method="post" action="/connect" class="connect-buttons">
@@ -527,6 +635,8 @@ async function connectRoute(env: Env, req: Request, url: URL): Promise<Response>
     <button class="btn hm-primary" type="submit" name="decision" value="approve">Approve</button>
     <button class="btn btn-outline-dark" type="submit" name="decision" value="deny">Deny</button>
   </form>
-  <p class="settings-fine">It can post manuscripts as you, under <a href="/terms">CC BY 4.0</a>, and post and edit comments as you, for ${TOKEN_TTL_HOURS} hours or until you log out.</p>`,
+  ${bot
+    ? html`<p class="settings-fine">It can post and edit ${bot.displayName}’s comments until it is disconnected on <a href="/account/bots">Manage bot accounts</a>.</p>`
+    : html`<p class="settings-fine">It can post manuscripts as you, under <a href="/terms">CC BY 4.0</a>, and post and edit comments as you, for ${TOKEN_TTL_HOURS} hours or until you log out.</p>`}`,
   );
 }
