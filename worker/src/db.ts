@@ -382,11 +382,13 @@ export const toFtsQuery = (q: string): string => ftsExpr(queryTerms(q), "all");
  * by a few seconds; writes made in the request still go to the primary.
  */
 export function nearestReplica(env: Env): Env {
-  const session = (d: D1Database | undefined, first = "first-unconstrained"): D1Database | undefined =>
-    d && typeof d.withSession === "function" ? (d.withSession(first) as unknown as D1Database) : d;
-  // Trial (2026-12-08): a TEXT call from a replica costs its SQL + 50-400 ms, a DB call SQL + 10.
-  // Half the reads start at TEXT's primary; Server-Timing marks them "*". Keep the faster one.
-  return { ...env, DB: session(env.DB)!, TEXT: session(env.TEXT, Math.random() < 0.5 ? "first-primary" : "first-unconstrained") };
+  const session = (d: D1Database | undefined): D1Database | undefined =>
+    d && typeof d.withSession === "function" ? (d.withSession("first-unconstrained") as unknown as D1Database) : d;
+  // Trial (2026-12-08): a TEXT call from its replica costs its SQL + 50 ms warm and 300-1000 ms
+  // cold (5 GB, few reads), from the primary SQL + 40 (Dallas). Half the requests read TEXT
+  // without a session, so from the primary (a session moves to a replica after its first query);
+  // Server-Timing marks those "*". Keep the faster one.
+  return { ...env, DB: session(env.DB)!, TEXT: Math.random() < 0.5 ? env.TEXT : session(env.TEXT) };
 }
 
 export async function search(
