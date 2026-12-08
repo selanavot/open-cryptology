@@ -217,7 +217,12 @@ def main():
     ap.add_argument("--local", action="store_true", help="local Wrangler D1 instead of the D1 HTTP API")
     ap.add_argument("--persist-to", help="with --local: wrangler state directory")
     ap.add_argument("--dry-run", action="store_true", help="extract, but write nothing")
+    ap.add_argument("--shard", default="0/1", help="K/N: only papers whose number is K mod N (parallel runs)")
     args = ap.parse_args()
+    m = re.fullmatch(r"(\d+)/(\d+)", args.shard)
+    if not m or not 0 <= int(m.group(1)) < int(m.group(2)):
+        raise SystemExit(f"--shard takes K/N with 0 <= K < N, not {args.shard!r}")
+    shard_k, shard_n = int(m.group(1)), int(m.group(2))
 
     extractor = f"pdftotext {pdftotext_version()}/{EXTRACTOR_REV}"
     if args.local:
@@ -243,9 +248,10 @@ def main():
         todo = [p for p in papers
                 if p["id"] not in docs or docs[p["id"]]["sha"] != (p["sha"] or "") or docs[p["id"]]["extractor"] != extractor
                 or page_rowid(int(p["year"]), int(p["num"]), 0) not in ranked]
+    todo = [p for p in todo if int(p["num"]) % shard_n == shard_k]
     have_pdf = {p["id"] for p in papers}
-    gone = [pid for pid in docs if pid not in have_pdf]
-    log(f"{len(papers)} papers with a PDF, {len(docs)} extracted, {len(todo)} to do "
+    gone = [pid for pid in docs if pid not in have_pdf] if shard_k == 0 else []
+    log(f"{f'shard {args.shard}: ' if shard_n > 1 else ''}{len(papers)} papers with a PDF, {len(docs)} extracted, {len(todo)} to do "
         f"(this run: {min(len(todo), args.limit)}), {len(gone)} to remove; extractor {extractor}")
     todo = todo[:args.limit]
     # title, authors and abstract for paper_fts, only for the papers of this run
