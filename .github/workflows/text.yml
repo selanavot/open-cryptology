@@ -6,6 +6,8 @@
 # the first full pass (~29k papers) takes a few days of scheduled runs; after that a run handles
 # the few papers that changed. A run by hand can split the work over parallel jobs (shards: papers
 # by number mod N), for a big backfill. A failed run is the alert, as for the metadata harvest.
+# A new or changed PDF gets its text within a minute from the open-cryptology-text Worker
+# (worker/src/textjob.ts, same extractor in a container); this job is the sweeper for what it misses.
 name: Paper text
 
 on:
@@ -55,7 +57,10 @@ jobs:
 
   extract:
     needs: plan
-    runs-on: ubuntu-latest
+    # Pinned: docs.extractor names the poppler/tesseract versions, and the on-upload container
+    # (pipeline/text.Dockerfile, FROM ubuntu:26.04) must name the same, or each re-extracts the
+    # other's papers. Move both together.
+    runs-on: ubuntu-26.04
     timeout-minutes: ${{ inputs.bulk == 'yes' && 300 || 90 }}
     strategy:
       fail-fast: false

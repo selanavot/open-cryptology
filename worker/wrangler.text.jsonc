@@ -1,0 +1,38 @@
+{
+  // The open-cryptology-text Worker: a paper's text (db/text-schema.sql) made again as soon as its
+  // default PDF changes (src/textjob.ts). Its container runs pipeline/text_server.py, the same
+  // extractor as the scheduled job (.github/workflows/text.yml), which stays as the sweeper.
+  // Deployed by the Deploy workflow after the site: scripts/deploy.sh -c worker/wrangler.text.jsonc
+  // (wrangler builds the image with Docker). No routes: it only consumes the queue and runs a cron.
+  "name": "open-cryptology-text",
+  "main": "src/textworker.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "open-cryptology", "database_id": "18ccadd9-a999-4b68-8ba6-8db45cd0d5a3" },
+    { "binding": "TEXT", "database_name": "open-cryptology-text-2", "database_id": "4172e375-2b70-4cf3-8512-8ef96ea7e7cc" }
+  ],
+  "r2_buckets": [{ "binding": "PDFS", "bucket_name": "open-cryptology-pdfs" }],
+  // publishUpload (the site) sends papers; the 15-minute sweep of paper.version events sends too.
+  // One paper at a time, as writes to TEXT hold up the site's searches while they run.
+  "queues": {
+    "producers": [{ "binding": "TEXT_QUEUE", "queue": "paper-text" }],
+    "consumers": [{ "queue": "paper-text", "max_batch_size": 10, "max_batch_timeout": 2, "max_retries": 4, "max_concurrency": 1 }]
+  },
+  // ubuntu:26.04 with poppler, tesseract and the word list, as the scheduled job's runner, so
+  // docs.extractor names the same versions (test/textjob.test.ts checks the two agree).
+  "containers": [
+    {
+      "class_name": "TextExtractor",
+      "image": "../pipeline/text.Dockerfile",
+      "image_build_context": "../pipeline",
+      "instance_type": "basic",
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "EXTRACTOR", "class_name": "TextExtractor" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TextExtractor"] }],
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "invocation_logs": false } }
+}

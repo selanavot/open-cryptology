@@ -17,6 +17,9 @@
   "r2_buckets": [
     { "binding": "PDFS", "bucket_name": "open-cryptology-pdfs" }
   ],
+  // A paper whose PDF changed (publishUpload) goes on this queue; the open-cryptology-text Worker
+  // (wrangler.text.jsonc) makes its text again (src/textjob.ts).
+  "queues": { "producers": [{ "binding": "TEXT_QUEUE", "queue": "paper-text" }] },
   // Contact form email (Cloudflare Email Routing). CONTACT_TO is a secret (.dev.vars locally,
   // `wrangler secret put CONTACT_TO` in production) and must be a verified destination address.
   // Cron every 4 hours: metadata-harvest staleness alarm (src/staleness.ts), review reminders and

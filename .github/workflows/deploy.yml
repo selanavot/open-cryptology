@@ -31,7 +31,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     # The token is an environment secret; only main may use this environment.
     environment:
       name: production
@@ -58,3 +58,11 @@ jobs:
             exit 1
           fi
           bash scripts/deploy.sh --ci ${{ inputs.schema_applied && '--schema-applied' || '' }}
+      # After the site: the open-cryptology-text Worker and its container (on-upload paper text,
+      # worker/src/textjob.ts). Wrangler builds pipeline/text.Dockerfile with the runner's Docker.
+      # The token also needs Containers, Queues and Durable Objects edit rights.
+      - name: Deploy the text Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: f1a5c2273555ad714cc5911124e671a7
+        run: bash scripts/deploy.sh --ci -c worker/wrangler.text.jsonc

@@ -437,6 +437,13 @@ def tesseract_version():
     return m.group(1) if m else "unknown"
 
 
+def extractor_name():
+    """docs.extractor: the tool versions and EXTRACTOR_REV. The on-upload container
+    (pipeline/text_server.py) must name the same, or each re-extracts the other's papers."""
+    tv = tesseract_version()
+    return f"pdftotext {pdftotext_version()}{f'+tesseract {tv}' if tv else ''}/{EXTRACTOR_REV}"
+
+
 def extract(pdf_path):
     """PDF -> list of page texts (index 0 = page 1, one per PDF page)."""
     return ocr_fallback(pdf_path, text_layer(pdf_path))[0]
@@ -513,24 +520,26 @@ def pages_current(row, sha):
 
 
 def paper_stmts(row, sha, pages, extractor, at, short=False):
-    """`short`: every statement stays short (for a SQL file: D1 refuses statements over 100 KB), so
+    """Rowids go through CAST(? AS INTEGER): the Worker that runs these (worker/src/textjob.ts) binds
+    numbers as REAL, and FTS5 uses a rowid constraint only against an INTEGER (else it scans).
+    `short`: every statement stays short (for a SQL file: D1 refuses statements over 100 KB), so
     paper_fts takes its text from the pages just inserted instead of a literal."""
     year, num = int(row["year"]), int(row["num"])
-    stmts = [("DELETE FROM paper_fts WHERE rowid = ?1", [page_rowid(year, num, 0)])]
+    stmts = [("DELETE FROM paper_fts WHERE rowid = CAST(?1 AS INTEGER)", [page_rowid(year, num, 0)])]
     if not pages_current(row, sha):
-        stmts.append(("DELETE FROM pages_fts WHERE rowid BETWEEN ?1 AND ?2",
+        stmts.append(("DELETE FROM pages_fts WHERE rowid BETWEEN CAST(?1 AS INTEGER) AND CAST(?2 AS INTEGER)",
                       [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]))
         for i, body in enumerate(pages):
             if body.strip():
-                stmts.append(("INSERT INTO pages_fts (rowid, body) VALUES (?1, ?2)", [page_rowid(year, num, i + 1), body]))
+                stmts.append(("INSERT INTO pages_fts (rowid, body) VALUES (CAST(?1 AS INTEGER), ?2)", [page_rowid(year, num, i + 1), body]))
     meta = [page_rowid(year, num, 0), row.get("title") or "", authors_text(row.get("authors")), row.get("abstract") or ""]
     if short:
         stmts.append(("INSERT INTO paper_fts (rowid, title, authors, abstract, body) "
-                      f"SELECT ?1, ?2, ?3, ?4, substr(coalesce(group_concat(body, char(10) || char(10)), ''), 1, {MAX_RANK_CHARS}) "
-                      "FROM (SELECT body FROM pages_fts WHERE rowid BETWEEN ?5 AND ?6 ORDER BY rowid)",
+                      f"SELECT CAST(?1 AS INTEGER), ?2, ?3, ?4, substr(coalesce(group_concat(body, char(10) || char(10)), ''), 1, {MAX_RANK_CHARS}) "
+                      "FROM (SELECT body FROM pages_fts WHERE rowid BETWEEN CAST(?5 AS INTEGER) AND CAST(?6 AS INTEGER) ORDER BY rowid)",
                       meta + [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]))
     else:
-        stmts.append(("INSERT INTO paper_fts (rowid, title, authors, abstract, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+        stmts.append(("INSERT INTO paper_fts (rowid, title, authors, abstract, body) VALUES (CAST(?1 AS INTEGER), ?2, ?3, ?4, ?5)",
                       meta + ["\n\n".join(p for p in pages if p.strip())[:MAX_RANK_CHARS]]))
     stmts.append((
         "INSERT INTO docs (paper_id, pdf_sha256, extractor, pages, chars, extracted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
@@ -542,8 +551,8 @@ def paper_stmts(row, sha, pages, extractor, at, short=False):
 
 def delete_stmts(pid):
     year, num = (int(x) for x in pid.split("/"))
-    return [("DELETE FROM pages_fts WHERE rowid BETWEEN ?1 AND ?2", [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]),
-            ("DELETE FROM paper_fts WHERE rowid = ?1", [page_rowid(year, num, 0)]),
+    return [("DELETE FROM pages_fts WHERE rowid BETWEEN CAST(?1 AS INTEGER) AND CAST(?2 AS INTEGER)", [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]),
+            ("DELETE FROM paper_fts WHERE rowid = CAST(?1 AS INTEGER)", [page_rowid(year, num, 0)]),
             ("DELETE FROM docs WHERE paper_id = ?1", [pid])]
 
 
@@ -626,10 +635,9 @@ def main():
         raise SystemExit(f"--shard takes K/N with 0 <= K < N, not {args.shard!r}")
     shard_k, shard_n = int(m.group(1)), int(m.group(2))
 
-    tv = tesseract_version()
-    if not tv:
+    if not tesseract_version():
         log("no OCR: tesseract or the word list (apt-get install tesseract-ocr wamerican) is missing")
-    extractor = f"pdftotext {pdftotext_version()}{f'+tesseract {tv}' if tv else ''}/{EXTRACTOR_REV}"
+    extractor = extractor_name()
     if args.local:
         main_db, text_db = LocalD1("DB", args.persist_to), LocalD1("TEXT", args.persist_to)
     else:
