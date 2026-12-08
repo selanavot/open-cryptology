@@ -1,3 +1,4 @@
+import { porter } from "./stem";
 import { HL_CLOSE, HL_OPEN } from "./html";
 
 export interface Env {
@@ -251,16 +252,27 @@ export function queryTerms(q: string): Term[] {
 }
 
 /** FTS5 expression: every term quoted (FTS syntax stays inert); "all" ANDs them, "any" ORs them
- *  and drops unquoted stopwords. `bodyOnly` keeps only terms without a column (for pages_fts). */
-export function ftsExpr(ts: Term[], mode: "all" | "any", bodyOnly = false): string {
-  const parts: string[] = [];
-  for (const t of ts) {
-    if (bodyOnly && t.col) continue;
-    if (mode === "any" && !t.quoted && !t.text.includes(" ") && STOP.has(t.text.toLowerCase())) continue;
-    const s = `"${t.text}"${t.prefix ? "*" : ""}`;
-    parts.push(t.col ? `${t.col} : ${s}` : s);
+ *  and drops unquoted stopwords. `bodyOnly` keeps only terms without a column (for pages_fts).
+ *  With `common` (common.ts), "any" also drops plain words whose stem more than half the index's
+ *  documents hold: bm25 gives them no weight, but an OR visits every document that has them. If
+ *  that leaves nothing, the rarest of them stays. */
+export function ftsExpr(ts: Term[], mode: "all" | "any", bodyOnly = false, common?: Map<string, number>): string {
+  let keep = ts.filter(
+    (t) => !(bodyOnly && t.col) && !(mode === "any" && !t.quoted && !t.text.includes(" ") && STOP.has(t.text.toLowerCase())),
+  );
+  if (mode === "any" && common) {
+    const rank = (t: Term): number | undefined =>
+      t.quoted || t.prefix || t.col || t.text.includes(" ") ? undefined : common.get(porter(t.text.toLowerCase()));
+    const rare = keep.filter((t) => rank(t) === undefined);
+    if (rare.length || !keep.length) keep = rare;
+    else keep = [keep.reduce((a, b) => ((rank(b) ?? 0) > (rank(a) ?? 0) ? b : a))];
   }
-  return parts.join(mode === "any" ? " OR " : " ");
+  return keep
+    .map((t) => {
+      const s = `"${t.text}"${t.prefix ? "*" : ""}`;
+      return t.col ? `${t.col} : ${s}` : s;
+    })
+    .join(mode === "any" ? " OR " : " ");
 }
 
 /**

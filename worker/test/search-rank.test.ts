@@ -6,6 +6,7 @@ import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
 import { ftsExpr, queryTerms, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
 import { fuse } from "../src/rank";
+import { porter } from "../src/stem";
 
 interface P {
   id: string;
@@ -67,6 +68,25 @@ test("query terms: all-terms query unchanged; any-term query drops unquoted stop
   assert.equal(ftsExpr(ts, "any"), '"zero knowledge" OR "lattic"* OR authors : "boneh" OR "the"');
   assert.equal(ftsExpr(ts, "any", true), '"zero knowledge" OR "lattic"* OR "the"');
   assert.equal(toFtsQuery("zero-test a* x:y"), '"zero test" "a" "x y"');
+});
+
+test("porter stems as SQLite's FTS5 porter tokenizer does", () => {
+  const cases: Record<string, string> = {
+    security: "secur", secure: "secur", proofs: "proof", corruptions: "corrupt", adaptive: "adapt",
+    signatures: "signatur", lattices: "lattic", generalizations: "gener", relational: "relat",
+    hopping: "hop", agreed: "agre", happy: "happi", probabilistic: "probabilist", a: "a", "zk": "zk",
+    "sha256": "sha256", "é": "é",
+  };
+  for (const [w, stem] of Object.entries(cases)) assert.equal(porter(w), stem, w);
+});
+
+test("any-term queries leave out words most documents hold, keeping the rarest if all are", () => {
+  const common = new Map([["secur", 0], ["protocol", 1], ["prove", 2]]); // most common first
+  const any = (q: string, bodyOnly = false) => ftsExpr(queryTerms(q), "any", bodyOnly, common);
+  assert.equal(any("prove security against adaptive corruptions"), '"against" OR "adaptive" OR "corruptions"');
+  assert.equal(any("secure protocols"), '"protocols"'); // all common: the rarest stays
+  assert.equal(any('"security" protocol* title:prove secure'), '"security" OR "protocol"* OR title : "prove"');
+  assert.equal(ftsExpr(queryTerms("secure protocols"), "all", false, common), '"secure" "protocols"'); // "all" keeps every term
 });
 
 test("fusion: weighted reciprocal ranks, capped", () => {
