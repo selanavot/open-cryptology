@@ -40,7 +40,12 @@ export interface Ranked {
   hits: RankedHit[];
   /** ms: the ranked lists (first round trip), then the results' details (second). */
   timing: { lists: number; details: number };
+  /** Where the first round trip's queries ran: D1 region, "*" when the primary answered. */
+  servedBy: string;
 }
+
+const where = (m: D1Meta | undefined): string =>
+  m ? `${m.served_by_region ?? "?"}${m.served_by_primary ? "*" : ""}` : "-";
 
 const META_COLS = `p.id, p.year, p.num, p.title, p.authors, p.category, p.license_code, p.submitted,
   p.withdrawn, p.withdrawn_on, (p.pdf_key IS NOT NULL) AS has_pdf`;
@@ -76,18 +81,18 @@ const paperRowid = (id: string): number => {
 };
 
 /** The TEXT database's list: papers by bm25 over title/authors/abstract/text. [] without it. */
-async function textList(env: Env, expr: string): Promise<string[]> {
-  if (!env.TEXT || !expr) return [];
+async function textList(env: Env, expr: string): Promise<{ ids: string[]; meta?: D1Meta }> {
+  if (!env.TEXT || !expr) return { ids: [] };
   try {
     const r = await env.TEXT.prepare(
       `SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 ORDER BY bm25(paper_fts, 20.0, 10.0, 5.0, 1.0) LIMIT ${LIST}`,
     )
       .bind(expr)
       .all<{ r: number }>();
-    return (r.results ?? []).map((x) => decodeRowid(Number(x.r)).id);
+    return { ids: (r.results ?? []).map((x) => decodeRowid(Number(x.r)).id), meta: r.meta };
   } catch (e) {
     console.warn("paper_fts search failed", expr, String(e));
-    return []; // the text index is optional: search still ranks on metadata
+    return { ids: [] }; // the text index is optional: search still ranks on metadata
   }
 }
 
@@ -131,13 +136,13 @@ async function textDetails(env: Env, ids: string[], allExpr: string, pageExpr: s
 export async function rankedSearch(env: Env, q: string, page: number, perPage: number): Promise<Ranked> {
   const ts = queryTerms(q);
   const allExpr = ftsExpr(ts, "all");
-  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [], timing: { lists: 0, details: 0 } };
+  if (!allExpr) return { total: 0, totalAllTerms: 0, hits: [], timing: { lists: 0, details: 0 }, servedBy: "" };
   const t0 = Date.now();
   // Any-term lists leave out words most documents hold (common.ts): same ranking, far less work.
   const anyExpr = ftsExpr(ts, "any", false, COMMON_META);
   const textExpr = ftsExpr(ts, "any", false, COMMON_PAPER);
   const pageExpr = ftsExpr(ts, "any", true, COMMON_PAPER);
-  const [metaRes, textIds] = await Promise.all([
+  const [metaRes, text] = await Promise.all([
     env.DB.batch([
       env.DB.prepare("SELECT count(*) AS n FROM papers_fts WHERE papers_fts MATCH ?1").bind(allExpr),
       metaList(env, allExpr),
@@ -146,6 +151,8 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
     textList(env, textExpr),
   ]);
   const t1 = Date.now();
+  const textIds = text.ids;
+  const servedBy = `db ${where(metaRes[0]?.meta)} text ${where(text.meta)}`;
   const totalAllTerms = Number((metaRes[0].results?.[0] as { n?: number } | undefined)?.n ?? 0);
   const ids = (i: number) => ((metaRes[i]?.results ?? []) as { id: string }[]).map((r) => r.id);
   const allIds = ids(1);
@@ -181,7 +188,7 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
       page_snip: b?.snip ?? null,
     });
   }
-  return { total: ranked.length, totalAllTerms, hits, timing: { lists: t1 - t0, details: Date.now() - t1 } };
+  return { total: ranked.length, totalAllTerms, hits, timing: { lists: t1 - t0, details: Date.now() - t1 }, servedBy };
 }
 
 /** Does a hit's abstract snippet show a matched term? */
