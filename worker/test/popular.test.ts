@@ -28,7 +28,7 @@ test("a read is the paper's PDF, a stored version or its text; not the abstract 
   assert.equal(read("/2024/123/versions/20261128T112835Z.pdf"), "2024/123");
   assert.equal(read("/2024/123.md"), "2024/123");
   assert.equal(read("/2024/123"), null);
-  assert.equal(read("/2024/123/text"), null); // a redirect to the .md
+  assert.equal(read("/2024/123/text"), null); // the text as a web page: not counted as a read
   assert.equal(read("/api/papers/2024/123"), null);
 });
 

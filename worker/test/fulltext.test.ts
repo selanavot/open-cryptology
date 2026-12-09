@@ -143,7 +143,7 @@ test("/YYYY/NNN/text: the text as an indexable web page, listed in its own sitem
   assert.match(page, /<link rel="alternate" type="text\/markdown" href="\/2019\/114\.md">/);
   assert.match(page, /<h2 id="page-3"><a href="\/2019\/114\.pdf#page=3">Page 3<\/a><\/h2>\s*<pre class="ft-text">So the oracle is a very weak oracle/);
   assert.match(page, /<h2 id="page-2">/); // an empty page keeps its heading
-  assert.match(page, /source of truth/);
+  assert.match(page, /<div class="alert alert-warning ft-note" role="note"><strong>For search only\.<\/strong>[^<]*<a href="\/2019\/114\.pdf">The PDF<\/a> is the source of truth/);
   // one address; the .md stays out of search engines
   assert.equal((await t.get("/2019/114/text/")).headers.get("location"), "/2019/114/text");
   assert.equal((await t.get("/2019/114.md")).headers.get("x-robots-tag"), "noindex");
@@ -172,4 +172,14 @@ test("/YYYY/NNN/text: page text is escaped, and withdrawn papers are noindex", a
   const risky = await t.text("/2015/001/text");
   assert.match(risky, /If a &lt; b then &lt;script&gt;alert\(1\)&lt;\/script&gt; &amp; more\./);
   assert.doesNotMatch(risky, /<script>alert/);
+});
+
+test("most-read rows link to the text page of papers that have one", async () => {
+  const t = await setup();
+  const hour = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 13);
+  for (const id of ["2019/114", "2024/1534", "2016/505"]) t.d1.run("INSERT INTO paper_hourly_reads VALUES (?1, ?2, 3, 2)", id, hour);
+  const home = await t.text("/");
+  assert.match(home, /href="\/2019\/114">2019\/114<\/a> · <a href="\/2019\/114\/text">Text<\/a>/);
+  assert.doesNotMatch(home, /href="\/2024\/1534\/text"/); // BY-NC-ND: no text page
+  assert.match(home, /href="\/2024\/1534">2024\/1534<\/a>/);
 });

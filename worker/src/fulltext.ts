@@ -389,9 +389,9 @@ export async function serveTextPage(env: Env, url: URL, year: number, num: numbe
   const body = html`<h4>Text of paper <a href="/${id}">${id}</a></h4>
 <h1 class="page-title tex">${title}</h1>
 ${authors.length > 0 && html`<p class="ft-by">${authors.join(", ")}</p>`}
-<p class="ft-links"><a href="/${id}.pdf">PDF</a> · <a href="/${id}">Paper page</a> · <a href="/${id}.md" rel="nofollow">Markdown</a> · <a href="${env.ORIGIN_BASE}/${id}" rel="noopener">ePrint ↗</a></p>
-<p class="ft-note" role="note">${TEXT_NOTE}.${doc.pdf_sha256 === p.pdf_sha256 ? "" : " This text comes from an older PDF than the current one."}
-License: ${lic.url ? html`<a href="${lic.url}" rel="license noopener">${lic.label}</a>` : lic.label}.</p>
+<p class="ft-links"><a href="/${id}.pdf">PDF</a> · <a href="/${id}">Paper page</a> · <a href="/${id}.md" rel="nofollow">Markdown</a> · <a href="${env.ORIGIN_BASE}/${id}" rel="noopener">ePrint ↗</a> · ${lic.url ? html`<a href="${lic.url}" rel="license noopener">${lic.label}</a>` : lic.label}</p>
+<div class="alert alert-warning ft-note" role="note"><strong>For search only.</strong> This text was made from the PDF by a machine, so
+formulas, tables and figures may be garbled. <a href="/${id}.pdf">The PDF</a> is the source of truth: quote and cite it.${doc.pdf_sha256 === p.pdf_sha256 ? "" : " It comes from an older PDF than the current one."}</div>
 ${pages.map(
   ([n, t]) => html`<section class="ft-page">
 <h2 id="page-${n}"><a href="/${id}.pdf#page=${n}">Page ${n}</a></h2>
@@ -411,6 +411,24 @@ ${pages.map(
     cache: "public, max-age=3600",
     headers: lic.url ? { link: `<${lic.url}>; rel="license"` } : undefined,
   });
+}
+
+/** Which of these papers have a text page: text extracted, license allows it, not withdrawn. */
+export async function haveTextPage(env: Env, ids: string[]): Promise<Set<string>> {
+  if (!env.TEXT || !ids.length) return new Set();
+  const marks = ids.map((_, i) => `?${i + 1}`).join(",");
+  try {
+    const [docs, skip] = await Promise.all([
+      env.TEXT.prepare(`SELECT paper_id FROM docs WHERE paper_id IN (${marks})`).bind(...ids).all<{ paper_id: string }>(),
+      env.DB.prepare(`SELECT id FROM papers WHERE id IN (${marks}) AND (withdrawn <> 0${TEXT_FOR_ND ? "" : " OR license_code LIKE '%ND%'"})`)
+        .bind(...ids)
+        .all<{ id: string }>(),
+    ]);
+    const out = new Set((skip.results ?? []).map((r) => r.id));
+    return new Set((docs.results ?? []).map((r) => r.paper_id).filter((id) => !out.has(id)));
+  } catch {
+    return new Set(); // the text database is optional: a list must never fail because of it
+  }
 }
 
 /** Ids of the papers that have a text page worth indexing, with when the text was extracted. */
