@@ -392,7 +392,8 @@ span.authorName { font-style: italic; }
 .cite-chev { width: 1em; height: 1em; color: var(--muted); transition: transform .15s ease; }
 .cite[open] .cite-chev { transform: rotate(180deg); }
 .cite-panel { display: none; flex-basis: 100%; position: relative; padding: .55rem .75rem; background: #fbf8ef; border-radius: .25rem; }
-.cite[open] ~ .cite-panel { display: block; }
+.cite-links { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.cite-links:has(> .cite[open]) ~ .cite-panel { display: block; }
 .cite-panel pre { margin: 0; font-size: .75rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .cite-panel pre > span { display: block; padding-left: 8ch; text-indent: -8ch; }
 .cite-copy { float: right; display: inline-flex; align-items: center; margin: 0 0 .25rem .5rem; padding: 0; border: 0; background: none; font: inherit; font-size: .8rem; color: var(--link); cursor: pointer; }
