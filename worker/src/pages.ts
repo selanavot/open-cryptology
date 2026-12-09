@@ -121,7 +121,7 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   return page(env, {
     title: env.SITE_NAME,
     description:
-      "Original manuscripts in cryptography, published the day you post them, and an unofficial mirror of the Cryptology ePrint Archive: readable by people and AI agents.",
+      "Discussion for every ePrint paper, original manuscripts citable the day you post them, and a searchable, non-commercial mirror of the Cryptology ePrint Archive.",
     body,
     canonical: `${siteOrigin(env, url)}/`,
     ogImage: ogImage(siteOrigin(env, url)),

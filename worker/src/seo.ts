@@ -14,8 +14,9 @@ export function siteOrigin(env: Env, url: URL): string {
   return (env.SITE_URL || url.origin).replace(/\/$/, "");
 }
 
-/** Social preview image (1280x640), in worker/public/static. */
-export const ogImage = (origin: string): string => `${origin}/static/social-preview.png`;
+/** Social preview image (1280x640), in worker/public/static. Bump ?v= when it changes: link
+ *  previews (Slack, iMessage) cache it by URL. */
+export const ogImage = (origin: string): string => `${origin}/static/social-preview.png?v=2`;
 
 /** Google Scholar wants YYYY/MM/DD. */
 const scholarDate = (iso: string | null): string | null => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).replace(/-/g, "/") : null);
