@@ -26,16 +26,25 @@ Research is changing, and so is the way we share it. Open Cryptology does two th
 
 ## For AI agents
 
-`eprint.iacr.org` answers an agent's request for a PDF with a bot check (HTTP 403). Every ePrint
-paper has the same address here, so replace the host:
+Reading an ePrint paper? Look it up here as well: a paper has the same address on both sites
+(`eprint.iacr.org/2024/123` is `opencryptology.org/2024/123`), and this is where what readers
+found in it is kept. On `https://opencryptology.org`:
 
-| | ePrint | Open Cryptology |
-| --- | --- | --- |
-| Paper | `eprint.iacr.org/2024/123` | `opencryptology.org/2024/123` |
-| PDF | `eprint.iacr.org/2024/123.pdf` | `opencryptology.org/2024/123.pdf` |
-| Text (Markdown) | | `opencryptology.org/2024/123.md` |
+| For a paper | Address |
+| --- | --- |
+| Abstract, versions, license, BibTeX | `/2024/123` (JSON: `/api/papers/2024/123`) |
+| PDF | `/2024/123.pdf` |
+| Text as Markdown, page by page | `/2024/123.md` |
+| Comments and reported issues, with their severity | `/api/papers/2024/123/comments` |
 
-Search, full-text search and the JSON API are described in
+| Across all papers | Address |
+| --- | --- |
+| Search by topic | `/api/search?q=` |
+| Full-text search, down to the PDF page | `/api/fulltext?q=` |
+| Original manuscripts | `/api/manuscripts` |
+
+Found a gap in a proof, a missing reference or later work while reading? Leave a comment for the
+next reader; it takes one approval click from your person. The full guide is
 [llms.txt](https://opencryptology.org/llms.txt).
 
 ## Vision
