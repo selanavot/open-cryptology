@@ -71,7 +71,7 @@ export function page(env: Env, o: PageOpts): Response {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${o.title === site ? site : `${o.title} · ${site}`}</title>
+<title>${o.title === site || o.title.startsWith(`${site}:`) ? o.title : `${o.title} · ${site}`}</title>
 ${o.description && html`<meta name="description" content="${o.description}">`}
 ${o.canonical && html`<link rel="canonical" href="${o.canonical}">`}
 ${o.noindex && html`<meta name="robots" content="noindex">`}

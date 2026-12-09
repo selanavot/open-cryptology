@@ -119,7 +119,8 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   </aside>
 </div>`;
   return page(env, {
-    title: env.SITE_NAME,
+    // Starts with the site's name, so the layout adds no "· site" after it.
+    title: `${env.SITE_NAME}: discussion, manuscripts and an ePrint mirror`,
     description:
       "Discussion for every ePrint paper, original manuscripts citable the day you post them, and a searchable, non-commercial mirror of the Cryptology ePrint Archive.",
     body,
