@@ -47,6 +47,16 @@ async function setup() {
   return { t, text, add, sent, asked, answers, fail, restore: () => (globalThis.fetch = real) };
 }
 
+test("the homepage's title says what the site is; other pages end with the site's name", async () => {
+  const { t, restore } = await setup();
+  try {
+    assert.match(await t.text("/"), /<title>Open Cryptology: discussion, manuscripts and an ePrint mirror<\/title>/);
+    assert.match(await t.text("/eprint"), /<title>[^<]+ · Open Cryptology<\/title>/);
+  } finally {
+    restore();
+  }
+});
+
 test("sitemap.xml lists the hub pages and the manuscripts that are neither withdrawn nor removed", async () => {
   const { t, restore } = await setup();
   try {
