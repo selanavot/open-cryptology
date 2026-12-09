@@ -84,7 +84,7 @@ ${o.description && html`<meta property="og:description" content="${o.description
 ${o.ogImage && html`<meta property="og:image" content="${o.ogImage}">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="Open Cryptology: unofficial mirror of the Cryptology ePrint Archive">`}
+<meta property="og:image:alt" content="Open Cryptology: discussion, original manuscripts, and a searchable ePrint mirror">`}
 <meta name="twitter:card" content="${o.ogImage ? "summary_large_image" : "summary"}">`}
 ${o.head}
 <meta name="color-scheme" content="light">
