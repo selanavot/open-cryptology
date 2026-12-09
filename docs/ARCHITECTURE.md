@@ -45,6 +45,8 @@ obtain and search for humans and AI assistants, while respecting each paper's li
 - `/api/papers/YYYY/NNNN` — JSON metadata; `/api/search?q=` — JSON search
 - `/missing`, `/api/missing` — papers that need a PDF (missing or outdated), as a page and as JSON
 - `/api/events?after=` — public changes, as pointers (`docs/EVENTS.md`)
+- `/mcp` (POST) — the same reads as an MCP server for AI assistants: search, full-text search, a paper, its text
+  (`worker/src/mcp.ts`; read-only, no sign-in; directory listings: `docs/MCP-LISTING.md`)
 - `/llms.txt` (guidance for agents), `/robots.txt`, `/contact` (POST:
   contact form on the homepage)
 - `/YYYY` — a year: coverage tiles and one square per paper (green = PDF here, yellow = may be outdated, grey = missing), then

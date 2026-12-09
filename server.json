@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "org.opencryptology/eprint",
+  "title": "Open Cryptology",
+  "description": "Search and read IACR Cryptology ePrint Archive papers: metadata, full text, PDFs. Unofficial mirror.",
+  "version": "1.0.0",
+  "websiteUrl": "https://opencryptology.org",
+  "repository": {
+    "url": "https://github.com/selanavot/open-cryptology",
+    "source": "github",
+    "subfolder": "worker"
+  },
+  "icons": [
+    {
+      "src": "https://opencryptology.org/apple-touch-icon.png",
+      "mimeType": "image/png",
+      "sizes": ["180x180"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://opencryptology.org/mcp"
+    }
+  ]
+}

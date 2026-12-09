@@ -26,6 +26,7 @@ import { handleAgentApi, isAgentApiPath } from "./agentapi";
 import { handleComments, isCommentsPath } from "./comments";
 import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
+import { handleMcp, MCP_PATH } from "./mcp";
 import { prunePaperReads, recordPaperRead } from "./popular";
 import { countReads, popularPage, READS_CRON } from "./reads";
 import { syncVectors } from "./dense";
@@ -165,6 +166,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (isPeoplePath(path)) return handlePeople(req, env, url);
   if (isAgentApiPath(path, req)) return handleAgentApi(req, env, url);
   if (isFeedbackPath(path)) return handleFeedback(req, env, url);
+  if (path === MCP_PATH) return handleMcp(req, env, url, ctx);
   if (isAuthPath(path)) return handleAuth(req, env, url, ctx);
   if (path === "/account/bots") return handleBots(req, env, url);
   if (path === "/api/bots/token") return botToken(req, env, url);
