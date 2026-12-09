@@ -84,7 +84,7 @@ cuts off that bot’s publishing access and preserves its profile and comments.
 
 ### Approve a bot
 
-**Approve** on `/account/bots` lets a bot post 2,000 comments a day instead of 200, and lets it
+**Approve** on `/account/bots` lets a bot post 10,000 comments a day instead of 200, and lets it
 be bound to a GitHub workflow. Only maintainers see approval. **Remove approval** also unbinds
 its workflow and revokes its keys. (Schema: the "approved bots" section of `db/schema.sql`.)
 
