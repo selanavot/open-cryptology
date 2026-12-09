@@ -201,6 +201,25 @@ export async function getVersion(env: Env, id: string, stamp: string): Promise<V
     .first<Version>();
 }
 
+/** How many comments each paper or manuscript has, counted as its Discussion heading counts them
+ *  (visible, not bare open/close events). Ids with none are left out; on an error, all are. */
+export async function commentCounts(env: Env, ids: string[]): Promise<Map<string, number>> {
+  if (!ids.length) return new Map();
+  try {
+    const r = await env.DB.prepare(
+      `SELECT target, count(*) AS n FROM comments
+       WHERE target IN (SELECT value FROM json_each(?1)) AND state = 'visible' AND (event IS NULL OR body != '')
+       GROUP BY target`,
+    )
+      .bind(JSON.stringify([...new Set(ids)]))
+      .all<{ target: string; n: number }>();
+    return new Map(r.results.map((x) => [x.target, x.n]));
+  } catch (e) {
+    console.error("comment counts", e instanceof Error ? e.message : String(e));
+    return new Map();
+  }
+}
+
 export async function homeData(env: Env, limit = 15) {
   const [stats, latest] = await env.DB.batch([
     env.DB.prepare(

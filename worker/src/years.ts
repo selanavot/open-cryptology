@@ -10,7 +10,7 @@
 // ones only; and one small square per paper of a year (green = PDF here, grey = missing, yellow =
 // may be outdated (ePrint changed the paper after our copy was captured), blue = upload in review;
 // grey and yellow ones link to the upload box).
-import { canonicalId, parseAuthors, search, toFtsQuery, type Env } from "./db";
+import { canonicalId, commentCounts, parseAuthors, search, toFtsQuery, type Env } from "./db";
 import { esc, html, raw, type Html } from "./html";
 import { pageTitle, pager, paperRow, pills, rows as rowsList } from "./ui";
 import { card, hasTex, messagePage, page } from "./layout";
@@ -269,7 +269,7 @@ function monthsOf(year: number, rows: YearRow[]): Map<number, number> {
 }
 
 /** One paper of the list: title, a few authors, and its id and PDF on the side. */
-function yearRow(p: YearRow): Html {
+function yearRow(p: YearRow, comments?: number): Html {
   const status = p.pending
     ? "in review"
     : p.outdated
@@ -277,7 +277,7 @@ function yearRow(p: YearRow): Html {
       : p.have
         ? html`<a href="/${p.id}.pdf">PDF</a>`
         : html`<a href="/${p.id}#upload">upload a PDF</a>`;
-  return paperRow({ id: p.id, title: p.title || "Withdrawn paper", authors: parseAuthors(p.authors), withdrawn: !!p.withdrawn }, status);
+  return paperRow({ id: p.id, title: p.title || "Withdrawn paper", authors: parseAuthors(p.authors), withdrawn: !!p.withdrawn, comments }, status);
 }
 
 /** /YYYY: coverage of the year (tiles, squares, each a link to its paper), then its papers: all of
@@ -336,6 +336,7 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
     heading = `All ${papersWord(listed.length)}, newest first`;
   }
 
+  const cms = await commentCounts(env, shown.map((p) => p.id));
   const title = q ? `Papers from ${year}: ${q}` : monthly && url.searchParams.has("month") ? `Papers from ${MONTHS[month - 1]} ${year}` : `Papers from ${year}`;
   // The list part: search box, months, one month's (or the search's) papers.
   const papers = html`<div id="papers" class="year-papers mt-4" data-title="${title}">
@@ -347,7 +348,7 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
   ))}
   <h5 class="mt-3">${heading}</h5>
   ${q && !shown.length ? html`<p class="text-muted">No papers from ${year} match that.</p>` : ""}
-  ${rowsList(shown.map(yearRow))}
+  ${rowsList(shown.map((p) => yearRow(p, cms.get(p.id))))}
   ${more}
 </div>`;
   // ?part=papers: just that part, for app.js to swap in when another month is picked.

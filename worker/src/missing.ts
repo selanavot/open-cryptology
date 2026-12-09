@@ -2,7 +2,7 @@
 // (/api/missing) for agents. A paper is on it when it has no PDF here ("missing") or ePrint changed
 // it after our copy was captured ("outdated"), and no upload for it waits for review. The same
 // definitions as the year pages (years.ts).
-import { canonicalId, parseAuthors, type Env } from "./db";
+import { canonicalId, commentCounts, parseAuthors, type Env } from "./db";
 import { html } from "./html";
 import { hasTex, page } from "./layout";
 import { originalUrl, versionsUrl } from "./license";
@@ -131,6 +131,7 @@ export async function missingPage(env: Env, url: URL): Promise<Response> {
   const q = parseQuery(url);
   const { missing, outdated, total, rows } = await load(env, q, HTML_PER_PAGE);
   const pages = Math.max(1, Math.ceil(total / HTML_PER_PAGE));
+  const cms = await commentCounts(env, rows.map((r) => canonicalId(r.year, r.num)));
   const tab = (s: Status, label: string, count: number) =>
     ({ href: link("/missing", q, { status: s, page: 1 }), label, count, current: q.status === s });
   const body = html`<section class="year-page">
@@ -144,7 +145,7 @@ export async function missingPage(env: Env, url: URL): Promise<Response> {
     rows.map((r) => {
       const id = canonicalId(r.year, r.num);
       const status = r.missing ? "upload a PDF" : r.newer ? (r.captured_after ? "differs from ePrint" : "newer on ePrint") : "may be outdated";
-      return paperRow({ id, title: r.title, authors: parseAuthors(r.authors), withdrawn: !!r.withdrawn }, html`<a href="/${id}#upload">${status}</a>`);
+      return paperRow({ id, title: r.title, authors: parseAuthors(r.authors), withdrawn: !!r.withdrawn, comments: cms.get(id) }, html`<a href="/${id}#upload">${status}</a>`);
     }),
   )}</div>`}
   ${pager({

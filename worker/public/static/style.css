@@ -1165,6 +1165,11 @@ ol.rows > li:hover { background: var(--sand-2); }
 ol.rows > li[hidden] { display: none; }
 .row-main { min-width: 0; }
 .row-main .result-title { font-weight: 600; }
+/* a paper's comment count under it in any list (ui.ts commentCount) */
+.cm-n { display: flex; width: fit-content; align-items: center; gap: .3rem; margin-top: .35rem; font-size: .85rem; font-weight: 600; color: var(--text); text-decoration: none; font-variant-numeric: tabular-nums; }
+a.cm-n:visited { color: var(--text); }
+a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
+.cm-n-icon { flex: none; color: var(--muted); }
 .row-sub { font-size: .88rem; color: var(--muted); margin-top: .15rem; }
 .row-meta { flex: none; font-size: .82rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1rem 0 .4rem; font-size: .9rem; }

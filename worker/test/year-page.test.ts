@@ -79,3 +79,17 @@ test("?part=papers is just the list part, for swapping months in place", async (
   assert.equal(listed(f).length, 100);
   assert.equal(r.headers.get("x-robots-tag"), "noindex");
 });
+
+test("a paper with comments shows how many under it, counted as its Discussion counts them", async () => {
+  const t = await testWorker();
+  papers(t, 2001, 20, 10);
+  const add = (body: string, state = "visible", event: string | null = null) =>
+    t.d1.run("INSERT INTO comments (target, user_id, body, state, event, created_at) VALUES ('2001/005', 'u', ?1, ?2, ?3, '2026-12-01T00:00:00Z')", body, state, event);
+  add("a");
+  add("b");
+  add("gone", "hidden");
+  add("", "visible", "state:closed"); // a bare close: not a comment
+  const p = await t.text("/2001");
+  assert.match(p, /<a class="cm-n" href="\/2001\/005#comments" title="2 comments">/);
+  assert.equal(p.match(/class="cm-n"/g)?.length, 1);
+});
