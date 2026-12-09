@@ -1,4 +1,6 @@
 import type { Env } from "./db";
+import { textPageIds } from "./fulltext";
+import { HUB_PATHS } from "./seo";
 
 // IndexNow (https://www.indexnow.org): tell Bing (which also feeds ChatGPT search, Copilot and
 // DuckDuckGo), Yandex, Naver, Seznam and others which pages changed, instead of waiting for them
@@ -12,6 +14,10 @@ import type { Env } from "./db";
 //   - metadata edits on ePrint: `updated` above indexnow_updated;
 //   - new PDFs: versions.added_at above indexnow_at.
 // The first run only records the watermarks: the sitemap covers everything older.
+//
+// Text pages (/YYYY/NNN/text) have their own watermark, indexnow_text: the latest extracted_at
+// (TEXT database) already sent. Their first run sends every text page and the hub pages, since no
+// engine had seen them or their sitemap when they went live.
 
 const ENDPOINT = "https://api.indexnow.org/indexnow";
 const MAX_URLS = 10_000; // IndexNow's limit per request
@@ -29,11 +35,57 @@ export function indexNowKeyFile(env: Env, path: string): Response | null {
 
 const KEYS = ["indexnow_rowid", "indexnow_updated", "indexnow_at"] as const;
 
+/** POST the URLs, at most MAX_URLS a request. Throws on the first request that isn't accepted. */
+async function send(origin: string, key: string, urlList: string[]): Promise<number> {
+  const host = new URL(origin).host;
+  let status = 0;
+  for (let i = 0; i < urlList.length; i += MAX_URLS) {
+    const res = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ host, key, keyLocation: `${origin}/${key}.txt`, urlList: urlList.slice(i, i + MAX_URLS) }),
+    });
+    // 200 OK / 202 Accepted (key check pending). Anything else: the caller keeps its watermarks, so the next run retries.
+    if (res.status !== 200 && res.status !== 202) {
+      throw new Error(`IndexNow answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    }
+    status = res.status;
+  }
+  return status;
+}
+
+/** Paper pages, then text pages. Either may fail without stopping the other. */
 export async function pingIndexNow(env: Env): Promise<Record<string, unknown>> {
   const key = indexNowKey(env);
   if (!key || !env.SITE_URL) return { skipped: "INDEXNOW_KEY or SITE_URL not set" };
   const origin = env.SITE_URL.replace(/\/$/, "");
-  const host = new URL(origin).host;
+  const attempt = (what: string, f: () => Promise<Record<string, unknown>>) =>
+    f().catch((e) => {
+      console.error(`indexnow ${what} failed`, e instanceof Error ? e.stack : String(e));
+      return { error: e instanceof Error ? e.message : String(e) };
+    });
+  const papers = await attempt("papers", () => pingPapers(env, origin, key));
+  const text = await attempt("text", () => pingText(env, origin, key));
+  return { papers, text };
+}
+
+const TEXT_KEY = "indexnow_text";
+
+async function pingText(env: Env, origin: string, key: string): Promise<Record<string, unknown>> {
+  const pages = await textPageIds(env);
+  if (!pages.length) return { sent: 0 };
+  const row = await env.DB.prepare("SELECT value FROM meta WHERE key = ?1").bind(TEXT_KEY).first<{ value: string }>();
+  const since = row?.value ?? null;
+  const fresh = since === null ? pages : pages.filter((p) => (p.mod ?? "") > since);
+  if (!fresh.length) return { sent: 0 };
+  const urlList = [...(since === null ? HUB_PATHS.map((path) => `${origin}${path}`) : []), ...fresh.map((p) => `${origin}/${p.id}/text`)];
+  const status = await send(origin, key, urlList);
+  const latest = pages.reduce((m, p) => ((p.mod ?? "") > m ? p.mod! : m), since ?? "");
+  await env.DB.prepare("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(TEXT_KEY, latest).run();
+  return { sent: urlList.length, status, first: since === null };
+}
+
+async function pingPapers(env: Env, origin: string, key: string): Promise<Record<string, unknown>> {
 
   const rows = await env.DB.prepare("SELECT key, value FROM meta WHERE key IN (?1, ?2, ?3)")
     .bind(...KEYS)
@@ -74,15 +126,7 @@ export async function pingIndexNow(env: Env): Promise<Record<string, unknown>> {
     return { sent: 0 };
   }
   const urlList = ids.map((id) => `${origin}/${id}`);
-  const res = await fetch(ENDPOINT, {
-    method: "POST",
-    headers: { "content-type": "application/json; charset=utf-8" },
-    body: JSON.stringify({ host, key, keyLocation: `${origin}/${key}.txt`, urlList }),
-  });
-  // 200 OK / 202 Accepted (key check pending). Anything else: keep the watermarks so the next run retries.
-  if (res.status !== 200 && res.status !== 202) {
-    throw new Error(`IndexNow answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  }
+  const status = await send(origin, key, urlList); // throws if not accepted: the watermarks stay, so the next run retries
   await save();
-  return { sent: urlList.length, status: res.status };
+  return { sent: urlList.length, status };
 }
