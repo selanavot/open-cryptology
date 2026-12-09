@@ -317,7 +317,7 @@ export default {
         (e) => console.error("harvest staleness check failed", e instanceof Error ? e.stack : String(e)),
       ),
     );
-    // Tell search engines (IndexNow) about new and changed paper pages.
+    // Tell search engines (IndexNow) about new and changed paper pages and new text pages.
     ctx.waitUntil(
       pingIndexNow(env).then(
         (r) => console.log("indexnow", JSON.stringify(r)),

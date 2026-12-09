@@ -49,7 +49,7 @@ obtain and search for humans and AI assistants, while respecting each paper's li
   contact form on the homepage)
 - `/YYYY` — a year: coverage tiles and one square per paper (green = PDF here, yellow = may be outdated, grey = missing), then
   every paper of the year (indexable: search is `noindex`, so this is how crawlers reach papers)
-- `/sitemap.xml` (homepage, year pages, every paper page); `/sitemap-text.xml` (every text page); `/<INDEXNOW_KEY>.txt` (IndexNow key file)
+- `/sitemap.xml` (homepage, `/eprint`, `/popular`, `/manuscripts`, year pages, every paper page and every manuscript page that is not withdrawn); `/sitemap-text.xml` (every text page); `/<INDEXNOW_KEY>.txt` (IndexNow key file)
 - `/YYYY/NNN/text` — the text of the PDF as a web page, for search engines (indexable; `/YYYY/NNN.md`, the same text for agents, is `noindex` so engines see it once)
 
 ## Search engines and agents
