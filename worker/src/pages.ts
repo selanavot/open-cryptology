@@ -148,12 +148,16 @@ export async function eprintPage(env: Env, url: URL): Promise<Response> {
     <li><strong>PDFs</strong> come from existing public copies, and readers <a href="/${gapsYear}">fill in the gaps</a>: if one is
     missing, download it from ePrint and upload it anonymously here.</li>
     <li><strong>Licenses.</strong> Every paper keeps its authors’ license and links back to the original. Please respect it.</li>
+    <li><strong>For AI agents.</strong> ePrint answers an agent’s request for a PDF with a bot check (HTTP 403). To read a
+    paper here, replace <code>eprint.iacr.org</code> with <code>${new URL(siteOrigin(env, url)).host}</code> in the paper’s address: <code>/2024/123.pdf</code> is the PDF
+    and <code>/2024/123.md</code> its text. <a href="/llms.txt">More for agents</a>.</li>
   </ul>
 </aside>
 </div>`;
   return page(env, {
-    title: "ePrint papers",
-    description: "An unofficial, non-commercial mirror of the Cryptology ePrint Archive: every paper, readable by people and AI agents.",
+    title: "Cryptology ePrint Archive mirror",
+    description:
+      "An unofficial, non-commercial mirror of the Cryptology ePrint Archive (eprint.iacr.org): every paper’s PDF and text, readable by people and AI agents.",
     body,
     canonical: `${siteOrigin(env, url)}/eprint`,
     cache: "public, max-age=300",
