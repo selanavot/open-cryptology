@@ -413,24 +413,6 @@ ${pages.map(
   });
 }
 
-/** Which of these papers have a text page: text extracted, license allows it, not withdrawn. */
-export async function haveTextPage(env: Env, ids: string[]): Promise<Set<string>> {
-  if (!env.TEXT || !ids.length) return new Set();
-  const marks = ids.map((_, i) => `?${i + 1}`).join(",");
-  try {
-    const [docs, skip] = await Promise.all([
-      env.TEXT.prepare(`SELECT paper_id FROM docs WHERE paper_id IN (${marks})`).bind(...ids).all<{ paper_id: string }>(),
-      env.DB.prepare(`SELECT id FROM papers WHERE id IN (${marks}) AND (withdrawn <> 0${TEXT_FOR_ND ? "" : " OR license_code LIKE '%ND%'"})`)
-        .bind(...ids)
-        .all<{ id: string }>(),
-    ]);
-    const out = new Set((skip.results ?? []).map((r) => r.id));
-    return new Set((docs.results ?? []).map((r) => r.paper_id).filter((id) => !out.has(id)));
-  } catch {
-    return new Set(); // the text database is optional: a list must never fail because of it
-  }
-}
-
 /** Ids of the papers that have a text page worth indexing, with when the text was extracted. */
 export async function textPageIds(env: Env): Promise<{ id: string; mod: string | null }[]> {
   if (!env.TEXT) return [];

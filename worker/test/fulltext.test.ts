@@ -173,13 +173,3 @@ test("/YYYY/NNN/text: page text is escaped, and withdrawn papers are noindex", a
   assert.match(risky, /If a &lt; b then &lt;script&gt;alert\(1\)&lt;\/script&gt; &amp; more\./);
   assert.doesNotMatch(risky, /<script>alert/);
 });
-
-test("most-read rows link to the text page of papers that have one", async () => {
-  const t = await setup();
-  const hour = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 13);
-  for (const id of ["2019/114", "2024/1534", "2016/505"]) t.d1.run("INSERT INTO paper_hourly_reads VALUES (?1, ?2, 3, 2)", id, hour);
-  const home = await t.text("/");
-  assert.match(home, /href="\/2019\/114">2019\/114<\/a> · <a href="\/2019\/114\/text">Text<\/a>/);
-  assert.doesNotMatch(home, /href="\/2024\/1534\/text"/); // BY-NC-ND: no text page
-  assert.match(home, /href="\/2024\/1534">2024\/1534<\/a>/);
-});
