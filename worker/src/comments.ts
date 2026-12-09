@@ -64,7 +64,7 @@ import { SEVERITY, SEVERITY_KEYS, severityLevel, severityList, type Severity } f
 export const MAX_BODY = 10_000;
 export const MAX_TITLE = 200;
 const DAILY = 200; // comments per account per 24 hours; lower it if there is abuse
-const APPROVED_BOT_DAILY = 2000; // for bots a maintainer approved (bots.ts)
+const APPROVED_BOT_DAILY = 10_000; // for bots a maintainer approved (bots.ts)
 const EDITS_DAILY = 200; // edits per account per 24 hours
 const VOTES_DAILY = 2000; // votes (and changes of vote) per account per 24 hours
 const KINDS = ["comment", "issue"] as const;
