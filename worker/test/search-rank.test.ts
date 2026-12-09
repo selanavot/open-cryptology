@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
 import { chunkExpr, ftsExpr, nearExpr, queryTerms, unknownOperator, toFtsQuery } from "../src/db";
 import { pageRowid } from "../src/fulltext";
-import { coinedExpr, fuse, hasRareTerm, snippetExpr, textAllExpr, titleExpr } from "../src/rank";
+import { bestTitles, coinedExpr, fuse, hasRareTerm, snippetExpr, textAllExpr, titleExpr, titleTier } from "../src/rank";
 import { porter } from "../src/stem";
 import { searchParams } from "../src/pages";
 import { contentTerms, denseQueryText, syncVectors } from "../src/dense";
@@ -297,11 +297,13 @@ test("title phrase: a title typed in full or in part, alone or with author names
     full: 'title : "Piranha A GPU Platform"',
     short: "",
     named: '{title authors} : ("Piranha" AND "A" AND "GPU" AND "Platform")',
+    words: ["Piranha", "A", "GPU", "Platform"],
   });
   assert.deepEqual(titleExpr(queryTerms("An ID-Based Key Agreement Scheme Xie Li")), {
     full: 'title : "An ID Based Key Agreement Scheme Xie Li"',
     short: 'title : ("An ID Based Key Agreement Scheme Xie" OR "An ID Based Key Agreement Scheme" OR "An ID Based Key Agreement" OR "An ID Based Key")',
     named: '{title authors} : ("An" AND "ID" AND "Based" AND "Key" AND "Agreement" AND "Scheme" AND "Xie" AND "Li")',
+    words: ["An", "ID", "Based", "Key", "Agreement", "Scheme", "Xie", "Li"],
   });
   assert.equal(titleExpr(queryTerms("lattic* MASCOT")).full, "");
   const t = await setup(PAPERS);
@@ -309,6 +311,27 @@ test("title phrase: a title typed in full or in part, alone or with author names
     const r = await api(t, q);
     assert.equal(r.results[0].id, "2016/505", q);
   }
+});
+
+test("title list: for a longer query, only the titles that match it best", async () => {
+  const w = "Message Locked Encryption and Secure Deduplication Bellare".split(" ");
+  assert.deepEqual(titleTier("Message-Locked Encryption and Secure Deduplication", w), [0, -6]);
+  assert.deepEqual(titleTier("Message-Locked Encryption and Secure Deduplication, Revisited", w), [1, -6]);
+  assert.deepEqual(titleTier("Interactive Message-Locked Encryption and Secure Deduplication", w), [2, -6]);
+  assert.deepEqual(titleTier("Lattice-based Blind Signatures", "Lattice based blind signatures Rückert".split(" ")), [0, -4]);
+  const rows = [
+    { id: "2015/052", title: "Interactive Message-Locked Encryption and Secure Deduplication", k: 1 },
+    { id: "2012/631", title: "Message-Locked Encryption and Secure Deduplication", k: 1 },
+  ];
+  assert.deepEqual(bestTitles(rows, w), ["2012/631"]);
+  assert.deepEqual(bestTitles(rows, ["secure", "deduplication"]), ["2015/052", "2012/631"]); // short: as ranked
+  assert.deepEqual(bestTitles(rows.map((r) => ({ ...r, k: 2 })), w), ["2015/052", "2012/631"]); // title + authors: as ranked
+  const t = await setup([
+    { id: "2012/631", title: "Message-Locked Encryption and Secure Deduplication", abstract: "MLE.", authors: ["Mihir Bellare"] },
+    { id: "2015/052", title: "Interactive Message-Locked Encryption and Secure Deduplication", abstract: "Message-locked encryption and secure deduplication, interactive; Bellare.", authors: ["Mihir Bellare"], pages: ["Message-locked encryption and secure deduplication.", "Message-locked encryption and secure deduplication."] },
+  ]);
+  const r = await api(t, "Message-Locked Encryption and Secure Deduplication Bellare");
+  assert.equal(r.results[0].id, "2012/631");
 });
 
 test("title list: a name and its authors find the paper, not later work citing them", async () => {
