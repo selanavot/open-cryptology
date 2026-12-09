@@ -392,7 +392,8 @@ span.authorName { font-style: italic; }
 .cite-chev { width: 1em; height: 1em; color: var(--muted); transition: transform .15s ease; }
 .cite[open] .cite-chev { transform: rotate(180deg); }
 .cite-panel { display: none; flex-basis: 100%; position: relative; padding: .55rem .75rem; background: #fbf8ef; border-radius: .25rem; }
-.cite[open] ~ .cite-panel { display: block; }
+.cite-links { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.cite-links:has(> .cite[open]) ~ .cite-panel { display: block; }
 .cite-panel pre { margin: 0; font-size: .75rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .cite-panel pre > span { display: block; padding-left: 8ch; text-indent: -8ch; }
 .cite-copy { float: right; display: inline-flex; align-items: center; margin: 0 0 .25rem .5rem; padding: 0; border: 0; background: none; font: inherit; font-size: .8rem; color: var(--link); cursor: pointer; }
@@ -1195,3 +1196,10 @@ ol.rows > li[hidden] { display: none; }
 .reads-chart.spark { display: inline-block; vertical-align: middle; margin: -.3rem .4rem 0 .75rem; }
 .reads-n { display: inline-block; min-width: 2.6rem; text-align: right; font-weight: 600; color: var(--text); }
 @media (max-width: 767.98px) { .paper-reads { order: 2; } }
+
+/* A paper's text as a page (/YYYY/NNN/text) */
+.ft-by { margin: 0 0 .35rem; }
+.ft-links { margin: 0 0 .6rem; }
+.ft-note { font-size: .9rem; margin: 0 0 1.25rem; }
+.ft-page h2 { font-size: .95rem; font-weight: 650; margin: 1.5rem 0 .4rem; }
+.ft-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: .92rem; line-height: 1.5; margin: 0; }

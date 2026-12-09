@@ -206,6 +206,7 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   Fields: id, page, snippet, title, authors, license, withdrawn, pdf_url (…/YYYY/NNN.pdf#page=N),
   text_url, url, api_url. "total" counts up to 1000 ("total_is_lower_bound"); follow "next" for more.
 - Text of a paper (Markdown): ${origin}/YYYY/NNN.md, one page: ${origin}/YYYY/NNN.md?page=N
+  (${origin}/YYYY/NNN/text is the same text as a web page, the copy search engines index.)
   (front matter with the license and the PDF's sha256, then "## Page N" per PDF page).
   Machine-generated from the PDF for searchability: formulas, tables and figures may be garbled.
   Raised and lowered text reads ^{..} and _{..} (Dec_{sk}); running headers and page numbers are left out.
@@ -343,5 +344,6 @@ Disallow: /api/upload/
 Crawl-delay: 5
 
 Sitemap: ${origin}/sitemap.xml
+Sitemap: ${origin}/sitemap-text.xml
 `);
 }

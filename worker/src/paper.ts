@@ -62,7 +62,7 @@ export async function paperPage(
   <div id="metadata" class="paper-meta">
     <div class="meta-top">
       ${pdfHref && html`<a class="btn btn-pdf" href="${pdfHref}">${icons.pdf}PDF</a>`}
-      ${citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}.md" rel="nofollow" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>`)}
+      ${citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>`)}
     </div>
     ${outdated && html`<p class="meta-note"><a href="#upload">PDF may be outdated</a></p>`}
     <dl class="meta-rows">

@@ -10,7 +10,7 @@ const KATEX_SRI = {
   js: "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE",
   autoRender: "sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz",
 };
-const ASSET_VER = "135";
+const ASSET_VER = "137";
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": [
@@ -181,8 +181,9 @@ export const icons = {
  *  `between` goes after the toggle on the same row (e.g. the ePrint link). One span per line, so a
  *  wrapped line keeps a hanging indent; the text (and what Copy copies) is unchanged. */
 export function citeControl(bib: string, between: Html | "" = ""): Html {
-  return html`<details class="cite" id="cite"><summary>BibTeX<svg class="cite-chev" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary></details>
-      ${between}
+  // BibTeX and the links after it are one group, so a narrow column wraps them together under the PDF button
+  return html`<span class="cite-links"><details class="cite" id="cite"><summary>BibTeX<svg class="cite-chev" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary></details>
+      ${between}</span>
       <div class="cite-panel">
         <button type="button" class="cite-copy" data-copy="bibtex" aria-label="Copy BibTeX to clipboard">${icons.copy}<span>Copy</span></button>
         <pre id="bibtex">${bib.split("\n").map((l) => html`<span>${l}\n</span>`)}</pre>

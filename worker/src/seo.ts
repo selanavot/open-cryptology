@@ -5,6 +5,7 @@
 //   (The year pages, /YYYY, are in years.ts.)
 // Attribution to ePrint is for people and lives on the page itself (link, BibTeX).
 import { parseAuthors, type Env, type Paper } from "./db";
+import { textPageIds } from "./fulltext";
 import { html, type Html } from "./html";
 import { day } from "./pages";
 
@@ -71,6 +72,17 @@ ${[
   ...[...years].map(([y, mod]) => urlEntry(`${origin}/${y}`, mod)),
   ...papers.map((p) => urlEntry(`${origin}/${p.id}`, p.mod)),
 ].join("\n")}
+</urlset>
+`);
+}
+
+/** /sitemap-text.xml: the text page (/YYYY/NNN/text) of every paper that has one. A second file,
+ *  named in robots.txt, because both lists together pass the 50,000-URL limit of one sitemap. */
+export async function textSitemap(env: Env, url: URL): Promise<Response> {
+  const origin = siteOrigin(env, url);
+  const ids = await textPageIds(env);
+  return xml(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${ids.map((p) => urlEntry(`${origin}/${p.id}/text`, p.mod)).join("\n")}
 </urlset>
 `);
 }

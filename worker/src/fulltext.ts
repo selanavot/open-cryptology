@@ -4,9 +4,11 @@
 // (/YYYY/NNN.md, optionally ?page=N). The text is machine-generated, for search; the PDF is the
 // source of truth, and every response says so.
 import { canonicalId, getPaper, parseAuthors, type Env, type Paper } from "./db";
-import { HL_CLOSE, HL_OPEN, stripMarks } from "./html";
+import { HL_CLOSE, HL_OPEN, html, stripMarks } from "./html";
+import { hasTex, messagePage, page } from "./layout";
 import { licenseInfo } from "./license";
 import { json } from "./pages";
+import { siteOrigin } from "./seo";
 
 /** Said wherever we serve extracted text. */
 export const TEXT_NOTE =
@@ -265,6 +267,18 @@ function plain(status: number, body: string, cache = "public, max-age=300"): Res
   });
 }
 
+/** The text of PDF pages first..last of a paper, one entry per page (empty pages kept). */
+async function textPages(env: Env, year: number, num: number, first: number, last: number): Promise<[number, string][]> {
+  const r = await env.TEXT!.prepare("SELECT rowid AS r, body FROM pages_fts WHERE rowid BETWEEN CAST(?1 AS INTEGER) AND CAST(?2 AS INTEGER)")
+    .bind(pageRowid(year, num, first), pageRowid(year, num, last))
+    .all<{ r: number; body: string }>();
+  const bodies = new Map<number, string>();
+  for (const row of r.results ?? []) bodies.set(decodeRowid(Number(row.r)).page, row.body);
+  const pages: [number, string][] = [];
+  for (let n = first; n <= last; n++) pages.push([n, bodies.get(n) ?? ""]);
+  return pages;
+}
+
 /** GET /YYYY/NNN.md (optionally ?page=N): front matter (metadata, license, the note), then the
  *  text under one "## Page N" heading per PDF page. */
 export async function serveText(env: Env, url: URL, year: number, num: number): Promise<Response> {
@@ -296,13 +310,7 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
     if (!(n >= 1 && n <= doc.pages)) return plain(400, `page must be 1 to ${doc.pages}.`, "public, max-age=600");
     first = last = n;
   }
-  const r = await env.TEXT!.prepare("SELECT rowid AS r, body FROM pages_fts WHERE rowid BETWEEN CAST(?1 AS INTEGER) AND CAST(?2 AS INTEGER)")
-    .bind(pageRowid(year, num, first), pageRowid(year, num, last))
-    .all<{ r: number; body: string }>();
-  const bodies = new Map<number, string>();
-  for (const row of r.results ?? []) bodies.set(decodeRowid(Number(row.r)).page, row.body);
-  const pages: [number, string][] = [];
-  for (let n = first; n <= last; n++) pages.push([n, bodies.get(n) ?? ""]);
+  const pages = await textPages(env, year, num, first, last);
 
   const current = doc.pdf_sha256 === p.pdf_sha256;
   const front = [
@@ -341,4 +349,83 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
   if (!current) headers.set("x-text-from-older-pdf", "1");
   if (p.withdrawn) headers.set("x-withdrawn", "1");
   return new Response(body, { status: 200, headers });
+}
+
+/** GET /YYYY/NNN/text: the same text as a web page, the one copy of it that search engines may
+ *  index (the .md stays noindex, so they see the text once). It is how a search for a phrase
+ *  inside a paper can lead here; people and agents then go on to the PDF. Withdrawn papers and
+ *  the error pages are noindex. */
+export async function serveTextPage(env: Env, url: URL, year: number, num: number): Promise<Response> {
+  const id = canonicalId(year, num);
+  const p = await getPaper(env, id);
+  if (!p) return messagePage(env, 404, "Paper not found", html`<p>This paper isn’t in the mirror.</p>`);
+  const lic = licenseInfo(p, env.ORIGIN_BASE);
+  if (!textAllowed(p)) {
+    return messagePage(
+      env,
+      403,
+      "No text for this paper",
+      html`<p>This paper is licensed ${lic.label}, which allows verbatim copies only, so we don’t serve text extracted from it.
+      Read <a href="/${id}.pdf">the PDF</a>.</p>`,
+      { cache: "public, max-age=3600" },
+    );
+  }
+  const doc = await textDoc(env, id);
+  if (!doc) {
+    return messagePage(
+      env,
+      404,
+      "No text yet",
+      p.pdf_key
+        ? html`<p>We have no text for this paper yet. Read <a href="/${id}.pdf">the PDF</a>.</p>`
+        : html`<p>We have no PDF of <a href="/${id}">this paper</a> yet.</p>`,
+      { cache: "public, max-age=600" },
+    );
+  }
+  const pages = await textPages(env, year, num, 1, doc.pages);
+  const origin = siteOrigin(env, url);
+  const title = p.title || `Paper ${id}`;
+  const authors = parseAuthors(p.authors);
+  const body = html`<h4>Text of paper <a href="/${id}">${id}</a></h4>
+<h1 class="page-title tex">${title}</h1>
+${authors.length > 0 && html`<p class="ft-by">${authors.join(", ")}</p>`}
+<p class="ft-links"><a href="/${id}.pdf">PDF</a> · <a href="/${id}">Paper page</a> · <a href="/${id}.md" rel="nofollow">Markdown</a> · <a href="${env.ORIGIN_BASE}/${id}" rel="noopener">ePrint ↗</a> · ${lic.url ? html`<a href="${lic.url}" rel="license noopener">${lic.label}</a>` : lic.label}</p>
+<div class="alert alert-warning ft-note" role="note"><strong>For search only.</strong> This text was made from the PDF by a machine, so
+formulas, tables and figures may be garbled. <a href="/${id}.pdf">The PDF</a> is the source of truth: quote and cite it.${doc.pdf_sha256 === p.pdf_sha256 ? "" : " It comes from an older PDF than the current one."}</div>
+${pages.map(
+  ([n, t]) => html`<section class="ft-page">
+<h2 id="page-${n}"><a href="/${id}.pdf#page=${n}">Page ${n}</a></h2>
+<pre class="ft-text">${t.replace(/\s+$/, "")}</pre>
+</section>`,
+)}`;
+  return page(env, {
+    title: `${id}: ${title} (full text)`,
+    description: `The text of “${title}” (Cryptology ePrint Archive ${id}), machine-generated from the PDF for search. The PDF is the source of truth.`,
+    body,
+    width: "narrow",
+    katex: hasTex(p.title),
+    canonical: `${origin}/${id}/text`,
+    ogType: "article",
+    noindex: !!p.withdrawn,
+    head: html`<link rel="alternate" type="text/markdown" href="/${id}.md">`,
+    cache: "public, max-age=3600",
+    headers: lic.url ? { link: `<${lic.url}>; rel="license"` } : undefined,
+  });
+}
+
+/** Ids of the papers that have a text page worth indexing, with when the text was extracted. */
+export async function textPageIds(env: Env): Promise<{ id: string; mod: string | null }[]> {
+  if (!env.TEXT) return [];
+  let docs: { paper_id: string; extracted_at: string | null }[];
+  try {
+    docs = (await env.TEXT.prepare("SELECT paper_id, extracted_at FROM docs").all<{ paper_id: string; extracted_at: string | null }>()).results ?? [];
+  } catch {
+    return []; // the text database is optional
+  }
+  const skip = await env.DB.prepare(`SELECT id FROM papers WHERE withdrawn <> 0${TEXT_FOR_ND ? "" : " OR license_code LIKE '%ND%'"}`).all<{ id: string }>();
+  const out = new Set((skip.results ?? []).map((r) => r.id));
+  return docs
+    .filter((d) => !out.has(d.paper_id))
+    .map((d) => ({ id: d.paper_id, mod: d.extracted_at }))
+    .sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 }
