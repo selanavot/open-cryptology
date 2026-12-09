@@ -25,17 +25,26 @@ async function setup() {
   add("2020/010", "CC BY", "2026-12-01T00:00:00Z");
   add("2021/020", "CC BY-NC-ND", "2026-12-02T00:00:00Z");
   const sent: string[][] = [];
-  let answer = 200;
+  const asked: string[] = []; // the hosts asked, in order
+  // what each endpoint answers; one missing here answers 200
+  const answers: Record<string, number> = {};
   const real = globalThis.fetch;
   globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-    assert.equal(String(url), "https://api.indexnow.org/indexnow");
+    const host = new URL(String(url)).host;
+    assert.ok(["api.indexnow.org", "www.bing.com", "yandex.com"].includes(host), host);
+    assert.equal(new URL(String(url)).pathname, "/indexnow");
+    asked.push(host);
     const body = JSON.parse(String(init?.body));
     assert.equal(body.key, KEY);
     assert.equal(body.keyLocation, `https://opencryptology.test/${KEY}.txt`);
+    const answer = answers[host] ?? 200;
     if (answer === 200) sent.push(body.urlList);
     return new Response(answer === 200 ? "" : "no", { status: answer });
   }) as typeof fetch;
-  return { t, text, add, sent, fail: (on: boolean) => (answer = on ? 500 : 200), restore: () => (globalThis.fetch = real) };
+  const fail = (on: boolean) => {
+    for (const h of ["api.indexnow.org", "www.bing.com", "yandex.com"]) on ? (answers[h] = 500) : delete answers[h];
+  };
+  return { t, text, add, sent, asked, answers, fail, restore: () => (globalThis.fetch = real) };
 }
 
 test("sitemap.xml lists the hub pages and the manuscripts that are neither withdrawn nor removed", async () => {
@@ -64,11 +73,11 @@ test("IndexNow: the first run sends every text page and the hub pages, later run
     // a refused request keeps the watermark, so the next run sends the same list
     fail(true);
     const refused = await pingIndexNow(t.env);
-    assert.match(String((refused.text as { error?: string }).error), /IndexNow answered 500/);
+    assert.match(String((refused.text as { error?: string }).error), /no endpoint took the request \(api\.indexnow\.org answered 500: no; www\.bing\.com answered 500: no; yandex\.com answered 500: no\)/);
     assert.equal(sent.length, 0);
     fail(false);
     const first = await pingIndexNow(t.env);
-    assert.deepEqual(first.text, { sent: 4, status: 200, first: true });
+    assert.deepEqual(first.text, { sent: 4, status: 200, via: "api.indexnow.org", first: true });
     assert.deepEqual(sent.pop(), [
       "https://opencryptology.test/eprint",
       "https://opencryptology.test/popular",
@@ -80,7 +89,7 @@ test("IndexNow: the first run sends every text page and the hub pages, later run
     // a paper whose text was extracted later
     add("2022/030", "CC BY", "2026-12-05T00:00:00Z");
     const next = await pingIndexNow(t.env);
-    assert.deepEqual(next.text, { sent: 1, status: 200, first: false });
+    assert.deepEqual(next.text, { sent: 1, status: 200, via: "api.indexnow.org", first: false });
     assert.ok(sent.some((l) => l.length === 1 && l[0] === "https://opencryptology.test/2022/030/text"));
     assert.deepEqual((await pingIndexNow(t.env)).text, { sent: 0 });
   } finally {
@@ -96,8 +105,28 @@ test("IndexNow: paper pages keep their own watermarks beside the text pages", as
     sent.length = 0;
     t.d1.run("INSERT INTO papers (id, year, num, title, authors) VALUES ('2023/040', 2023, 40, 'New paper', '[]')");
     const next = await pingIndexNow(t.env);
-    assert.deepEqual(next.papers, { sent: 1, status: 200 });
+    assert.deepEqual(next.papers, { sent: 1, status: 200, via: "api.indexnow.org" });
     assert.deepEqual(sent, [["https://opencryptology.test/2023/040"]]);
+  } finally {
+    restore();
+  }
+});
+
+test("IndexNow: an endpoint that answers 429 hands over to the next; other refusals stop the run", async () => {
+  const { t, sent, asked, answers, restore } = await setup();
+  try {
+    answers["api.indexnow.org"] = 429;
+    const r = await pingIndexNow(t.env);
+    assert.deepEqual(r.text, { sent: 4, status: 200, via: "www.bing.com", first: true });
+    assert.deepEqual(asked, ["api.indexnow.org", "www.bing.com"]);
+    assert.equal(sent.length, 1);
+    // a refusal that is about the request itself (a bad key: 403) is not retried elsewhere
+    asked.length = 0;
+    answers["api.indexnow.org"] = 403;
+    t.d1.run("DELETE FROM meta WHERE key = 'indexnow_text'");
+    const bad = await pingIndexNow(t.env);
+    assert.match(String((bad.text as { error?: string }).error), /api\.indexnow\.org answered 403/);
+    assert.deepEqual(asked, ["api.indexnow.org"]);
   } finally {
     restore();
   }
