@@ -34,9 +34,7 @@ The id tells you which is which: YYYY/NNN (2024/123) is an ePrint paper; YYYY-MM
 is an original manuscript. Sections below: original manuscripts, posting them, and comments; then
 ePrint papers (URL patterns, missing PDFs, JSON fields, licenses).
 
-MCP: the reads of the ePrint mirror are also an MCP server at ${origin}/mcp (Streamable HTTP, no
-sign-in, read-only), with the tools search_papers, search_full_text, get_paper and read_paper_text.
-In Claude Code: claude mcp add --transport http open-cryptology ${origin}/mcp
+MCP server (read-only, no sign-in): ${origin}/mcp, with tools search_papers, search_full_text, get_paper, read_paper_text and get_paper_comments.
 
 ## Original manuscripts
 

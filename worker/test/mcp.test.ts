@@ -1,5 +1,5 @@
 // The MCP endpoint (worker/src/mcp.ts): POST /mcp in both generations of the protocol (the
-// `initialize` handshake, and stateless 2026-07-28), its four read-only tools on seeded papers,
+// `initialize` handshake, and stateless 2026-07-28), its five read-only tools on seeded papers,
 // and what it refuses. Run: npm --prefix worker test
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -107,11 +107,11 @@ test("server/discover (2026-07-28): versions, capabilities, who we are, cacheabl
   assert.equal((await legacy(t, "server/discover")).error.code, -32601);
 });
 
-test("tools/list: four read-only tools, in both generations", async () => {
+test("tools/list: five read-only tools, in both generations", async () => {
   const t = await setup();
   const old = await legacy(t, "tools/list");
   const now = await modern(t, "tools/list");
-  assert.deepEqual(old.result.tools.map((x: any) => x.name), ["search_papers", "search_full_text", "get_paper", "read_paper_text"]);
+  assert.deepEqual(old.result.tools.map((x: any) => x.name), ["search_papers", "search_full_text", "get_paper", "read_paper_text", "get_paper_comments"]);
   assert.deepEqual(now.result.tools, old.result.tools);
   assert.equal(old.result.resultType, undefined);
   assert.deepEqual([now.result.resultType, now.result.cacheScope], ["complete", "public"]);
@@ -121,7 +121,12 @@ test("tools/list: four read-only tools, in both generations", async () => {
     assert.equal(tool.inputSchema.type, "object");
     assert.match(tool.description, /2024\/123/, tool.name);
     assert.ok(tool.title);
+    assert.ok(tool.description.length < 300, tool.name);
   }
+  // What the server is for, in its own words: what is known about a paper, nothing about ePrint's bot check.
+  const said = JSON.stringify([now.result.tools, (await modern(t, "server/discover")).result.instructions, await t.text("/llms.txt").then((g) => /^MCP server.*$/m.exec(g)?.[0])]);
+  assert.match(said, /comments and reported issues/);
+  assert.doesNotMatch(said, /403|block|bypass|bot check/i);
 });
 
 test("search_papers: what /api/search returns, with the next page as a tool call", async () => {
@@ -174,7 +179,7 @@ test("get_paper: what /api/papers returns; a missing paper and a bad id say so",
   const r = await call(t, "get_paper", { id: "2019/114" });
   assert.equal(r.isError, false);
   const j = JSON.parse(r.text);
-  assert.deepEqual(j, JSON.parse(await t.text("/api/papers/2019/114")));
+  assert.deepEqual(j, { ...JSON.parse(await t.text("/api/papers/2019/114")), comments: { count: 0, open_issues: 0 } });
   assert.equal(j.pdf.url, `${ORIGIN}/2019/114.pdf`);
   assert.equal(j.text.url, `${ORIGIN}/2019/114.md`);
   assert.equal(j.license.code, "CC BY");
@@ -190,6 +195,43 @@ test("get_paper: what /api/papers returns; a missing paper and a bad id say so",
     assert.equal(bad.isError, true, String(id));
     assert.match(bad.text, /like 2024\/123/);
   }
+});
+
+test("get_paper_comments: what /api/papers/YYYY/NNN/comments returns; get_paper counts them", async () => {
+  const t = await setup();
+  const pat = await t.person({ name: "Pat Poster" });
+  const agent = await t.token(pat);
+  const post = async (o: object) => ((await (await t.postJson("/api/papers/2016/505/comments", o, agent)).json()) as { id: number }).id;
+  const issue = await post({ kind: "issue", severity: "high", title: "Lemma 3 is false", body: "The bound fails for $n = 2$." });
+  await post({ title: "A remark", body: "See also 2019/114." });
+  await post({ reply_to: issue, body: "Agreed." });
+  const r = await call(t, "get_paper_comments", { id: "2016/505" });
+  assert.equal(r.isError, false);
+  const j = JSON.parse(r.text);
+  assert.deepEqual(j, JSON.parse(await t.text("/api/papers/2016/505/comments")));
+  assert.deepEqual([j.total, j.next], [3, null]);
+  assert.deepEqual(
+    j.comments.map((c: any) => [c.kind, c.severity, c.state, c.score, c.title, c.author.name]),
+    [["issue", "high", "open", 0, "Lemma 3 is false", "Pat Poster"], ["comment", null, null, 0, "A remark", "Pat Poster"], ["comment", null, null, 0, null, "Pat Poster"]],
+  );
+  const counts = async (id: string) => JSON.parse((await call(t, "get_paper", { id })).text).comments;
+  assert.deepEqual(await counts("2016/505"), { count: 3, open_issues: 1 });
+  assert.deepEqual(await counts("2019/114"), { count: 0, open_issues: 0 });
+  // Closing the issue: one open issue fewer, and the event reply isn't a comment to count.
+  assert.equal((await t.postJson(`/api/comments/${issue}`, { state: "closed" }, agent, "PATCH")).status, 200);
+  assert.deepEqual(await counts("2016/505"), { count: 3, open_issues: 0 });
+  assert.equal(JSON.parse((await call(t, "get_paper_comments", { id: "2016/505" })).text).comments[0].state, "closed");
+  // A paper nobody commented on, a missing paper, a bad id.
+  assert.deepEqual(JSON.parse((await call(t, "get_paper_comments", { id: "2019/114" })).text).comments, []);
+  const missing = await call(t, "get_paper_comments", { id: "1999/001" });
+  assert.deepEqual([missing.isError, /no paper 1999\/001/.test(missing.text)], [true, true]);
+  assert.match((await call(t, "get_paper_comments", { id: "lemma 3" })).text, /like 2024\/123/);
+  // More than 200: "next" names the call for page 2.
+  for (let i = 0; i < 200; i++) t.d1.run("INSERT INTO comments (target, user_id, body, created_at, title) VALUES ('2016/505', ?1, 'More.', '2027-01-01T00:00:00Z', 'More')", pat.id);
+  const p1 = JSON.parse((await call(t, "get_paper_comments", { id: "2016/505" })).text);
+  assert.deepEqual([p1.comments.length, p1.next], [200, { tool: "get_paper_comments", arguments: { id: "2016/505", page: 2 } }]);
+  const p2 = JSON.parse((await call(t, "get_paper_comments", p1.next.arguments)).text);
+  assert.deepEqual([p2.page, p2.next, p2.comments.length], [2, null, p2.total - 200]);
 });
 
 test("paper ids: bare, zero-padded, or inside a URL", () => {
@@ -322,7 +364,7 @@ test("malformed requests and other methods", async () => {
 test("llms.txt names the endpoint and its tools", async () => {
   const t = await setup();
   const guide = await t.text("/llms.txt");
-  assert.match(guide, /MCP server at https:\/\/opencryptology\.test\/mcp/);
+  assert.match(guide, /^MCP server \(read-only, no sign-in\): https:\/\/opencryptology\.test\/mcp, /m);
   const names = (await legacy(t, "tools/list")).result.tools.map((x: any) => x.name);
   for (const name of names) assert.ok(guide.includes(name), name);
 });

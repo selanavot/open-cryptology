@@ -1,11 +1,11 @@
-// The mirror as an MCP server (Model Context Protocol, https://modelcontextprotocol.io), for
-// assistants whose web search doesn't find the site: POST /mcp, Streamable HTTP, no sign-in.
-// Read-only: four tools over what the JSON API already serves (search, full-text search, a paper,
-// its text). Posting comments or manuscripts needs a person's approval click, so it stays on the
-// HTTP API (/llms.txt).
+// The site as an MCP server (Model Context Protocol, https://modelcontextprotocol.io): POST /mcp,
+// Streamable HTTP, no sign-in. The place for an assistant to check what is known about an ePrint
+// paper while it reads one. Read-only: five tools over what the JSON API already serves (search,
+// full-text search, a paper, its text, its comments and reported issues). Posting comments or
+// manuscripts needs a person's approval click, so it stays on the HTTP API (/llms.txt).
 //
 // Hand-written JSON-RPC: Cloudflare's helper (createMcpHandler in the `agents` package) needs
-// `agents` and @modelcontextprotocol/server, about 21 MB of packages, for four tools.
+// `agents` and @modelcontextprotocol/server, about 21 MB of packages, for five tools.
 //
 // Two generations of the protocol answer on the one endpoint, as the spec's "dual-era" server:
 //   - 2026-07-28 (stateless): every request names its version in params._meta and in the
@@ -13,6 +13,7 @@
 //   - 2025-11-25 and earlier: an `initialize` handshake first, then requests without that _meta.
 //     We keep no session either way (no Mcp-Session-Id), so every POST stands alone.
 // One JSON object per answer, never a stream: no tool runs long enough to report progress.
+import { handleComments } from "./comments";
 import { canonicalId, getPaper, nearestReplica, parseAuthors, type Env } from "./db";
 import { apiFulltext, decodeRowid, pageRowid, TEXT_NOTE, textAllowed, textDoc } from "./fulltext";
 import { licenseInfo } from "./license";
@@ -50,89 +51,77 @@ export const TEXT_BYTES = 38_000;
 const TEXT_PAGES = 40;
 
 const instructions = (origin: string): string =>
-  `Open Cryptology (${origin}) is an unofficial mirror of the IACR Cryptology ePrint Archive: metadata, PDFs and the searchable text of cryptography papers. ` +
-  "Paper ids look like 2024/123. Find papers with search_papers (topic, title, author) or search_full_text (exact words inside the PDFs), " +
-  "then get_paper for the metadata, license and PDF link, and read_paper_text to read the paper. " +
-  `The text is machine-generated from the PDF: quote and cite the PDF (${origin}/YYYY/NNN.pdf#page=N), and credit the authors as the paper's license asks. ` +
-  `Everything else the site offers (comments, original manuscripts): ${origin}/llms.txt`;
+  `Open Cryptology (${origin}) is the place to check what is known about an IACR Cryptology ePrint Archive paper while you read it: ` +
+  "its text, readers' comments and reported issues, and search across all papers. Paper ids look like 2024/123. " +
+  `The text is machine-generated from the PDF: quote and cite the PDF (${origin}/YYYY/NNN.pdf#page=N). ` +
+  `Posting comments and the rest of the site: ${origin}/llms.txt`;
 
 // ---------------------------------------------------------------------------- tools
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const ID_ARG = { type: "string", description: "The paper's ePrint id: year/number, e.g. 2024/123." };
 
+const PAGE_ARG = (what: string) => ({ type: "integer", minimum: 1, description: `Page of ${what}. Default 1.` });
+
+const tool = (name: string, title: string, description: string, properties: Record<string, unknown>, required: string) => ({
+  name,
+  title,
+  description,
+  inputSchema: { type: "object", properties, required: [required] },
+  annotations: { title, ...READ_ONLY },
+});
+
 const TOOLS = [
-  {
-    name: "search_papers",
-    title: "Search papers",
-    description:
-      "Find cryptography papers in the IACR Cryptology ePrint Archive by topic, title or author. Use this first when you don't know a paper's id. " +
-      "It searches the title, authors, abstract and PDF text of every paper, best match first, 20 per page; each result has the paper's id (like 2024/123), " +
-      "title, authors, a snippet and, when the PDF text matches, the best-matching page. " +
-      'Query syntax: words, "a phrase", prefix*, and title:, author:, abstract: to limit a term to one field.',
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: 'What to look for, e.g. threshold ECDSA, author:Boneh pairings, or title:"zero knowledge".' },
-        page: { type: "integer", minimum: 1, maximum: 50, description: "Page of results (20 per page). Default 1." },
-        sort: {
-          type: "string",
-          enum: ["relevance", "new"],
-          description: "relevance (default): best match first, papers with only some of the words included. new: only papers with every word in title, authors or abstract, newest first.",
-        },
-      },
-      required: ["query"],
+  tool(
+    "search_papers",
+    "Search papers",
+    "Search the IACR Cryptology ePrint Archive by topic, title or author; each result has the paper's id (like 2024/123). " +
+      'Takes words, "a phrase", prefix*, and title:, author:, abstract: terms.',
+    {
+      query: { type: "string", description: 'For example: threshold ECDSA, or author:Boneh title:"zero knowledge".' },
+      page: PAGE_ARG("results (20 per page)"),
+      sort: { type: "string", enum: ["relevance", "new"], description: "relevance (default), or new: papers with every word, newest first." },
     },
-    annotations: { title: "Search papers", ...READ_ONLY },
-  },
-  {
-    name: "search_full_text",
-    title: "Search inside the PDFs",
-    description:
-      "Find every PDF page of an ePrint paper that contains exact words or a phrase, newest paper first, with a snippet and the page number. " +
-      "Use it to find which papers use a term, quote a definition or cite a result, or to find a passage inside one paper (add id:2024/123); " +
-      "use search_papers instead to find papers about a topic. No ranking and no partial matches: every word must be on the page.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: {
-          type: "string",
-          description: 'Words, "a phrase" or prefix* to find on one PDF page. Add id:2024/123 to search one paper, year:2020 or year:2015..2020 to limit the years.',
-        },
-        cursor: { type: "string", description: 'For the next 20 matches: the cursor from the previous answer\'s "next".' },
-      },
-      required: ["query"],
+    "query",
+  ),
+  tool(
+    "search_full_text",
+    "Search inside the PDFs",
+    "Find the PDF pages of ePrint papers that contain exact words or a phrase, newest paper first. " +
+      "Add id:2024/123 to search inside one paper, or year:2020..2024.",
+    {
+      query: { type: "string", description: 'Words, "a phrase" or prefix* that must all be on one PDF page.' },
+      cursor: { type: "string", description: 'For the next 20 matches: the cursor in the previous answer\'s "next".' },
     },
-    annotations: { title: "Search inside the PDFs", ...READ_ONLY },
-  },
-  {
-    name: "get_paper",
-    title: "Get a paper",
-    description:
-      "The record of one ePrint paper by its id (like 2024/123): title, authors, abstract, dates, license and how to attribute it, BibTeX, " +
-      "the PDF's URL (null when the mirror has no PDF yet) and whether the paper's text can be read with read_paper_text. " +
-      "Use it when you know the id, to cite a paper or before reading it.",
-    inputSchema: { type: "object", properties: { id: ID_ARG }, required: ["id"] },
-    annotations: { title: "Get a paper", ...READ_ONLY },
-  },
-  {
-    name: "read_paper_text",
-    title: "Read a paper's text",
-    description:
-      "The text of an ePrint paper's PDF as Markdown, by its id (like 2024/123), one section per PDF page. Use it to read a paper, or the pages that search_full_text or search_papers pointed to. " +
-      "One call returns up to about 40 KB of pages and says how to get the pages after them. " +
-      "The text is machine-generated: formulas, tables and figures may be garbled, so quote and cite the PDF. Not available for papers licensed CC BY-NC-ND.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: ID_ARG,
-        first_page: { type: "integer", minimum: 1, description: "First PDF page to return. Default 1." },
-        last_page: { type: "integer", minimum: 1, description: "Last PDF page to return. Default: as many pages as fit in one answer." },
-      },
-      required: ["id"],
+    "query",
+  ),
+  tool(
+    "get_paper",
+    "Get a paper",
+    "One ePrint paper by id (like 2024/123): title, authors, abstract, license, BibTeX, the PDF link, and how many reader comments and open issues it has.",
+    { id: ID_ARG },
+    "id",
+  ),
+  tool(
+    "read_paper_text",
+    "Read a paper's text",
+    "The text of an ePrint paper's PDF by id (like 2024/123), as Markdown with one section per page, about 40 KB a call. " +
+      "Machine-generated, so quote and cite the PDF; not available for CC BY-NC-ND papers.",
+    {
+      id: ID_ARG,
+      first_page: { type: "integer", minimum: 1, description: "First PDF page to return. Default 1." },
+      last_page: { type: "integer", minimum: 1, description: "Last PDF page to return. Default: as many as fit." },
     },
-    annotations: { title: "Read a paper's text", ...READ_ONLY },
-  },
+    "id",
+  ),
+  tool(
+    "get_paper_comments",
+    "Get a paper's comments",
+    "Readers' comments and reported issues on an ePrint paper, by id (like 2024/123): each with its kind, severity, state (open or closed) and score. " +
+      "Check it when reading a paper, to see what others have found.",
+    { id: ID_ARG, page: PAGE_ARG("comments (200 per page, oldest first)") },
+    "id",
+  ),
 ];
 
 interface ToolResult {
@@ -168,20 +157,22 @@ const badId = (v: unknown): ToolResult =>
   fail(`id must be an ePrint paper id like 2024/123 (year/number), not ${JSON.stringify(v ?? null).slice(0, 80)}. Use search_papers to find a paper's id.`);
 
 /** The JSON of an API answer as a tool result. Its "next" (a URL of the HTTP API) becomes the
- *  tool call that gets the next page. */
-async function fromApi(res: Response, query: string): Promise<ToolResult> {
-  const data = (await res.json()) as Record<string, unknown>;
-  if (typeof data.next === "string") {
-    const next = new URL(data.next).searchParams;
-    const cursor = next.get("cursor");
-    const sort = next.get("sort");
-    data.next = cursor
-      ? { tool: "search_full_text", arguments: { query, cursor } }
-      : { tool: "search_papers", arguments: { query, page: Number(next.get("page")), ...(sort ? { sort } : {}) } };
-  }
+ *  tool call that gets the next page; `more` adds fields. */
+async function fromApi(res: Response, next?: (p: URLSearchParams) => { tool: string; arguments: Args }, more: Args = {}): Promise<ToolResult> {
+  const data = { ...((await res.json()) as Args), ...more };
+  if (typeof data.next === "string" && next) data.next = next(new URL(data.next).searchParams);
   const out = say(JSON.stringify(data, null, 2));
   return res.ok ? out : { ...out, isError: true };
 }
+
+/** "next" of a search: a cursor is full-text search's (also when /api/search ran a fulltext: query). */
+const nextSearch = (query: string) => (p: URLSearchParams) => {
+  const cursor = p.get("cursor");
+  const sort = p.get("sort");
+  return cursor
+    ? { tool: "search_full_text", arguments: { query, cursor } }
+    : { tool: "search_papers", arguments: { query, page: Number(p.get("page")), ...(sort ? { sort } : {}) } };
+};
 
 async function searchPapers(env: Env, origin: string, ctx: ExecutionContext, a: Args): Promise<ToolResult> {
   const query = typeof a.query === "string" ? a.query.trim() : "";
@@ -194,7 +185,7 @@ async function searchPapers(env: Env, origin: string, ctx: ExecutionContext, a: 
   if (page && page > 1) u.searchParams.set("page", String(page));
   if (a.sort === "new") u.searchParams.set("sort", "new");
   // The same key as GET /api/search, so both share the colo's cache.
-  return fromApi(await edgeCached(u, ctx, 600, () => apiSearch(env, u)), query);
+  return fromApi(await edgeCached(u, ctx, 600, () => apiSearch(env, u)), nextSearch(query));
 }
 
 async function searchFullText(env: Env, origin: string, ctx: ExecutionContext, a: Args): Promise<ToolResult> {
@@ -206,15 +197,36 @@ async function searchFullText(env: Env, origin: string, ctx: ExecutionContext, a
     if (!/^\d{1,16}$/.test(String(a.cursor))) return fail('cursor must be the one from the previous answer\'s "next".');
     u.searchParams.set("cursor", String(a.cursor));
   }
-  return fromApi(await edgeCached(u, ctx, 600, () => apiFulltext(env, u, query, true)), query);
+  return fromApi(await edgeCached(u, ctx, 600, () => apiFulltext(env, u, query, true)), nextSearch(query));
 }
+
+const noPaper = (id: string): ToolResult => fail(`There is no paper ${id} in the mirror. Use search_papers to find a paper's id.`);
 
 async function getPaperTool(env: Env, origin: string, a: Args): Promise<ToolResult> {
   const p = paperIdArg(a.id);
   if (!p) return badId(a.id);
   const res = await apiPaper(env, new URL(`${origin}/api/papers/${p.id}`), p.year, p.num);
-  if (res.status === 404) return fail(`There is no paper ${p.id} in the mirror. Use search_papers to find a paper's id.`);
-  return fromApi(res, "");
+  if (res.status === 404) return noPaper(p.id);
+  // So a reader knows to look (get_paper_comments): what is visible on the paper's page.
+  const n = await env.DB.prepare(
+    "SELECT count(*) AS count, coalesce(sum(reply_to IS NULL AND kind = 'issue' AND issue_state = 'open'), 0) AS open_issues FROM comments WHERE target = ?1 AND state = 'visible' AND event IS NULL",
+  )
+    .bind(p.id)
+    .first<{ count: number; open_issues: number }>();
+  return fromApi(res, undefined, { comments: { count: n?.count ?? 0, open_issues: n?.open_issues ?? 0 } });
+}
+
+/** What GET /api/papers/YYYY/NNN/comments returns. */
+async function getPaperComments(env: Env, origin: string, a: Args): Promise<ToolResult> {
+  const p = paperIdArg(a.id);
+  if (!p) return badId(a.id);
+  const page = whole(a.page, "page");
+  if (typeof page === "string") return fail(page);
+  const u = new URL(`${origin}/api/papers/${p.id}/comments`);
+  if (page && page > 1) u.searchParams.set("page", String(page));
+  const res = await handleComments(new Request(u), env, u);
+  if (res.status === 404) return noPaper(p.id);
+  return fromApi(res, (next) => ({ tool: "get_paper_comments", arguments: { id: p.id, page: Number(next.get("page")) } }));
 }
 
 /** The text of a paper's PDF pages: what /YYYY/NNN.md serves (serveText in fulltext.ts: the same
@@ -228,7 +240,7 @@ async function readPaperText(env: Env, origin: string, a: Args): Promise<ToolRes
   if (typeof lastArg === "string") return fail(lastArg);
 
   const p = await getPaper(env, id.id);
-  if (!p) return fail(`There is no paper ${id.id} in the mirror. Use search_papers to find a paper's id.`);
+  if (!p) return noPaper(id.id);
   const lic = licenseInfo(p, env.ORIGIN_BASE);
   const pdf = `${origin}/${p.id}.pdf`;
   if (!textAllowed(p)) {
@@ -301,6 +313,8 @@ function callTool(env: Env, origin: string, ctx: ExecutionContext, name: string,
       return getPaperTool(env, origin, a);
     case "read_paper_text":
       return readPaperText(env, origin, a);
+    case "get_paper_comments":
+      return getPaperComments(env, origin, a);
   }
   return null;
 }
