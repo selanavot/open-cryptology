@@ -143,17 +143,21 @@ export async function eprintPage(env: Env, url: URL): Promise<Response> {
   <p>An unofficial, non-commercial mirror of the <a href="${env.ORIGIN_BASE}">Cryptology ePrint Archive</a>,
   readable by you and your AI agents.</p>
   <ul class="ep-points">
+    <li><strong>Full-text search.</strong> Search looks inside every PDF and takes you to the page.</li>
+    <li><strong>Discussion.</strong> Every paper has a place for questions, extensions and reported issues.</li>
     <li><strong>New papers</strong> appear here within days of being accepted on ePrint; to post one,
     <a href="${env.ORIGIN_BASE}/submit" rel="noopener">submit to ePrint</a> as usual.</li>
     <li><strong>PDFs</strong> come from existing public copies, and readers <a href="/${gapsYear}">fill in the gaps</a>: if one is
     missing, download it from ePrint and upload it anonymously here.</li>
     <li><strong>Licenses.</strong> Every paper keeps its authors’ license and links back to the original. Please respect it.</li>
+    <li><strong>Agents:</strong> all of this is in <a href="/llms.txt">llms.txt</a>.</li>
   </ul>
 </aside>
 </div>`;
   return page(env, {
-    title: "ePrint papers",
-    description: "An unofficial, non-commercial mirror of the Cryptology ePrint Archive: every paper, readable by people and AI agents.",
+    title: "Cryptology ePrint Archive: mirror, full-text search and discussion",
+    description:
+      "Every Cryptology ePrint Archive paper (eprint.iacr.org) with its PDF and text, full-text search down to the page, and readers’ questions, extensions and reported issues. Unofficial and non-commercial, for people and AI agents.",
     body,
     canonical: `${siteOrigin(env, url)}/eprint`,
     cache: "public, max-age=300",
