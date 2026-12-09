@@ -257,21 +257,51 @@ export const nearSnipExpr = (ts: Term[]): string => ftsExpr(ts, "any", true);
  *  the paper titled with the whole query); lookups @1 .977 -> .995. `named`: every word in the
  *  title or the authors, used only when neither phrase matches, for a name and its authors
  *  ("FROST Komlo Goldberg": body text citing them came first); offline @1 .887 -> .988. */
-export function titleExpr(ts: Term[]): { full: string; short: string; named: string } {
+export function titleExpr(ts: Term[]): { full: string; short: string; named: string; words: string[] } {
   const words = ts.filter((t) => !t.col && !t.prefix).flatMap((t) => t.text.replace(/"/g, " ").split(/\s+/)).filter(Boolean);
-  if (words.length < 2) return { full: "", short: "", named: "" };
+  if (words.length < 2) return { full: "", short: "", named: "", words };
   const shorter: string[] = [];
   for (let k = words.length - 1; k >= Math.max(4, words.length - TITLE_DROP); k--) shorter.push(`"${words.slice(0, k).join(" ")}"`);
   return {
     full: `title : "${words.join(" ")}"`,
     short: shorter.length ? `title : (${shorter.join(" OR ")})` : "",
     named: `{title authors} : (${words.map((w) => `"${w}"`).join(" AND ")})`,
+    words,
   };
 }
 
+const plainWords = (s: string): string[] =>
+  s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** How closely a title matches the query: [0 the title is the query's first k words, 1 it starts
+ *  with them, 2 holds them (k >= 2), 3 none; -k], longest k first. */
+export function titleTier(title: string, query: string[]): [number, number] {
+  const t = plainWords(title);
+  const w = plainWords(query.join(" "));
+  const run = (k: number, i: number) => w.slice(0, k).every((x, j) => t[i + j] === x);
+  for (let k = w.length; k >= 1; k--) {
+    if (t.length === k && run(k, 0)) return [0, -k];
+    if (run(k, 0)) return [1, -k];
+    if (k >= 2) for (let i = 1; i + k <= t.length; i++) if (run(k, i)) return [2, -k];
+  }
+  return [3, 0];
+}
+
+/** For a query of 4+ words, only the title-list papers whose title matches it best: the title
+ *  itself, else titles that start with it, else titles that hold it ("Message-Locked Encryption
+ *  and Secure Deduplication Bellare" put "Interactive Message-Locked Encryption and Secure
+ *  Deduplication" first). Real script lookups (825, 3 days) @1 .979 -> .992 offline. */
+export function bestTitles(rows: { id: string; title: string; k: number }[], words: string[]): string[] {
+  if (words.length < TIER_MIN_WORDS || !rows.length || rows[0].k === 2) return rows.map((r) => r.id);
+  const tiers = rows.map((r) => ({ id: r.id, t: titleTier(r.title, words) }));
+  tiers.sort((a, b) => a.t[0] - b.t[0] || a.t[1] - b.t[1]);
+  return tiers.filter((x) => x.t[0] === tiers[0].t[0]).map((x) => x.id);
+}
+const TIER_MIN_WORDS = 4;
+
 /** The title list: papers whose title holds the whole query, else (if none) a shorter query, else
- *  papers whose title and authors hold every word. */
-const titleList = (env: Env, t: { full: string; short: string; named: string }) =>
+ *  papers whose title and authors hold every word (k: which of the three). */
+const titleList = (env: Env, t: { full: string; short: string; named: string; words: string[] }) =>
   env.DB.prepare(
     `WITH f AS (
        SELECT rowid AS r, bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS s FROM papers_fts
@@ -282,7 +312,7 @@ const titleList = (env: Env, t: { full: string; short: string; named: string }) 
      nm AS (
        SELECT rowid AS r, bm25(papers_fts, 0.0, 10.0, 5.0, 1.0) AS s FROM papers_fts
         WHERE NOT EXISTS (SELECT 1 FROM f) AND NOT EXISTS (SELECT 1 FROM sh) AND papers_fts MATCH ?3 ORDER BY s LIMIT 20)
-     SELECT p.id FROM (SELECT r, s FROM f UNION ALL SELECT r, s FROM sh UNION ALL SELECT r, s FROM nm) t
+     SELECT p.id, p.title, t.k FROM (SELECT r, s, 0 AS k FROM f UNION ALL SELECT r, s, 1 FROM sh UNION ALL SELECT r, s, 2 FROM nm) t
        CROSS JOIN papers p ON p.rowid = t.r ORDER BY t.s`,
   ).bind(t.full, t.short || t.full, t.named);
 const TITLE_DROP = 4;
@@ -340,7 +370,8 @@ export async function rankedSearch(env: Env, q: string, page: number, perPage: n
   // one-word queries: the any-term list is the all-terms list, and counts again in the fusion
   const anyIds = twoLists ? ids(2) : anyExpr ? allIds : [];
   const coinedIds = coined ? ids(twoLists ? 3 : 2) : [];
-  const titleIds = title.full ? ids(2 + (twoLists ? 1 : 0) + (coined ? 1 : 0)) : [];
+  const titleRows = title.full ? ((metaRes[2 + (twoLists ? 1 : 0) + (coined ? 1 : 0)]?.results ?? []) as { id: string; title: string; k: number }[]) : [];
+  const titleIds = bestTitles(titleRows, title.words);
   const metaAll = new Set(allIds);
   const ranked = fuse([allIds, anyIds, textIds, coinedIds, denseIds, text.nearIds, text.chunkIds, titleIds], WEIGHTS);
   const slice = ranked.slice((page - 1) * perPage, page * perPage);
