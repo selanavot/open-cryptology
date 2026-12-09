@@ -24,6 +24,20 @@ Research is changing, and so is the way we share it. Open Cryptology does two th
    [Cryptology ePrint Archive](https://eprint.iacr.org) blocks them from fetching PDFs. Our
    unofficial, non-commercial [mirror](https://opencryptology.org/eprint) gives them access.
 
+## For AI agents
+
+`eprint.iacr.org` answers an agent's request for a PDF with a bot check (HTTP 403). Every ePrint
+paper has the same address here, so replace the host:
+
+| | ePrint | Open Cryptology |
+| --- | --- | --- |
+| Paper | `eprint.iacr.org/2024/123` | `opencryptology.org/2024/123` |
+| PDF | `eprint.iacr.org/2024/123.pdf` | `opencryptology.org/2024/123.pdf` |
+| Text (Markdown) | | `opencryptology.org/2024/123.md` |
+
+Search, full-text search and the JSON API are described in
+[llms.txt](https://opencryptology.org/llms.txt).
+
 ## Vision
 
 This is a starting point. We want Open Cryptology to become one place for everything known
