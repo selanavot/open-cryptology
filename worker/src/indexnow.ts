@@ -19,7 +19,10 @@ import { HUB_PATHS } from "./seo";
 // (TEXT database) already sent. Their first run sends every text page and the hub pages, since no
 // engine had seen them or their sitemap when they went live.
 
-const ENDPOINT = "https://api.indexnow.org/indexnow";
+// IndexNow's shared endpoint, then engines' own: one accepted request reaches all of them. The
+// shared endpoint answered 429 ("too many requests") to every run from this Worker for weeks, so
+// a 429 or a 5xx moves on to the next endpoint.
+const ENDPOINTS = ["https://api.indexnow.org/indexnow", "https://www.bing.com/indexnow", "https://yandex.com/indexnow"];
 const MAX_URLS = 10_000; // IndexNow's limit per request
 const KEY_RE = /^[A-Za-z0-9-]{8,128}$/;
 
@@ -35,23 +38,30 @@ export function indexNowKeyFile(env: Env, path: string): Response | null {
 
 const KEYS = ["indexnow_rowid", "indexnow_updated", "indexnow_at"] as const;
 
-/** POST the URLs, at most MAX_URLS a request. Throws on the first request that isn't accepted. */
-async function send(origin: string, key: string, urlList: string[]): Promise<number> {
+/** POST the URLs, at most MAX_URLS a request, to the first endpoint that accepts them (the ones
+ *  after it are tried when one answers 429 or 5xx). Throws when a request is accepted by none, or
+ *  refused for another reason: the caller then keeps its watermarks, so the next run retries. */
+async function send(origin: string, key: string, urlList: string[]): Promise<{ status: number; via: string }> {
   const host = new URL(origin).host;
+  let at = 0; // the endpoint in use: a later request starts with the one that took the last
   let status = 0;
   for (let i = 0; i < urlList.length; i += MAX_URLS) {
-    const res = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: { "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify({ host, key, keyLocation: `${origin}/${key}.txt`, urlList: urlList.slice(i, i + MAX_URLS) }),
-    });
-    // 200 OK / 202 Accepted (key check pending). Anything else: the caller keeps its watermarks, so the next run retries.
-    if (res.status !== 200 && res.status !== 202) {
-      throw new Error(`IndexNow answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const body = JSON.stringify({ host, key, keyLocation: `${origin}/${key}.txt`, urlList: urlList.slice(i, i + MAX_URLS) });
+    const refused: string[] = [];
+    for (; ; at++) {
+      if (at >= ENDPOINTS.length) throw new Error(`IndexNow: no endpoint took the request (${refused.join("; ")})`);
+      const res = await fetch(ENDPOINTS[at], { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body });
+      // 200 OK / 202 Accepted (key check pending).
+      if (res.status === 200 || res.status === 202) {
+        status = res.status;
+        break;
+      }
+      const said = `${new URL(ENDPOINTS[at]).host} answered ${res.status}: ${(await res.text()).slice(0, 200)}`;
+      if (res.status !== 429 && res.status < 500) throw new Error(`IndexNow: ${said}`);
+      refused.push(said);
     }
-    status = res.status;
   }
-  return status;
+  return { status, via: new URL(ENDPOINTS[at]).host };
 }
 
 /** Paper pages, then text pages. Either may fail without stopping the other. */
@@ -79,10 +89,10 @@ async function pingText(env: Env, origin: string, key: string): Promise<Record<s
   const fresh = since === null ? pages : pages.filter((p) => (p.mod ?? "") > since);
   if (!fresh.length) return { sent: 0 };
   const urlList = [...(since === null ? HUB_PATHS.map((path) => `${origin}${path}`) : []), ...fresh.map((p) => `${origin}/${p.id}/text`)];
-  const status = await send(origin, key, urlList);
+  const took = await send(origin, key, urlList);
   const latest = pages.reduce((m, p) => ((p.mod ?? "") > m ? p.mod! : m), since ?? "");
   await env.DB.prepare("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(TEXT_KEY, latest).run();
-  return { sent: urlList.length, status, first: since === null };
+  return { sent: urlList.length, ...took, first: since === null };
 }
 
 async function pingPapers(env: Env, origin: string, key: string): Promise<Record<string, unknown>> {
@@ -126,7 +136,7 @@ async function pingPapers(env: Env, origin: string, key: string): Promise<Record
     return { sent: 0 };
   }
   const urlList = ids.map((id) => `${origin}/${id}`);
-  const status = await send(origin, key, urlList); // throws if not accepted: the watermarks stay, so the next run retries
+  const took = await send(origin, key, urlList); // throws if not accepted: the watermarks stay, so the next run retries
   await save();
-  return { sent: urlList.length, status };
+  return { sent: urlList.length, ...took };
 }
