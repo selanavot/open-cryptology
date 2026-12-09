@@ -23,6 +23,7 @@ async function setup(license = "CC BY") {
   add("2019/114", ["Threshold ECDSA.", "", "So the oracle is a very weak oracle, which stops working."], license);
   add("2016/505", ["MASCOT.", "Selective failures in SPDZ.", "A selective-failure attack."]);
   add("2024/1534", ["Enhanced CPA security, footnote 14."], "CC BY-NC-ND");
+  add("2015/001", ["If a < b then <script>alert(1)</script> & more."]);
   return t;
 }
 
@@ -106,7 +107,6 @@ test("/YYYY/NNN.md: front matter, a page or all, empty pages kept", async () => 
   assert.match(one, /page: 3\n/);
   assert.doesNotMatch(one, /## Page 1/);
   assert.equal((await t.get("/2019/114.md?page=4")).status, 400);
-  assert.equal((await t.get("/2019/114/text")).headers.get("location"), "/2019/114.md");
   assert.equal((await t.get("/2024/1534.md")).status, 403); // BY-NC-ND
   assert.equal((await t.get("/1999/001.md")).status, 404);
 });
@@ -118,7 +118,7 @@ test("the paper's JSON and page point to its text", async () => {
   assert.equal(j.text.pages, 3);
   assert.equal(j.text.from_current_pdf, true);
   assert.equal(JSON.parse(await t.text("/api/papers/2024/1534")).text, null);
-  assert.match(await t.text("/2019/114"), /<a href="\/2019\/114\.md" rel="nofollow"[^>]*>Text<\/a>/);
+  assert.match(await t.text("/2019/114"), /<a href="\/2019\/114\/text"[^>]*>Text<\/a>/);
   assert.doesNotMatch(await t.text("/2024/1534"), /1534\.md/);
 });
 
@@ -128,4 +128,48 @@ test("without the TEXT database: no text, and full-text search says so", async (
   assert.equal((await t.get("/api/fulltext?q=oracle")).status, 503);
   assert.equal(JSON.parse(await t.text("/api/papers/2019/114")).text, null);
   assert.equal((await t.get("/2019/114.md")).status, 404);
+});
+
+test("/YYYY/NNN/text: the text as an indexable web page, listed in its own sitemap", async () => {
+  const t = await setup();
+  const res = await t.get("/2019/114/text");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type")!, /text\/html/);
+  assert.equal(res.headers.get("x-robots-tag"), null);
+  const page = await res.text();
+  assert.match(page, /<title>2019\/114: Paper 2019\/114 \(full text\) · /);
+  assert.match(page, /<link rel="canonical" href="https:\/\/opencryptology\.test\/2019\/114\/text">/);
+  assert.doesNotMatch(page, /name="robots" content="noindex"/);
+  assert.match(page, /<link rel="alternate" type="text\/markdown" href="\/2019\/114\.md">/);
+  assert.match(page, /<h2 id="page-3"><a href="\/2019\/114\.pdf#page=3">Page 3<\/a><\/h2>\s*<pre class="ft-text">So the oracle is a very weak oracle/);
+  assert.match(page, /<h2 id="page-2">/); // an empty page keeps its heading
+  assert.match(page, /source of truth/);
+  // one address; the .md stays out of search engines
+  assert.equal((await t.get("/2019/114/text/")).headers.get("location"), "/2019/114/text");
+  assert.equal((await t.get("/2019/114.md")).headers.get("x-robots-tag"), "noindex");
+  // no page for ND papers or papers without text, and those answers are noindex
+  const nd = await t.get("/2024/1534/text");
+  assert.equal(nd.status, 403);
+  assert.match(await nd.text(), /name="robots" content="noindex"/);
+  assert.equal((await t.get("/1999/001/text")).status, 404);
+  // the sitemap of text pages, newest first, named in robots.txt
+  const map = await t.text("/sitemap-text.xml");
+  assert.deepEqual([...map.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]), [
+    "https://opencryptology.test/2019/114/text",
+    "https://opencryptology.test/2016/505/text",
+    "https://opencryptology.test/2015/001/text",
+  ]);
+  assert.match(map, /<lastmod>2026-12-07<\/lastmod>/);
+  assert.match(await t.text("/robots.txt"), /^Sitemap: https:\/\/opencryptology\.test\/sitemap-text\.xml$/m);
+});
+
+test("/YYYY/NNN/text: page text is escaped, and withdrawn papers are noindex", async () => {
+  const t = await setup();
+  t.d1.run("UPDATE papers SET withdrawn = 1 WHERE id = '2016/505'");
+  const page = await t.text("/2016/505/text");
+  assert.match(page, /name="robots" content="noindex"/);
+  assert.doesNotMatch(await t.text("/sitemap-text.xml"), /2016\/505/);
+  const risky = await t.text("/2015/001/text");
+  assert.match(risky, /If a &lt; b then &lt;script&gt;alert\(1\)&lt;\/script&gt; &amp; more\./);
+  assert.doesNotMatch(risky, /<script>alert/);
 });

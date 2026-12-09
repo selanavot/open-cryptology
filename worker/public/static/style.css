@@ -1195,3 +1195,10 @@ ol.rows > li[hidden] { display: none; }
 .reads-chart.spark { display: inline-block; vertical-align: middle; margin: -.3rem .4rem 0 .75rem; }
 .reads-n { display: inline-block; min-width: 2.6rem; text-align: right; font-weight: 600; color: var(--text); }
 @media (max-width: 767.98px) { .paper-reads { order: 2; } }
+
+/* A paper's text as a page (/YYYY/NNN/text) */
+.ft-by { margin: 0 0 .35rem; }
+.ft-links { margin: 0 0 .6rem; }
+.ft-note { font-size: .85rem; color: var(--muted); border-left: 3px solid var(--line); padding-left: .6rem; margin: 0 0 1.25rem; }
+.ft-page h2 { font-size: .95rem; font-weight: 650; margin: 1.5rem 0 .4rem; }
+.ft-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: .92rem; line-height: 1.5; margin: 0; }
