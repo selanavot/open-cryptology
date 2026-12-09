@@ -42,10 +42,10 @@ const BUBBLE = raw(
   `<svg class="cm-n-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.5 2.5h11v8h-6l-3 3v-3h-2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
 );
 
-/** A paper's comment count under it in a list (bubble and number), linking to its discussion;
- *  nothing when it has none. `link: false` inside a row that is a link already. */
-export function commentCount(id: string, n: number | undefined, o: { link?: boolean } = {}): Html | "" {
-  if (!n) return "";
+/** A paper's comment count under it in a list (bubble and number, 0 included), linking to its
+ *  discussion. `link: false` inside a row that is a link already. */
+export function commentCount(id: string, comments: number | undefined, o: { link?: boolean } = {}): Html {
+  const n = comments ?? 0;
   const title = `${fmtInt(n)} comment${n === 1 ? "" : "s"}`;
   return o.link === false
     ? html`<span class="cm-n" title="${title}">${BUBBLE}${fmtInt(n)}</span>`

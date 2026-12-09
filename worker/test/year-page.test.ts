@@ -80,7 +80,7 @@ test("?part=papers is just the list part, for swapping months in place", async (
   assert.equal(r.headers.get("x-robots-tag"), "noindex");
 });
 
-test("a paper with comments shows how many under it, counted as its Discussion counts them", async () => {
+test("every paper shows how many comments it has under it (0 too), counted as its Discussion counts them", async () => {
   const t = await testWorker();
   papers(t, 2001, 20, 10);
   const add = (body: string, state = "visible", event: string | null = null) =>
@@ -91,5 +91,6 @@ test("a paper with comments shows how many under it, counted as its Discussion c
   add("", "visible", "state:closed"); // a bare close: not a comment
   const p = await t.text("/2001");
   assert.match(p, /<a class="cm-n" href="\/2001\/005#comments" title="2 comments">/);
-  assert.equal(p.match(/class="cm-n"/g)?.length, 1);
+  assert.match(p, /<a class="cm-n" href="\/2001\/004#comments" title="0 comments">/);
+  assert.equal(p.match(/class="cm-n"/g)?.length, 20);
 });
