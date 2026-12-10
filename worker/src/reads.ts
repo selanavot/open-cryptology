@@ -332,7 +332,7 @@ export function readRow(p: ReadPaper, max: number, days: number, o: { hidden?: b
     html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`,
     p.authors.length ? shortAuthors(p.authors) : "",
     html`<a class="paperlink" href="/${p.id}">${p.id}</a>${readsChart(p.reads, { width: 96, height: 24, max, label: `Reads per 24 hours of ${p.id}` })}<span class="reads-n" title="${fmtInt(p.n)} full-paper read${p.n === 1 ? "" : "s"}, ${when}${ai}">${fmtInt(p.n)}</span>`,
-    { ...o, after: commentCount(p.id, p.comments) },
+    { ...o, corner: commentCount(p.id, p.comments) },
   );
 }
 

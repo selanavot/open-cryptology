@@ -35,7 +35,7 @@ function resultItem(p: ListItem, hit?: SearchHit | RankedHit, comments?: number)
     ${p.withdrawn ? html`<span class="badge bg-secondary" title="Withdrawn by the authors${p.withdrawn_on ? ` on ${day(p.withdrawn_on)}` : ""}">withdrawn</span>` : ""}
     ${p.submitted && html`<small class="ms-auto">Submitted: ${day(p.submitted)}</small>`}
   </div>
-  <div class="result-body">
+  <div class="result-body cm-wrap"><div>
     <div class="result-row">
       <div>
         <strong class="tex"><a class="result-title" href="/${p.id}">${hit && hit.title_hl ? highlighted(hit.title_hl) : titleText}</a></strong>
@@ -44,8 +44,7 @@ function resultItem(p: ListItem, hit?: SearchHit | RankedHit, comments?: number)
       ${p.category && html`<div class="result-cat">${categoryBadge(p.category)}</div>`}
     </div>
     ${snippetLine(p, hit)}
-    ${commentCount(p.id, comments)}
-  </div>
+  </div>${commentCount(p.id, comments)}</div>
 </div>`;
 }
 
