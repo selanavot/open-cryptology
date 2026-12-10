@@ -355,12 +355,11 @@ async function rowsHtml(env: Env, rows: Row[]): Promise<Html> {
   const [people, cms] = await Promise.all([publicUsers(env, [...new Set(rows.map((r) => r.uploader_id))]), commentCounts(env, rows.map((r) => r.id))]);
   return html`<ol class="ms-list">${rows.map((r) => {
     const up = people.get(r.uploader_id);
-    return html`<li class="ms-row"><div class="ms-row-main">
+    return html`<li class="ms-row cm-wrap"><div class="ms-row-main">
     <a class="ms-row-title tex" href="/${r.id}">${r.title}</a>${r.withdrawn_at ? html` <span class="ms-flag">withdrawn</span>` : ""}
     <div class="ms-row-authors">${authorsOf(r).join(", ")}</div>
     ${up && !up.deleted && person(up, "ms-row-person")}
-    ${commentCount(r.id, cms.get(r.id))}
-  </div></li>`;
+  </div>${commentCount(r.id, cms.get(r.id))}</li>`;
   })}</ol>`;
 }
 
@@ -440,7 +439,7 @@ const reportUser = (id: string) =>
 const paperList = (ps: { id: string; title: string; authors: string[]; withdrawn?: boolean }[], cms: Map<string, number>): Html =>
   html`<ol class="profile-papers">${ps.map(
     (p) =>
-      html`<li><a class="profile-paper" href="/${p.id}"><span class="profile-paper-title tex">${p.title}</span><span class="profile-paper-meta"><span class="profile-paper-id">${p.id}</span>${p.withdrawn && " · withdrawn"}${p.authors.length > 0 && html` · ${p.authors.join(", ")}`}</span>${commentCount(p.id, cms.get(p.id), { link: false })}</a></li>`,
+      html`<li><a class="profile-paper cm-wrap" href="/${p.id}"><span><span class="profile-paper-title tex">${p.title}</span><span class="profile-paper-meta"><span class="profile-paper-id">${p.id}</span>${p.withdrawn && " · withdrawn"}${p.authors.length > 0 && html` · ${p.authors.join(", ")}`}</span></span>${commentCount(p.id, cms.get(p.id), { link: false })}</a></li>`,
   )}</ol>`;
 
 const profileSection = (id: string, title: string, n: number, body: Html): Html =>

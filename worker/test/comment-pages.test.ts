@@ -139,11 +139,11 @@ test("/manuscripts comes in pages of 100", async () => {
     t.d1.run("INSERT INTO manuscript_versions (manuscript_id, v, title, authors, abstract, format, file_key, sha256, size, created_at) VALUES (?1, 1, ?2, '[\"A\"]', 'x', 'pdf', 'k', 's', 1, '2026-03-01')", id, `Manuscript ${i}`);
   }
   const p1 = await t.text("/manuscripts");
-  assert.equal(p1.match(/class="ms-row"/g)?.length, 100);
+  assert.equal(p1.match(/class="ms-row cm-wrap"/g)?.length, 100);
   assert.match(p1, />Manuscript 130</);
   assert.match(p1, /<a href="\/manuscripts\?page=2" rel="next">Next<\/a>/);
   const p2 = await t.text("/manuscripts?page=2");
-  assert.equal(p2.match(/class="ms-row"/g)?.length, 30);
+  assert.equal(p2.match(/class="ms-row cm-wrap"/g)?.length, 30);
   assert.match(p2, /<a href="\/manuscripts" rel="prev">Previous<\/a>/);
   assert.doesNotMatch(p2, /Next</);
 });
