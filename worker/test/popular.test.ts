@@ -77,8 +77,8 @@ test("people's and agents' reads are counted per address and day; the homepage l
   clearRankCache();
   const home = await t.text("/");
   const popular = home.match(/<section class="eprintCard hm-popular" id="hm-popular">\s*<div class="eprintCardHeader with-beside"><h3>Most read<\/h3>(<nav class="pills"[\s\S]*?<\/nav>)<\/div>([\s\S]*?)<\/section>/)!.slice(1).join("");
-  // Day / Week on the title's line, the week by default, as on /popular
-  assert.match(popular, /^<nav class="pills" aria-label="Period"><a href="\/\?days=1#hm-popular">Day<\/a><a href="\/#hm-popular" aria-current="page">Week<\/a><\/nav>/);
+  // Day / Week on the title's line, the day by default (/popular opens on the week)
+  assert.match(popular, /^<nav class="pills" aria-label="Period"><a href="\/#hm-popular" aria-current="page">Day<\/a><a href="\/\?days=7#hm-popular">Week<\/a><\/nav>/);
   assert.deepEqual([...popular.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
   assert.match(popular, /<ol class="rows">[\s\S]*<div class="row-sub">Alan Turing<\/div>/);
   assert.match(popular, /<svg class="reads-chart spark"[\s\S]*?<\/svg><span class="reads-n" [^>]*>3<\/span>/);
@@ -107,10 +107,10 @@ test("the homepage shows ten popular papers, then ten more per Show more", async
   const all = section(await t.text("/?popular=30"));
   assert.equal(rowsOf(all).filter((r) => !r.hidden).length, 25);
   assert.doesNotMatch(all, /Show more/);
-  // the last 24 hours, its Show more keeping the period
-  const day = section(await t.text("/?days=1"));
-  assert.match(day, /aria-current="page">Day<\/a>/);
-  assert.match(day, /<a class="hm-more" href="\/\?days=1&amp;popular=20#hm-popular"/);
+  // the week, its Show more keeping the period
+  const week = section(await t.text("/?days=7"));
+  assert.match(week, /aria-current="page">Week<\/a>/);
+  assert.match(week, /<a class="hm-more" href="\/\?days=7&amp;popular=20#hm-popular"/);
 });
 
 test("old rows are pruned by the cron", async () => {
