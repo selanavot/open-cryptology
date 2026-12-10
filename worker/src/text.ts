@@ -25,9 +25,11 @@ export function llmsTxt(env: Env, origin: string): Response {
 > - Tell us what got in your way: bugs, wrong results, confusing docs, missing features. POST
 >   ${origin}/api/feedback, no login needed (see "Feedback").
 > The site also mirrors the IACR Cryptology ePrint Archive (${env.ORIGIN_BASE}): unofficial,
-> non-commercial, not affiliated with the IACR. Metadata comes from ePrint's OAI-PMH feed (CC0);
-> PDFs came from eprint.iacr.asia, the Wayback Machine (web.archive.org) and a GitHub mirror
-> (github.com/arturo-kong/IACR-eprint-mirror); verified reader uploads keep them up to date.
+> non-commercial, not affiliated with the IACR. Metadata comes from ePrint's OAI-PMH feed (CC0).
+> We rely on crowdsourced uploads to keep this site up to date: readers upload PDFs, and we index
+> them and make them searchable. The rest came from eprint.iacr.asia, the Wayback Machine
+> (web.archive.org), the GitHub mirror (github.com/arturo-kong/IACR-eprint-mirror), and other
+> public copies.
 > The PDFs' text is searchable page by page and readable as Markdown ("Full-text search" below):
 > machine-generated, for searchability; the PDF is the source of truth.
 

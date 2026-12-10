@@ -12,9 +12,11 @@ test("/eprint and llms.txt name the sources of the PDFs", async () => {
   const t = await testWorker();
   const page = await t.text("/eprint");
   for (const href of ["https://eprint.iacr.asia/", "https://web.archive.org/", GH]) assert.ok(page.includes(`href="${href}"`), href);
-  assert.match(page, />keep them up to date<\/a>/);
+  assert.match(page, /We rely on crowdsourced uploads to keep this site up to date/);
   const llms = await t.text("/llms.txt");
   for (const s of ["eprint.iacr.asia", "web.archive.org", "github.com/arturo-kong/IACR-eprint-mirror"]) assert.ok(llms.includes(s), s);
+  assert.match(llms, /We rely on crowdsourced uploads to keep this site up to date/);
+  assert.match(llms, /and other\n> public copies\./);
 });
 
 test("a copy's source links to the mirror's repository or to its Wayback capture; uploads have no link", async () => {
