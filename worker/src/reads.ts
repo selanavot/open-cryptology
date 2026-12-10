@@ -340,10 +340,10 @@ const PER_PAGE = 20;
 // In 24-hour windows. Reads were first recorded on Nov 27, 2026: add Month (30) and longer once there is that much.
 export const PERIODS: Array<[number, string]> = [[1, "Day"], [7, "Week"]];
 export const DEFAULT_PERIOD = 7;
-/** The period ?days= asks for (/popular, the homepage), else a week. */
-export function periodOf(url: URL): number {
+/** The period ?days= asks for, else `fallback`: the week on /popular, the day on the homepage. */
+export function periodOf(url: URL, fallback = DEFAULT_PERIOD): number {
   const asked = Number(url.searchParams.get("days"));
-  return PERIODS.some(([d]) => d === asked) ? asked : DEFAULT_PERIOD;
+  return PERIODS.some(([d]) => d === asked) ? asked : fallback;
 }
 /** Each row's wave covers at least this many windows, so a one-day ranking still shows a trend. */
 const ROW_CHART_DAYS = 7;
