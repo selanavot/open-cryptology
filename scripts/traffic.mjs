@@ -8,7 +8,8 @@
 //   node scripts/traffic.mjs --sql "SELECT blob1 AS client, SUM(_sample_interval) AS n FROM open_cryptology_requests GROUP BY client"
 //
 // Signs in with your Wrangler login (`npx --prefix worker wrangler login`); no API token needed.
-// Counts are SUM(_sample_interval), so they stay right if Analytics Engine samples.
+// Counts are SUM(_sample_interval), so they stay right if Analytics Engine samples. Queries run in
+// time slices, split further where Analytics Engine would answer from a sample (see sqlSliced).
 //
 // Who counts as what:
 //   you      addresses that sent a request signed in as --me, or from our own tools ("site"
@@ -82,9 +83,35 @@ if (!account) {
   if (list.length !== 1) throw new Error("several Cloudflare accounts: set CLOUDFLARE_ACCOUNT_ID");
   account = list[0].id;
 }
+async function sqlRaw(query) {
+  return JSON.parse(await cf(`/accounts/${account}/analytics_engine/sql`, { method: "POST", body: `${query} FORMAT JSON` }));
+}
 async function sql(query) {
-  const text = await cf(`/accounts/${account}/analytics_engine/sql`, { method: "POST", body: `${query} FORMAT JSON` });
-  return JSON.parse(text).data;
+  return (await sqlRaw(query)).data;
+}
+
+/** Run a query over [from, to) in time slices. For heavy grouped queries Analytics Engine may
+ *  answer from a sample (each row standing for several), which loses addresses; so each slice's
+ *  rows are checked against a plain count, and a sampled slice is split until it isn't.
+ *  `build(when)` gets one slice's time condition; grouped queries must select COUNT() AS _rows.
+ *  `filter` is the query's other conditions (" AND ..."). Slices come back in time order. */
+async function sqlSliced(build, filter, from, to, sliceMs = 6 * 3600e3) {
+  const fmt = (ms) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+  const out = [];
+  for (let a = from; a < to; a += sliceMs) out.push(...(await slice(a, Math.min(to, a + sliceMs))));
+  return out;
+  async function slice(a, b) {
+    const when = `timestamp >= toDateTime('${fmt(a)}') AND timestamp < toDateTime('${fmt(b)}')`;
+    const [data, [{ c }]] = await Promise.all([sql(build(when)), sql(`SELECT COUNT() AS c FROM ${DATASET} WHERE ${when}${filter}`)]);
+    const read = data.reduce((s, r) => s + Number(r._rows ?? 1), 0);
+    if (read >= 0.98 * Number(c)) return data;
+    if (b - a <= 600e3) {
+      console.error(`warning: ${fmt(a)}: Analytics Engine sampled this slice (${read} of ${c} rows)`);
+      return data;
+    }
+    const mid = a + Math.floor((b - a) / 2 / 1000) * 1000;
+    return [...(await slice(a, mid)), ...(await slice(mid, b))];
+  }
 }
 
 if (opt("sql")) {
@@ -94,39 +121,95 @@ if (opt("sql")) {
 
 // ---- data
 
-const since = `timestamp > NOW() - INTERVAL '${days}' DAY`;
-const rows = await sql(`
+const isExternal = (ref) => ref && ref !== "opencryptology.org" && ref !== "www.opencryptology.org";
+const to = Date.now();
+const from = to - days * 86400e3;
+// Per (day, address, client, agent); a day split over slices is merged back below.
+const rows = mergeBy(
+  await sqlSliced(
+    (when) => `
   SELECT toDate(timestamp) AS day, blob7 AS ip, blob1 AS client, blob2 AS agent,
     argMax(blob8, timestamp) AS country, argMax(blob11, timestamp) AS org,
     argMax(blob17, length(blob17)) AS login,
     argMax(blob12, if(blob12 IN ('', 'opencryptology.org', 'www.opencryptology.org'), 0, 1)) AS extRef,
     SUM(_sample_interval) AS n,
     SUM(if(blob3 IN ('/contact', '/account') OR startsWith(blob3, '/auth/'), _sample_interval, 0)) AS bait,
-    SUM(if(blob16 = 'text/html', _sample_interval, 0)) AS html
-  FROM ${DATASET} WHERE ${since}
-  GROUP BY day, ip, client, agent ORDER BY day LIMIT 200000`);
-const paperRows = await sql(`
-  SELECT blob1 AS client, blob2 AS agent, blob4 AS paper, blob7 AS ip, SUM(_sample_interval) AS n
-  FROM ${DATASET} WHERE ${since} AND blob4 != ''
-  GROUP BY client, agent, paper, ip LIMIT 200000`);
-const firstOpens = (
-  await sql(`
-  SELECT blob7 AS ip, if(startsWith(blob3, '/api/papers/'), blob3, blob4) AS paper, MIN(timestamp) AS t
-  FROM ${DATASET} WHERE ${since} AND blob1 = 'person' AND blob4 != ''
-  GROUP BY ip, paper LIMIT 500000`)
-).map((r) => ({ ...r, paper: apiPaper(r.paper) }));
+    SUM(if(blob16 = 'text/html', _sample_interval, 0)) AS html, COUNT() AS _rows
+  FROM ${DATASET} WHERE ${when}
+  GROUP BY day, ip, client, agent LIMIT 1000000`,
+    "",
+    from,
+    to,
+  ),
+  (r) => `${r.day} ${r.ip} ${r.client} ${r.agent}`,
+  (a, r) => {
+    for (const k of ["n", "bait", "html"]) a[k] = Number(a[k]) + Number(r[k]);
+    a.country = r.country || a.country; // later slice = later request
+    a.org = r.org || a.org;
+    if (r.login.length > a.login.length) a.login = r.login;
+    if (!isExternal(a.extRef) && isExternal(r.extRef)) a.extRef = r.extRef;
+  },
+);
+// Papers per address: only people and agents are counted per paper (crawlers and scripts open
+// thousands of papers and would crowd the answer).
+const paperRows = mergeBy(
+  await sqlSliced(
+    (when) => `
+  SELECT blob1 AS client, blob2 AS agent, blob4 AS paper, blob7 AS ip, SUM(_sample_interval) AS n, COUNT() AS _rows
+  FROM ${DATASET} WHERE ${when} AND blob4 != '' AND blob1 IN ('person', 'agent')
+  GROUP BY client, agent, paper, ip LIMIT 1000000`,
+    " AND blob4 != '' AND blob1 IN ('person', 'agent')",
+    from,
+    to,
+  ),
+  (r) => `${r.client} ${r.agent} ${r.paper} ${r.ip}`,
+  (a, r) => (a.n = Number(a.n) + Number(r.n)),
+);
+const firstOpens = mergeBy(
+  (
+    await sqlSliced(
+      (when) => `
+  SELECT blob7 AS ip, if(startsWith(blob3, '/api/papers/'), blob3, blob4) AS paper, MIN(timestamp) AS t, COUNT() AS _rows
+  FROM ${DATASET} WHERE ${when} AND blob1 = 'person' AND blob4 != ''
+  GROUP BY ip, paper LIMIT 1000000`,
+      " AND blob1 = 'person' AND blob4 != ''",
+      from,
+      to,
+    )
+  ).map((r) => ({ ...r, paper: apiPaper(r.paper) })),
+  (r) => `${r.ip} ${r.paper}`,
+  (a, r) => (a.t = r.t < a.t ? r.t : a.t),
+);
 /** The paper an /api/papers/ path asks for, by its last year/number pair (scrapers send /api/papers/2025/2025/248). */
 function apiPaper(path) {
   if (!path.startsWith("/api/papers/")) return path;
   const m = path.match(/(\d{4})\/(\d+)(?:\/[a-z]+)?$/);
   return m ? `${m[1]}/${Number(m[2])}` : "";
 }
+/** Merge rows with the same key (the first one seen is kept and updated in place). */
+function mergeBy(list, key, merge) {
+  const m = new Map();
+  for (const r of list) {
+    const k = key(r);
+    const a = m.get(k);
+    if (a) merge(a, r);
+    else m.set(k, r);
+  }
+  return [...m.values()];
+}
 const RAW_LIMIT = 300000;
-const raw = await sql(`
+const raw = (
+  await sqlSliced(
+    (when) => `
   SELECT timestamp AS t, blob7 AS ip, blob1 AS client, blob2 AS agent, blob3 AS path, blob4 AS paper,
     blob18 AS query, blob12 AS ref, blob8 AS country, blob11 AS org
-  FROM ${DATASET} WHERE ${since} AND blob1 IN ('person', 'agent')
-  ORDER BY t LIMIT ${RAW_LIMIT}`);
+  FROM ${DATASET} WHERE ${when} AND blob1 IN ('person', 'agent')
+  ORDER BY t LIMIT 1000000`,
+    " AND blob1 IN ('person', 'agent')",
+    from,
+    to,
+  )
+).slice(0, RAW_LIMIT);
 for (const r of [...rows, ...paperRows]) r.n = Number(r.n);
 for (const r of rows) {
   r.bait = Number(r.bait);
@@ -137,7 +220,6 @@ if (!rows.length) {
   process.exit(0);
 }
 
-const isExternal = (ref) => ref && ref !== "opencryptology.org" && ref !== "www.opencryptology.org";
 const netOf = (ip) => (ip.includes(":") ? ip.split(":").slice(0, 4).join(":") + "::/64" : ip);
 
 // you
