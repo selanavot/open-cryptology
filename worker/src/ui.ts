@@ -2,7 +2,7 @@
 // with page({ width }) (layout.ts): "narrow" for text and forms, "list" for lists of papers or posts.
 // Inside it: pageTitle, pills (filters), rows of papers (paperRow), and a pager under any list
 // that can grow. The classes are in style.css under "shared page pieces".
-import { html, type Html, type Val } from "./html";
+import { html, raw, type Html, type Val } from "./html";
 
 const fmtInt = (n: number): string => n.toLocaleString("en-US");
 
@@ -33,17 +33,33 @@ export function shortAuthors(authors: string[]): string {
 }
 
 /** A list row: title (and a line under it) on the left, small grey details on the right.
- *  `hidden` rows wait for a "Show more" (app.js). */
-export function row(main: Val, sub: Val, meta: Val, o: { hidden?: boolean } = {}): Html {
-  return html`<li${o.hidden ? html` hidden` : ""}><div class="row-main">${main}${sub ? html`<div class="row-sub">${sub}</div>` : ""}</div><div class="row-meta">${meta}</div></li>\n`;
+ *  `hidden` rows wait for a "Show more" (app.js); `after` goes under the line (a comment count). */
+export function row(main: Val, sub: Val, meta: Val, o: { hidden?: boolean; after?: Val } = {}): Html {
+  return html`<li${o.hidden ? html` hidden` : ""}><div class="row-main">${main}${sub ? html`<div class="row-sub">${sub}</div>` : ""}${o.after ?? ""}</div><div class="row-meta">${meta}</div></li>\n`;
 }
 
-/** A row for an ePrint paper: title and authors, then its id and `status` (a link or text). */
-export function paperRow(p: { id: string; title: string | null; authors: string[]; withdrawn?: boolean }, status: Val): Html {
+const BUBBLE = raw(
+  `<svg class="cm-n-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.5 2.5h11v8h-6l-3 3v-3h-2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
+);
+
+/** A paper's comment count under it in a list (bubble and number, 0 included), linking to its
+ *  discussion. `link: false` inside a row that is a link already. */
+export function commentCount(id: string, comments: number | undefined, o: { link?: boolean } = {}): Html {
+  const n = comments ?? 0;
+  const title = `${fmtInt(n)} comment${n === 1 ? "" : "s"}`;
+  return o.link === false
+    ? html`<span class="cm-n" title="${title}">${BUBBLE}${fmtInt(n)}</span>`
+    : html`<a class="cm-n" href="/${id}#comments" title="${title}">${BUBBLE}${fmtInt(n)}</a>`;
+}
+
+/** A row for an ePrint paper: title and authors, then its id and `status` (a link or text), and
+ *  its comment count under them. */
+export function paperRow(p: { id: string; title: string | null; authors: string[]; withdrawn?: boolean; comments?: number }, status: Val): Html {
   return row(
     html`<a class="result-title tex" href="/${p.id}">${p.title || (p.withdrawn ? "Withdrawn paper" : "Untitled")}</a>`,
     p.authors.length ? shortAuthors(p.authors) : "",
     html`<a class="paperlink" href="/${p.id}">${p.id}</a> · ${status}${p.withdrawn ? " · withdrawn" : ""}`,
+    { after: commentCount(p.id, p.comments) },
   );
 }
 

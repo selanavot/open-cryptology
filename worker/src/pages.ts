@@ -1,8 +1,8 @@
-import { homeData, parseAuthors, search, toFtsQuery, unknownOperator, type Env, type ListItem, type SearchHit } from "./db";
+import { commentCounts, homeData, parseAuthors, search, toFtsQuery, unknownOperator, type Env, type ListItem, type SearchHit } from "./db";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
 import { apiFulltext, wantsFulltext } from "./fulltext";
 import { RANKED_MAX, rankedSearch, type RankedHit } from "./rank";
-import { pager, pills, row, rows, shortAuthors } from "./ui";
+import { commentCount, pager, pills, row, rows, shortAuthors } from "./ui";
 import { card, categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard } from "./years";
 import { ogImage, siteOrigin } from "./seo";
@@ -22,7 +22,7 @@ function authorLine(names: string[], max = 6): string {
 }
 
 /** ePrint search-results entry. */
-function resultItem(p: ListItem, hit?: SearchHit | RankedHit): Html {
+function resultItem(p: ListItem, hit?: SearchHit | RankedHit, comments?: number): Html {
   const authors = (() => {
     if (!hit) return parseAuthors(p.authors);
     const a = parseAuthors(hit.authors_hl);
@@ -44,6 +44,7 @@ function resultItem(p: ListItem, hit?: SearchHit | RankedHit): Html {
       ${p.category && html`<div class="result-cat">${categoryBadge(p.category)}</div>`}
     </div>
     ${snippetLine(p, hit)}
+    ${commentCount(p.id, comments)}
   </div>
 </div>`;
 }
@@ -250,6 +251,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
   ]);
   // With no query, the results column lists the most recent papers ("Papers" in the navbar).
   const recent = fts ? [] : (await homeData(env, PER_PAGE)).latest;
+  const cms = await commentCounts(env, [...hits, ...recent].map((p) => p.id));
   const pages = Math.min(MAX_PAGE, Math.ceil(total / PER_PAGE));
   const link = (p: number, sort = sp.sort) => {
     const u = new URLSearchParams({ q: sp.q });
@@ -283,7 +285,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
     ${people.length > 0 && html`<section class="search-ms search-people"><h4 class="results-h">People</h4>${peopleRows(people)}</section>`}
     ${!fts
       ? html`<h4 class="results-h">Recent ePrint papers</h4>
-      <div class="results">${recent.map((p) => resultItem(p))}</div>`
+      <div class="results">${recent.map((p) => resultItem(p, undefined, cms.get(p.id)))}</div>`
       : html`${ms.rows && html`<section class="search-ms"><h4 class="results-h">Original manuscripts</h4>${ms.rows}</section>`}
       <div class="results-bar">
         <h4 class="results-h">${error ? error : sp.sort === "new" || total < RANKED_MAX ? html`${fmtInt(total)} ePrint paper${total === 1 ? "" : "s"} sorted by ${sp.sort === "new" ? "date" : "relevance"}` : html`Top ${fmtInt(total)} ePrint papers by relevance`}</h4>
@@ -292,7 +294,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
           ${sp.sort === "new" ? html`<strong>newest</strong>` : html`<a href="${link(1, "new")}">newest</a>`}
           · <a href="/api/search?${new URLSearchParams({ q: sp.q }).toString()}">JSON</a></small>
       </div>
-      <div class="results">${hits.map((h) => resultItem(h, h))}</div>
+      <div class="results">${hits.map((h) => resultItem(h, h, cms.get(h.id)))}</div>
       ${pager({ prev: sp.page > 1 ? link(sp.page - 1) : null, next: sp.page < pages ? link(sp.page + 1) : null, at: { page: sp.page, pages }, label: "Results pages" })}`}
   </div>
 </div>`;
