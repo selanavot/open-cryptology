@@ -9,6 +9,7 @@ import { ogImage, siteOrigin } from "./seo";
 import { searchManuscripts } from "./manuscripts";
 import { nameQuery, peopleRows, searchPeople } from "./people";
 import { DEFAULT_PERIOD, mostRead, periodOf, PERIODS, readRow } from "./reads";
+import { PDF_SOURCES } from "./versions";
 
 export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
 export const fmtInt = (n: number): string => n.toLocaleString("en-US");
@@ -136,7 +137,7 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
 /** /eprint: what the mirror is, the newest ePrint papers, and the papers-by-year card. Paper pages
  *  keep their URLs (/2024/123). */
 export async function eprintPage(env: Env, url: URL): Promise<Response> {
-  const { card, gapsYear } = await missingCard(env, url.origin);
+  const { card } = await missingCard(env, url.origin);
   const body = html`<h1 class="page-title">ePrint papers</h1>
 <div class="ep-layout">
 <div class="home-side ep-main">${card}</div>
@@ -148,8 +149,11 @@ export async function eprintPage(env: Env, url: URL): Promise<Response> {
     <li><strong>Discussion.</strong> Every paper has a place for questions, extensions and reported issues.</li>
     <li><strong>New papers</strong> appear here within days of being accepted on ePrint; to post one,
     <a href="${env.ORIGIN_BASE}/submit" rel="noopener">submit to ePrint</a> as usual.</li>
-    <li><strong>PDFs</strong> come from existing public copies, and readers <a href="/${gapsYear}">fill in the gaps</a>: if one is
-    missing, download it from ePrint and upload it anonymously here.</li>
+    <li><strong>PDFs.</strong> We rely on crowdsourced uploads to keep this site up to date: readers upload PDFs,
+    and we index them and make them searchable. The rest came from
+    <a href="${PDF_SOURCES.asia}" rel="noopener">eprint.iacr.asia</a>, the
+    <a href="${PDF_SOURCES.wayback}" rel="noopener">Wayback Machine</a>, the
+    <a href="${PDF_SOURCES.github}" rel="noopener">GitHub mirror</a>, and other public copies.</li>
     <li><strong>Licenses.</strong> Every paper keeps its authors’ license and links back to the original. Please respect it.</li>
     <li><strong>Agents:</strong> all of this is in <a href="/llms.txt">llms.txt</a>.</li>
   </ul>

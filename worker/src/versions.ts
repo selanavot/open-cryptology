@@ -13,6 +13,28 @@ const SOURCE_SHORT: Record<string, string> = {
   other: "public copy",
 };
 
+/** Where the mirror's PDFs came from; /eprint links these and llms.txt names them. */
+export const PDF_SOURCES = {
+  asia: "https://eprint.iacr.asia/",
+  wayback: "https://web.archive.org/",
+  github: "https://github.com/arturo-kong/IACR-eprint-mirror",
+};
+
+/** The page to credit for one copy: the mirror's repository, or the Wayback Machine's own page for
+ *  that capture (source_url is its raw `id_` form). Uploads are anonymous and have none. */
+export function sourceHref(v: Pick<Version, "source" | "source_url">): string | null {
+  const u = v.source_url ?? "";
+  if (v.source === "github-mirror") {
+    const m = /^https:\/\/raw\.githubusercontent\.com\/([\w.-]+\/[\w.-]+)\//.exec(u);
+    return m ? `https://github.com/${m[1]}` : null;
+  }
+  if (v.source === "wayback") {
+    const m = /^(https:\/\/web\.archive\.org\/web\/\d+)(?:id_)?(\/https?:\/\/.+)$/.exec(u);
+    return m ? `${m[1]}${m[2]}` : null;
+  }
+  return null;
+}
+
 export const versionPath = (id: string, v: Pick<Version, "stamp">): string => `/${id}/versions/${v.stamp}.pdf`;
 
 export function fmtSize(n: number | null): string {
@@ -26,10 +48,13 @@ const day = (iso: string) => iso.slice(0, 10);
 export function versionsList(id: string, versions: Version[]): Html | "" {
   if (!versions.length) return "";
   return html`<dt id="versions">Versions</dt>
-      <dd>${metaList(versions.map(
-        (v) => html`<a href="${versionPath(id, v)}" rel="nofollow" title="Copy captured ${day(v.captured_at)}"><time datetime="${v.captured_at}">${day(v.captured_at)}</time></a>
-          <small class="text-muted">${[SOURCE_SHORT[v.source] ?? v.source, fmtSize(v.size)].filter(Boolean).join(" · ")}</small>`,
-      ))}</dd>`;
+      <dd>${metaList(versions.map((v) => {
+        const label = SOURCE_SHORT[v.source] ?? v.source;
+        const href = sourceHref(v);
+        const size = fmtSize(v.size);
+        return html`<a href="${versionPath(id, v)}" rel="nofollow" title="Copy captured ${day(v.captured_at)}"><time datetime="${v.captured_at}">${day(v.captured_at)}</time></a>
+          <small class="text-muted">${href ? html`<a href="${href}" rel="noopener nofollow">${label}</a>` : label}${size && ` · ${size}`}</small>`;
+      }))}</dd>`;
 }
 
 export function versionJson(origin: string, id: string, v: Version, pdfKey: string | null) {
