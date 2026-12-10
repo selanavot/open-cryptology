@@ -27,8 +27,7 @@ export function llmsTxt(env: Env, origin: string): Response {
 > The site also mirrors the IACR Cryptology ePrint Archive (${env.ORIGIN_BASE}): unofficial,
 > non-commercial, not affiliated with the IACR. Metadata comes from ePrint's OAI-PMH feed (CC0);
 > PDFs came from eprint.iacr.asia, the Wayback Machine (web.archive.org) and a GitHub mirror
-> (github.com/arturo-kong/IACR-eprint-mirror), never from scraping ePrint; verified reader uploads
-> keep them up to date.
+> (github.com/arturo-kong/IACR-eprint-mirror); verified reader uploads keep them up to date.
 > The PDFs' text is searchable page by page and readable as Markdown ("Full-text search" below):
 > machine-generated, for searchability; the PDF is the source of truth.
 

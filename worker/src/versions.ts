@@ -13,7 +13,7 @@ const SOURCE_SHORT: Record<string, string> = {
   other: "public copy",
 };
 
-/** Where the mirror's PDFs came from; /eprint, llms.txt and the README link these. */
+/** Where the mirror's PDFs came from; /eprint links these and llms.txt names them. */
 export const PDF_SOURCES = {
   asia: "https://eprint.iacr.asia/",
   wayback: "https://web.archive.org/",

@@ -61,12 +61,6 @@ you, reach out!
 
 This project is heavily AI-agent assisted. Please tell your agents to make no mistakes. 🙂
 
-## Attribution
-
-The mirror's PDFs came from [eprint.iacr.asia](https://eprint.iacr.asia/), the
-[Wayback Machine](https://web.archive.org/) and a
-[GitHub mirror](https://github.com/arturo-kong/IACR-eprint-mirror). Reader uploads keep them up to date.
-
 ## License
 
 Code: [MIT](LICENSE). Original manuscripts: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
