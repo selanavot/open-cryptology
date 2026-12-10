@@ -9,6 +9,7 @@ import { ogImage, siteOrigin } from "./seo";
 import { searchManuscripts } from "./manuscripts";
 import { nameQuery, peopleRows, searchPeople } from "./people";
 import { DEFAULT_PERIOD, mostRead, periodOf, PERIODS, readRow } from "./reads";
+import { PDF_SOURCES } from "./versions";
 
 export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
 export const fmtInt = (n: number): string => n.toLocaleString("en-US");
@@ -148,8 +149,10 @@ export async function eprintPage(env: Env, url: URL): Promise<Response> {
     <li><strong>Discussion.</strong> Every paper has a place for questions, extensions and reported issues.</li>
     <li><strong>New papers</strong> appear here within days of being accepted on ePrint; to post one,
     <a href="${env.ORIGIN_BASE}/submit" rel="noopener">submit to ePrint</a> as usual.</li>
-    <li><strong>PDFs</strong> come from existing public copies, and readers <a href="/${gapsYear}">fill in the gaps</a>: if one is
-    missing, download it from ePrint and upload it anonymously here.</li>
+    <li><strong>PDFs</strong> came from <a href="${PDF_SOURCES.asia}" rel="noopener">eprint.iacr.asia</a>, the
+    <a href="${PDF_SOURCES.wayback}" rel="noopener">Wayback Machine</a> and a
+    <a href="${PDF_SOURCES.github}" rel="noopener">GitHub mirror</a>. Readers <a href="/${gapsYear}">keep them up to date</a>:
+    if one is missing or outdated, download it from ePrint and upload it anonymously here.</li>
     <li><strong>Licenses.</strong> Every paper keeps its authors’ license and links back to the original. Please respect it.</li>
     <li><strong>Agents:</strong> all of this is in <a href="/llms.txt">llms.txt</a>.</li>
   </ul>
