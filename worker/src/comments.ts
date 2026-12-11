@@ -216,7 +216,7 @@ export async function targetVersions(env: Env, target: string): Promise<Versions
 
 /** The version an API caller named: on an ePrint paper a copy's url (as in the paper's
  *  "versions") or stamp; on a manuscript its number (2 or "v2"). Null if it isn't one. */
-function findVersion(vs: Versions, given: unknown): string | null {
+export function findVersion(vs: Versions, given: unknown): string | null {
   const s = String(given ?? "").trim();
   const key = vs.manuscript
     ? /^v?(\d{1,6})$/i.exec(s)?.[1]?.replace(/^0+(?=\d)/, "")
@@ -1261,7 +1261,7 @@ function threadJson(origin: string, t: Thread, url: URL) {
 }
 
 /** A JSON body as an object ({} if it isn't one). Form-encoded bodies work too. */
-async function readFields(req: Request): Promise<Record<string, unknown>> {
+export async function readFields(req: Request): Promise<Record<string, unknown>> {
   const type = (req.headers.get("content-type") ?? "").toLowerCase();
   try {
     if (type.includes("form")) return Object.fromEntries((await req.formData()).entries());

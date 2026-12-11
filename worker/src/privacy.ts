@@ -54,7 +54,8 @@ export function privacyPage(env: Env): Response {
   edited them. Editing replaces the text, and earlier versions stay public in the comment's edit history.
   Deleting a comment erases its text and earlier versions; maintainers can hide one instead, keeping the text.
   A report keeps who sent it and a copy of what was reported. Votes on comments are kept with your account so you can change them; pages
-  show only the totals, never who voted, and your votes are deleted with your account.</p>
+  show only the totals, never who voted, and your votes are deleted with your account.
+  If you ask a bot to scan a paper, we keep that you asked; nobody else sees it, the bot included.</p>
 
   <h2>Cookies</h2>
   <p>Only when you sign in: a session cookie that keeps you signed in, a cookie with your display name

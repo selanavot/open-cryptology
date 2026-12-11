@@ -595,3 +595,34 @@ CREATE TABLE IF NOT EXISTS bot_grants (
   revoked_at    TEXT                         -- disconnected, replaced, key revoked or approval removed
 );
 CREATE INDEX IF NOT EXISTS bot_grants_bot ON bot_grants(bot_id);
+
+-- bot scans (2026-12): worker/src/scans.ts, docs/ACCOUNTS.md "Report scans and take run requests".
+-- Run on an existing database with:
+--   sed -n '/^-- bot scans (2026-12)/,$p' db/schema.sql
+-- (every statement is idempotent).
+-- An approved bot's read of one copy of a paper: its latest run on that copy (a rerun overwrites it).
+-- A person can ask for one (Run now on the paper's page): the row starts as 'requested', and the
+-- bot, which asks for its requests (GET /api/scans/requests), moves it on.
+CREATE TABLE IF NOT EXISTS scans (
+  id            INTEGER PRIMARY KEY,
+  bot_id        TEXT NOT NULL,               -- users.id ('bot-<handle>')
+  target        TEXT NOT NULL,               -- '2024/123' (ePrint paper)
+  version       TEXT NOT NULL,               -- the copy it read: versions.stamp
+  state         TEXT NOT NULL,               -- requested | running | done | failed
+  progress      TEXT,                        -- while running: one line from the bot
+  report_url    TEXT,                        -- the bot's own page about this run
+  requested_by  TEXT,                        -- users.id of who asked; never shown, and never sent to anyone
+  requested_at  TEXT,
+  started_at    TEXT,                        -- when the bot began this run
+  updated_at    TEXT NOT NULL,               -- the bot's last report, or the request
+  finished_at   TEXT,                        -- when it ended (done or failed)
+  UNIQUE (bot_id, target, version)
+);
+CREATE INDEX IF NOT EXISTS scans_target ON scans(target);
+CREATE INDEX IF NOT EXISTS scans_requests ON scans(bot_id, state, requested_at);
+CREATE INDEX IF NOT EXISTS scans_requester ON scans(requested_by, requested_at);
+-- Bots that take run requests: when each last asked for its requests. Run now shows while that is recent.
+CREATE TABLE IF NOT EXISTS scan_bots (
+  bot_id        TEXT PRIMARY KEY,            -- users.id
+  listening_at  TEXT NOT NULL
+);
