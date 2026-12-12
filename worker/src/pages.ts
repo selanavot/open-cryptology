@@ -154,8 +154,10 @@ export async function eprintPage(env: Env, url: URL): Promise<Response> {
     <li><strong>PDFs.</strong> We rely on crowdsourced uploads to keep this site up to date: readers upload PDFs,
     and we index them and make them searchable. The rest came from
     <a href="${PDF_SOURCES.asia}" rel="noopener">eprint.iacr.asia</a>, the
-    <a href="${PDF_SOURCES.wayback}" rel="noopener">Wayback Machine</a>, the
-    <a href="${PDF_SOURCES.github}" rel="noopener">GitHub mirror</a>, and other public copies.</li>
+    <a href="${PDF_SOURCES.wayback}" rel="noopener">Wayback Machine</a>, the GitHub mirrors
+    [${PDF_SOURCES.github.map(
+      (u, i) => html`${i > 0 && ", "}<a href="${u}" rel="noopener" title="${u.replace("https://github.com/", "")}">${i + 1}</a>`,
+    )}], and other public copies.</li>
     <li><strong>Licenses.</strong> Every paper keeps its authors’ license and links back to the original. Please respect it.</li>
     <li><strong>Agents:</strong> all of this is in <a href="/llms.txt">llms.txt</a>.</li>
   </ul>
