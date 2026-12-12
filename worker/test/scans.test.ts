@@ -33,6 +33,8 @@ const put = (t: TestWorker, bot: Who | undefined, body: unknown, id = ID) => t.p
 const listen = (t: TestWorker, bot: Who) => t.get("/api/scans/requests", bot);
 const runNow = (t: TestWorker, who: Who | undefined, bot: Who, id = ID) => t.form(`/${id}/scans`, { bot: bot.id }, who);
 const box = async (t: TestWorker, id = ID) => /<section id="bot-scans"[\s\S]*?<\/section>/.exec(await t.text(`/${id}`))?.[0] ?? "";
+/** A row's summary as text: "This version · left 3 comments on 2023/100, 2023/200". */
+const line = (b: string) => (/<span class="scan-line">([\s\S]*?)<\/span>\s*<span class="scan-meta"/.exec(b)?.[1] ?? "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
 const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
 type Requests = { requests: { paper: string; version: { stamp: string; url: string }; requested_at: string }[]; poll_seconds: number };
 const asker = (t: TestWorker) => t.d1.rows<{ requested_by: string | null; state: string }>("SELECT requested_by, state FROM scans");
@@ -201,11 +203,12 @@ test("a bot's post counts as a read of the copy it is about", async () => {
   const id = ((await r.json()) as { id: number }).id;
   const b = await box(t);
   assert.match(b, /data-state="current"/);
-  assert.match(b, new RegExp(`This version · <a href="#comment-${id}">left 1 comment</a>`));
+  assert.equal(line(b), "This version · left 1 comment");
+  assert.match(b, new RegExp(`<a class="scan-toggle" href="#comment-${id}" role="button" aria-expanded="false">left 1 comment</a>`));
   assert.equal((b.match(/<li class="scan"/g) ?? []).length, 1);
 });
 
-test("once a bot reports scans, its posts no longer say what it read", async () => {
+test("a bot that reports scans: a comment another paper's scan left here is not in its row", async () => {
   const t = await testWorker();
   paper(t);
   paper(t, "2025/700");
@@ -214,31 +217,20 @@ test("once a bot reports scans, its posts no longer say what it read", async () 
   assert.equal((await put(t, bot, { state: "done" }, "2025/700")).status, 200);
   const r = await t.postJson(`/api/papers/${ID}/comments`, { title: "Later work", body: "2025/700 extends Theorem 2." }, bot);
   const id = ((await r.json()) as { id: number }).id;
-  let b = await box(t);
-  assert.match(b, /data-state="none"/);
-  // the bot didn't leave it by reading this paper: it came from another paper's scan
-  assert.match(b, new RegExp(`Not scanned yet · <a href="#comment-${id}">1 comment</a> from other papers`));
-  assert.doesNotMatch(b, /This version|Run now|left 1 comment/);
-  // once that scan says the comment is its own, the row names the paper it came from
-  assert.equal((await put(t, bot, { state: "done", comments: [id] }, "2025/700")).status, 200);
-  b = await box(t);
-  assert.match(b, new RegExp(`Not scanned yet · <a href="#comment-${id}">1 comment</a> from <a href="/2025/700">2025/700</a>`));
-  // with a second comment here that no scan lists, the row doesn't claim it for that paper
-  const other = ((await (await t.postJson(`/api/papers/${ID}/comments`, { title: "More later work", body: "2025/701 too." }, bot)).json()) as { id: number }).id;
-  assert.match(await box(t), new RegExp(`<a href="#comment-${id}">2 comments</a> from <a href="/2025/700">2025/700</a> and others`));
-  await t.d1.exec(`UPDATE comments SET state = 'hidden' WHERE id = ${other}`);
-  const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { comments: number; comments_from_other_papers: { comments: number; from: string[] } | null }[] };
-  assert.deepEqual([pub.scans[0].comments, pub.scans[0].comments_from_other_papers], [1, { comments: 1, from: ["2025/700"] }]);
-  // so a reader can still ask for a run here
+  await put(t, bot, { state: "done", comments: [id] }, "2025/700");
+  // on the earlier paper: no row from that comment alone
+  assert.equal(await box(t), "");
+  // once it takes requests: not scanned, Run now, and still nothing about the comment
   await listen(t, bot);
-  b = await box(t);
+  const b = await box(t);
+  assert.equal(line(b), "Not scanned yet");
   assert.match(b, /Run now/);
+  assert.doesNotMatch(b, /comment|scan-toggle|scan-comments/);
+  const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { read: string; comments: number; comments_elsewhere: unknown[] }[] };
+  assert.deepEqual([pub.scans[0].read, pub.scans[0].comments, pub.scans[0].comments_elsewhere], ["none", 0, []]);
   assert.equal((await runNow(t, await t.person(), bot)).headers.get("location"), `/${ID}?scan=asked#bot-scans`);
-  assert.match(await box(t, "2025/700"), new RegExp(`data-state="current"[\\s\\S]*This version · left 1 comment on <a href="/comments/${id}">${ID}</a>`));
-  // a later report of that scan without the comment: the row here goes back to not naming it
-  await put(t, bot, { state: "done", comments: [] }, "2025/700");
-  assert.match(await box(t), /1 comment<\/a> from other papers/);
-  assert.equal(t.d1.rows("SELECT * FROM scan_comments").length, 0);
+  // the paper that was read says where its comment went
+  assert.equal(line(await box(t, "2025/700")), `This version · left 1 comment on ${ID}`);
 });
 
 test("a run says which comments it left, and the row says where they went", async () => {
@@ -257,7 +249,9 @@ test("a run says which comments it left, and the row says where they went", asyn
   assert.equal(r.status, 200, await r.clone().text());
   assert.deepEqual(((await r.json()) as { comments: number[] }).comments, [a, b2, c], "only the bot's own comments are kept");
   let b = await box(t);
-  assert.match(b, new RegExp(`This version · left 3 comments on <a href="/comments/${a}">2023/100</a>, <a href="/comments/${c}">2023/200</a>`));
+  assert.equal(line(b), "This version · left 3 comments on 2023/100, 2023/200");
+  assert.match(b, new RegExp(`<a class="scan-toggle" href="/comments/${a}" role="button" aria-expanded="false">left 3 comments</a> on <a href="/comments/${a}">2023/100</a>, <a href="/comments/${c}">2023/200</a>`));
+  assert.match(b, new RegExp(`<div class="scan-comments" data-url="/${ID}/scans/comments\\?bot=${bot.id}" hidden></div>`));
   const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { comments: number; comments_elsewhere: { on: string; comments: number; url: string }[] }[] };
   assert.deepEqual(pub.scans[0].comments_elsewhere, [
     { on: "2023/100", comments: 2, url: `https://opencryptology.test/comments/${a}` },
@@ -269,20 +263,58 @@ test("a run says which comments it left, and the row says where they went", asyn
   const here = await post(ID);
   await put(t, bot, { state: "done", comments: [a, here] });
   b = await box(t);
-  assert.match(b, new RegExp(`<a href="#comment-${here}">left 1 comment</a> · 1 more on <a href="/comments/${a}">2023/100</a>`));
+  assert.equal(line(b), "This version · left 1 comment · 1 more on 2023/100");
+  assert.match(b, new RegExp(`href="#comment-${here}" role="button" aria-expanded="false">left 1 comment</a>`));
 
   // a later report of the same run keeps them; a new run starts with none
   await put(t, bot, { state: "running" });
   await put(t, bot, { state: "running", comments: [c] });
   await put(t, bot, { state: "done" });
-  // the comment on this page is no longer this run's own: it reads as one that came in
-  assert.match(await box(t), new RegExp(`This version · left 1 comment on <a href="/comments/${c}">2023/200</a> · <a href="#comment-${here}">1 comment</a> from other papers`));
+  // the comment on this page is no longer this run's own, so the row doesn't count it
+  assert.equal(line(await box(t)), "This version · left 1 comment on 2023/200");
   await put(t, bot, { state: "running" });
   await put(t, bot, { state: "done" });
-  assert.doesNotMatch(await box(t), /more on/);
+  assert.equal(line(await box(t)), "This version · no comments");
 
   assert.equal(await errorOf(await put(t, bot, { state: "done", comments: "12" })), "bad_comments");
   assert.equal(await errorOf(await put(t, bot, { state: "done", comments: [1.5] })), "bad_comments");
+});
+
+test("a row's comments open as cards: where each is, its text, its score and the reader's vote", async () => {
+  const t = await testWorker();
+  paper(t);
+  t.paper("2023/100", ["Eve"]);
+  const bot = await approvedBot(t);
+  const post = async (id: string, f: Record<string, string>) => ((await (await t.postJson(`/api/papers/${id}/comments`, f, bot)).json()) as { id: number }).id;
+  const away = await post("2023/100", { title: "A gap in Lemma 2", body: "The bound needs $q < 2^{64}$; see 2025/542.", kind: "issue", severity: "high" });
+  const here = await post(ID, { title: "Erratum", body: "Fixed in this version." });
+  await put(t, bot, { state: "done", comments: [away, here] });
+  const me = await t.person();
+  assert.equal((await t.form(`/comments/${away}/vote`, { vote: "1" }, me)).status, 303);
+  await t.postJson(`/api/papers/2023/100/comments`, { body: "Agreed.", reply_to: away }, await t.token(me));
+
+  const url = `/${ID}/scans/comments?bot=${bot.id}`;
+  const r = await t.get(url, me);
+  assert.equal(r.headers.get("cache-control"), "no-store");
+  const cards = (await r.text()).split('<article class="scan-card"').slice(1);
+  assert.equal(cards.length, 2);
+  // this page's own first, with no "On" line
+  assert.match(cards[0], new RegExp(`data-comment="${here}"`));
+  assert.doesNotMatch(cards[0], /scan-card-where/);
+  assert.match(cards[0], /<a class="cm-post-text tex" href="\/comments\/\d+">Erratum<\/a>/);
+  // then the one on another paper: where, the issue line, the text with its links, the score, my vote, its reply
+  assert.match(cards[1], /On <a href="\/2023\/100">2023\/100<\/a> · Paper 2023\/100/);
+  assert.match(cards[1], /High issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-open">Open<\/span>/);
+  assert.match(cards[1], /The bound needs \$q &lt; 2\^\{64\}\$; see <a href="\/2025\/542">2025\/542<\/a>\./);
+  assert.match(cards[1], /<form class="cm-vote is-up" method="post" action="\/comments\/\d+\/vote">/);
+  assert.match(cards[1], /aria-label="Upvote" aria-pressed="true"/);
+  assert.match(cards[1], /<span class="cm-score" aria-label="Score">1<\/span>/);
+  assert.match(cards[1], /<span>1 reply<\/span>/);
+  // signed out: the same cards, no vote marked
+  const anon = await t.text(url);
+  assert.match(anon, /<form class="cm-vote" method="post"/);
+  assert.doesNotMatch(anon, /aria-pressed="true"/);
+  assert.equal((await t.get(`/${ID}/scans/comments?bot=bot-nobody`)).status, 404);
 });
 
 test("a request nobody picked up lapses, and a run that goes quiet has failed", async () => {

@@ -859,6 +859,42 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
   ];
 }
 
+export type CommentRow = Row;
+
+/** Visible comments by id, oldest first. */
+export async function commentsById(env: Env, ids: number[]): Promise<Row[]> {
+  if (!ids.length) return [];
+  const r = await env.DB.prepare(`${ROW_SQL} WHERE c.state = 'visible' AND c.id IN (SELECT value FROM json_each(?1)) ORDER BY c.id`).bind(JSON.stringify(ids)).all<Row>();
+  return r.results;
+}
+
+/** A post as a card outside its thread (the Bot scans box, scans.ts): where it is, its title and
+ *  text, the vote arrows (app.js posts them; `mine` is the reader's own vote) and a way to its
+ *  discussion. Mentions stay as written: there is no thread here to resolve them against. */
+export function commentCard(c: Row, o: { where: Html | ""; mine: number; replies: number }): Html {
+  const l = severityLevel(c.severity);
+  const st = c.issue_state === "closed" ? "closed" : "open";
+  // An Issue's line as in its thread, without the controls that change its state.
+  const issue = html`<div class="cm-issue-line">${l
+    ? html`<a class="cm-sev-word cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${l.label} issue</a>`
+    : html`<span class="cm-sev-word">${KIND_LABEL.issue}</span>`}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}">${STATE_LABEL[st]}</span></div>`;
+  return html`<article class="scan-card" data-comment="${c.id}">
+      ${o.where && html`<div class="scan-card-where tex">${o.where}</div>`}
+      <h3 class="cm-post-title"><a class="cm-post-text tex" href="/comments/${c.id}">${c.title || "Comment"}</a></h3>
+      ${c.kind === "issue" ? issue : ""}
+      <div class="cm-body tex">${bodyHtml(c.body, { people: new Map() })}</div>
+      <div class="cm-actions">
+        <form class="cm-vote${o.mine > 0 ? " is-up" : o.mine < 0 ? " is-down" : ""}" method="post" action="/comments/${c.id}/vote">
+          <button class="cm-act cm-up" name="vote" value="1" aria-label="Upvote" aria-pressed="${o.mine > 0 ? "true" : "false"}">${ICON.up}</button>
+          <span class="cm-score" aria-label="Score">${c.score}</span>
+          <button class="cm-act cm-down" name="vote" value="-1" aria-label="Downvote" aria-pressed="${o.mine < 0 ? "true" : "false"}">${ICON.down}</button>
+        </form>
+        <a class="cm-act" href="/comments/${c.id}">${ICON.reply}<span>${o.replies ? `${o.replies} ${o.replies === 1 ? "reply" : "replies"}` : "Reply"}</span></a>
+        <time class="scan-card-date" datetime="${c.created_at}">${day(c.created_at)}</time>
+      </div>
+    </article>`;
+}
+
 /** After a redirect, errors only; success just shows the comment. */
 const PAGE_ERRORS: Record<string, string> = {
   origin: "Couldn’t post that. Try again.",
