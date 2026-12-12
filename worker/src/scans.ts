@@ -22,7 +22,7 @@
 // and hasn't read that copy. RUNS_DAILY a day per account. Who asked is kept (scans.requested_by)
 // for that limit and for maintainers; no page or API shows it, not even to the bot.
 //   GET  /<id>/scans              the box alone, for app.js to refresh during a run
-//   GET  /<id>/scans/comments?bot=<id>&kind=left|got   that bot's comments as cards, for the row to open in place
+//   GET  /<id>/scans/comments?bot=<id>&kind=left|got&ids=<ids>   that bot's comments as cards, for the row to open in place
 //
 // A bot's profile (/u/<bot>) shows the papers it scanned as the homepage shows the papers we have:
 // a tile per year, and a square per paper of one year (scannedCard, at the end of this file).
@@ -30,7 +30,7 @@
 import { avatar } from "./account";
 import { err, json, tokenActor } from "./agentapi";
 import { currentUser, isAuthFailure, publicUsers, requireUser, type User } from "./auth";
-import { commentCard, commentsById, findVersion, loadThread, readFields, targetVersions, type PaperVersion, type Thread } from "./comments";
+import { commentCard, commentsByIdQuery, findVersion, loadThread, readFields, targetVersions, type CommentRow, type PaperVersion, type Thread } from "./comments";
 import { canonicalId, getPaper, type Env } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
 import { card } from "./layout";
@@ -50,6 +50,7 @@ const POLL_SECONDS = 10; // what we tell a bot: how often to ask for its request
 const PROGRESS_MAX = 120;
 const URL_MAX = 300;
 const POSTED_MAX = 100; // comments one run may list
+const CARDS_MAX = 60; // comments one row opens
 const SKEW_MS = 5 * 60_000; // how far ahead of our clock a reported finished_at may be
 
 type State = "requested" | "running" | "done" | "failed";
@@ -268,7 +269,9 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     const n = (k: number) => `${k} ${k === 1 ? "comment" : "comments"}`;
     // Each count opens the comments in place (app.js); without it, it is a link to the first of them.
     const toggle = (href: string, text: string, opens = "left") => html`<a class="scan-toggle" href="${href}" role="button" aria-expanded="false" data-opens="${opens}">${text}</a>`;
-    const panel = (kind: string) => html`<div class="scan-comments" data-kind="${kind}" data-url="/${s.target}/scans/comments?bot=${c.bot.id}&amp;kind=${kind}" hidden></div>`;
+    // The panel names the comments it counts, so opening it doesn't work the box out again (cards()).
+    const panel = (kind: string, ids: number[]) =>
+      html`<div class="scan-comments" data-kind="${kind}" data-url="/${s.target}/scans/comments?bot=${c.bot.id}&amp;kind=${kind}&amp;ids=${ids.slice(0, CARDS_MAX).join(",")}" hidden></div>`;
     // A read of the copy we serve needs no words (the green tick says it), so its summary starts the line.
     const cap = c.read === "current";
     const here = c.own ? html`${toggle(`#${c.first ? `comment-${c.first}` : "comments"}`, `${cap ? "Left" : "left"} ${n(c.own)}`)}${chip}` : "";
@@ -292,8 +295,8 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
         ${c.run && html`<span class="scan-progress" role="status"><span class="scan-bar"><i></i></span>${c.run === "requested" ? "Waiting for the bot" : c.progress || "Running"}${c.liveReport && html` · <a href="${c.liveReport}" rel="noopener">Live report ↗</a>`}</span>`}
         ${c.failed && !said && html`<span class="scan-progress">Last run failed</span>`}
         ${said && html`<span class="scan-progress scan-refused" role="alert">${said}</span>`}
-        ${(c.own > 0 || there > 0) && panel("left")}
-        ${c.ids.got.length > 0 && panel("got")}
+        ${(c.own > 0 || there > 0) && panel("left", [...c.ids.own, ...c.ids.away])}
+        ${c.ids.got.length > 0 && panel("got", c.ids.got)}
       </li>`;
   };
 
@@ -315,7 +318,6 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
 // routes
 
 const PAGE_RE = /^\/(\d{4})\/(\d{1,6})\/scans(\/comments)?$/;
-const CARDS_MAX = 60; // comments one row opens
 const API_RE = /^\/api\/papers\/(\d{4})\/(\d{1,6})\/scans\/?$/;
 const REQUESTS = "/api/scans/requests";
 const SCANNED_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/scanned\/(\d{4})$/;
@@ -333,6 +335,7 @@ export async function handleScans(req: Request, env: Env, url: URL): Promise<Res
   const am = API_RE.exec(url.pathname);
   const m = am ?? PAGE_RE.exec(url.pathname)!;
   const id = canonicalId(Number(m[1]), Number(m[2]));
+  if (m[3]) return isGet ? cards(req, env, id, url) : new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
   const p = await getPaper(env, id);
   if (am) {
     if (!p) return err(404, "not_found", "No such paper.");
@@ -341,10 +344,6 @@ export async function handleScans(req: Request, env: Env, url: URL): Promise<Res
     const s = await loadScans(env, await loadThread(env, id), !p.withdrawn);
     return json({ paper: id, scans: s.bots.map((c) => botJson(origin, id, c)) }, 200, { "cache-control": "public, max-age=30", "access-control-allow-origin": "*" });
   }
-  if (m[3]) {
-    if (!isGet) return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
-    return p ? cards(req, env, id, url.searchParams.get("bot") ?? "", url.searchParams.get("kind") === "got") : new Response("No such paper.\n", { status: 404 });
-  }
   if (req.method === "POST") return ask(req, env, id, !!p && !p.withdrawn);
   if (!isGet) return new Response(null, { status: 405, headers: { allow: "GET, HEAD, POST" } });
   if (!p) return new Response("No such paper.\n", { status: 404 });
@@ -352,48 +351,57 @@ export async function handleScans(req: Request, env: Env, url: URL): Promise<Res
   return new Response(scansSection(s).toString(), { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", ...NO_STORE } });
 }
 
-/** GET /<id>/scans/comments?bot=<id>&kind=left|got: the comments a line of a bot's row counts, as
- *  cards (app.js opens them under the row). left: what its scan of this paper left, here then on
- *  other papers. got: what scans of other papers left here, each with the paper whose scan it was
- *  when a scan on record lists it. Never cached: it carries the reader's own votes. */
-async function cards(req: Request, env: Env, id: string, botId: string, got: boolean): Promise<Response> {
-  const t = await loadThread(env, id);
-  const c = (await loadScans(env, t)).bots.find((x) => x.bot.id === botId);
-  if (!c) return new Response("", { status: 404, headers: NO_STORE });
-  const hereRows = new Map(t.rows.map((r) => [r.id, r]));
-  const awayRows = got ? [] : await commentsById(env, c.ids.away.slice(0, CARDS_MAX));
-  // The scan behind each received comment: the bot's scan that lists it. Looked up only here, when
-  // a reader opens them (it reads through the bot's scans).
-  const gotIds = got ? c.ids.got.slice(0, CARDS_MAX) : [];
-  const sources = gotIds.length
-    ? await env.DB.prepare(
-        `SELECT j.value AS id, s.target FROM scans s, json_each(s.posted) j
-          WHERE s.bot_id = ?1 AND s.posted IS NOT NULL AND s.target <> ?3 AND j.value IN (SELECT value FROM json_each(?2))
-          ORDER BY COALESCE(s.finished_at, s.updated_at) DESC`,
-      )
-        .bind(c.bot.id, JSON.stringify(gotIds), id)
-        .all<{ id: number; target: string }>()
-    : { results: [] };
-  const sourceOf = new Map(sources.results.map((x) => [x.id, x.target])); // the earliest scan wins
-  const list: { row: (typeof awayRows)[number]; on?: string; from?: string | null }[] = got
-    ? gotIds.flatMap((x) => (hereRows.has(x) ? [{ row: hereRows.get(x)!, from: sourceOf.get(x) ?? null }] : []))
-    : [
-        ...c.ids.own.flatMap((x) => (hereRows.has(x) ? [{ row: hereRows.get(x)! }] : [])),
-        ...awayRows.filter((r) => r.user_id === c.bot.id).map((row) => ({ row, on: row.target })),
-      ].slice(0, CARDS_MAX);
-  const ids = JSON.stringify(list.map((x) => x.row.id));
-  const papers = JSON.stringify([...new Set(list.flatMap((x) => x.on ?? x.from ?? []))]);
+/** The ids a panel's URL carries ("12,15,18"); null when it carries none. */
+const idList = (s: string | null): number[] | null => (s && /^\d{1,12}(,\d{1,12})*$/.test(s) ? [...new Set(s.split(",").map(Number))] : null);
+
+/** GET /<id>/scans/comments?bot=<id>&kind=left|got&ids=<ids>: the comments a line of a bot's row
+ *  counts, as cards (app.js opens them under the row). left: what its scan of this paper left, here
+ *  then on other papers. got: what scans of other papers left here, each with the paper whose scan
+ *  it was when a scan on record lists it. The row names the comments (`ids`), so this is one trip
+ *  to the database (two more to know a signed-in reader); only that bot's visible comments among
+ *  them show. Never cached: it carries the reader's own votes. */
+async function cards(req: Request, env: Env, id: string, url: URL): Promise<Response> {
+  const botId = url.searchParams.get("bot") ?? "";
+  const got = url.searchParams.get("kind") === "got";
+  let ids = idList(url.searchParams.get("ids"));
+  if (!ids) {
+    // A page from before its rows named them (a cached copy): work them out as the box does.
+    const c = (await loadScans(env, await loadThread(env, id))).bots.find((x) => x.bot.id === botId);
+    if (!c) return new Response("", { status: 404, headers: NO_STORE });
+    ids = got ? c.ids.got : [...c.ids.own, ...c.ids.away];
+  }
+  const list = JSON.stringify(ids.slice(0, CARDS_MAX));
   const me = await currentUser(env, req);
-  const [titles, replies, votes] = await env.DB.batch([
-    env.DB.prepare("SELECT id, title FROM papers WHERE id IN (SELECT value FROM json_each(?1))").bind(papers),
-    env.DB.prepare("SELECT reply_to AS id, COUNT(*) AS n FROM comments WHERE state = 'visible' AND event IS NULL AND reply_to IN (SELECT value FROM json_each(?1)) GROUP BY reply_to").bind(ids),
-    env.DB.prepare("SELECT comment_id AS id, vote FROM comment_votes WHERE user_id = ?2 AND comment_id IN (SELECT value FROM json_each(?1))").bind(ids, me?.user.id ?? ""),
+  const [known, found, replies, votes, papers] = await env.DB.batch([
+    env.DB.prepare(`SELECT EXISTS (SELECT 1 FROM papers WHERE id = ?1) AS paper, EXISTS (SELECT 1 FROM users u WHERE u.id = ?2 AND ${APPROVED}) AS bot`).bind(id, botId),
+    commentsByIdQuery(env, list, botId),
+    env.DB.prepare("SELECT reply_to AS id, COUNT(*) AS n FROM comments WHERE state = 'visible' AND event IS NULL AND reply_to IN (SELECT value FROM json_each(?1)) GROUP BY reply_to").bind(list),
+    env.DB.prepare("SELECT comment_id AS id, vote FROM comment_votes WHERE user_id = ?2 AND comment_id IN (SELECT value FROM json_each(?1))").bind(list, me?.user.id ?? ""),
+    got
+      ? // The scan behind each received comment: the bot's scan that lists it (this reads through the bot's scans).
+        env.DB.prepare(
+          `SELECT j.value AS comment, s.target AS id, (SELECT title FROM papers WHERE id = s.target) AS title FROM scans s, json_each(s.posted) j
+            WHERE s.bot_id = ?1 AND s.posted IS NOT NULL AND s.target <> ?3 AND j.value IN (SELECT value FROM json_each(?2))
+            ORDER BY COALESCE(s.finished_at, s.updated_at) DESC`,
+        ).bind(botId, list, id)
+      : // The papers the comments are on.
+        env.DB.prepare("SELECT id, title FROM papers WHERE id IN (SELECT target FROM comments WHERE id IN (SELECT value FROM json_each(?1)))").bind(list),
   ]);
-  const title = new Map((titles.results as { id: string; title: string | null }[]).map((x) => [x.id, x.title]));
+  const ok = (known.results as { paper: number; bot: number }[])[0];
+  if (!ok?.paper) return new Response("No such paper.\n", { status: 404 });
+  if (!ok.bot) return new Response("", { status: 404, headers: NO_STORE });
+  const rows = found.results as CommentRow[];
+  const places = papers.results as { comment?: number; id: string; title: string | null }[];
+  const title = new Map(places.map((x) => [x.id, x.title]));
+  const sourceOf = new Map(places.map((x) => [x.comment, x.id])); // the earliest scan wins
   const reply = new Map((replies.results as { id: number; n: number }[]).map((x) => [x.id, x.n]));
   const mine = new Map((votes.results as { id: number; vote: number }[]).map((x) => [x.id, x.vote]));
+  const here = rows.filter((r) => r.target === id);
+  const shown: { row: CommentRow; on?: string; from?: string | null }[] = got
+    ? here.map((row) => ({ row, from: sourceOf.get(row.id) ?? null }))
+    : [...here.map((row) => ({ row })), ...rows.filter((r) => r.target !== id).map((row) => ({ row, on: row.target }))];
   const paper = (word: string, pid: string) => html`<span>${word}</span> <a class="scan-card-paper" href="/${pid}">${pid}</a>${title.get(pid) && html`<span class="scan-card-title">${title.get(pid)}</span>`}`;
-  const out = list.map((x) =>
+  const out = shown.map((x) =>
     commentCard(x.row, {
       where: x.on ? paper("On", x.on) : x.from ? paper("From the scan of", x.from) : x.from === null ? html`From the scan of another paper` : "",
       mine: mine.get(x.row.id) ?? 0,

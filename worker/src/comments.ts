@@ -861,11 +861,13 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
 
 export type CommentRow = Row;
 
-/** Visible comments by id, oldest first. */
-export async function commentsById(env: Env, ids: number[]): Promise<Row[]> {
-  if (!ids.length) return [];
-  const r = await env.DB.prepare(`${ROW_SQL} WHERE c.state = 'visible' AND c.id IN (SELECT value FROM json_each(?1)) ORDER BY c.id`).bind(JSON.stringify(ids)).all<Row>();
-  return r.results;
+/** One account's visible comments among `ids` (a JSON array), oldest first: a statement, for the
+ *  caller to send in a batch with its other reads (scans.ts). A merged account's count as its owner's. */
+export function commentsByIdQuery(env: Env, ids: string, userId: string): D1PreparedStatement {
+  return env.DB.prepare(
+    `${ROW_SQL} JOIN users a ON a.id = c.user_id
+      WHERE c.state = 'visible' AND COALESCE(a.merged_into, a.id) = ?2 AND c.id IN (SELECT value FROM json_each(?1)) ORDER BY c.id`,
+  ).bind(ids, userId);
 }
 
 /** A post as a card outside its thread (the Bot scans box, scans.ts): where it is, its title and

@@ -44,6 +44,8 @@ const got = (b: string) => {
   const inner = /<span class="scan-got">([\s\S]*?)<\/span>/.exec(b)?.[1] ?? "";
   return [...`>${inner}<`.matchAll(/>([^<>]*)</g)].map((m) => m[1]).join("").replace(/\s+/g, " ").trim();
 };
+/** What a row's count opens: its panel's URL, as app.js fetches it. */
+const panelUrl = (b: string, kind = "left") => new RegExp(`data-kind="${kind}" data-url="([^"]+)"`).exec(b)?.[1].replaceAll("&amp;", "&") ?? "";
 const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
 type Requests = { requests: { paper: string; version: { stamp: string; url: string }; requested_at: string }[]; poll_seconds: number };
 const asker = (t: TestWorker) => t.d1.rows<{ requested_by: string | null; state: string }>("SELECT requested_by, state FROM scans");
@@ -242,7 +244,8 @@ test("a bot that reports scans: what it left and what it received are two lines"
   const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { read: string; comments: number; comments_received: number; comments_elsewhere: unknown[] }[] };
   assert.deepEqual([pub.scans[0].read, pub.scans[0].comments, pub.scans[0].comments_received, pub.scans[0].comments_elsewhere], ["none", 0, 1, []]);
   // opened, the card says whose scan it came from
-  const card = await t.text(`/${ID}/scans/comments?bot=${bot.id}&kind=got`);
+  assert.equal(panelUrl(b, "got"), `/${ID}/scans/comments?bot=${bot.id}&kind=got&ids=${id}`);
+  const card = await t.text(panelUrl(b, "got"));
   assert.match(card, /<span>From the scan of<\/span> <a class="scan-card-paper" href="\/2025\/700">2025\/700<\/a><span class="scan-card-title">Paper 2025\/700<\/span>/);
   assert.match(card, />Later work<\/a>/);
   assert.equal((await t.text(`/${ID}/scans/comments?bot=${bot.id}`)).trim(), "", "nothing was left by a scan of this paper");
@@ -277,7 +280,7 @@ test("a run says which comments it left, and the row says where they went", asyn
   let b = await box(t);
   assert.equal(line(b), "Left 3 comments on 2023/100, 2023/200");
   assert.match(b, new RegExp(`<a class="scan-toggle" href="/comments/${a}" role="button" aria-expanded="false" data-opens="left">Left 3 comments</a> on <a href="/comments/${a}">2023/100</a>, <a href="/comments/${c}">2023/200</a>`));
-  assert.match(b, new RegExp(`<div class="scan-comments" data-kind="left" data-url="/${ID}/scans/comments\\?bot=${bot.id}&amp;kind=left" hidden></div>`));
+  assert.match(b, new RegExp(`<div class="scan-comments" data-kind="left" data-url="/${ID}/scans/comments\\?bot=${bot.id}&amp;kind=left&amp;ids=${a},${b2},${c}" hidden></div>`));
   assert.equal(got(b), "Received no comments from other papers yet");
   assert.doesNotMatch(b, /data-kind="got"/);
   const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { comments: number; comments_elsewhere: { on: string; comments: number; url: string }[] }[] };
@@ -322,7 +325,9 @@ test("a row's comments open as cards: where each is, its text, its score and the
   assert.equal((await t.form(`/comments/${away}/vote`, { vote: "1" }, me)).status, 303);
   await t.postJson(`/api/papers/2023/100/comments`, { body: "Agreed.", reply_to: away }, await t.token(me));
 
-  const url = `/${ID}/scans/comments?bot=${bot.id}`;
+  // the row names its comments, this page's own first
+  const url = panelUrl(await box(t));
+  assert.equal(url, `/${ID}/scans/comments?bot=${bot.id}&kind=left&ids=${here},${away}`);
   const r = await t.get(url, me);
   assert.equal(r.headers.get("cache-control"), "no-store");
   const cards = (await r.text()).split('<article class="scan-card"').slice(1);
@@ -343,7 +348,21 @@ test("a row's comments open as cards: where each is, its text, its score and the
   const anon = await t.text(url);
   assert.match(anon, /<form class="cm-vote" method="post"/);
   assert.doesNotMatch(anon, /aria-pressed="true"/);
+  // a page cached before its rows named them: the same cards
+  assert.equal(await t.text(`/${ID}/scans/comments?bot=${bot.id}`), anon);
   assert.equal((await t.get(`/${ID}/scans/comments?bot=bot-nobody`)).status, 404);
+  // only that bot's own comments show, whatever the URL names
+  const other = await t.bot("Other");
+  const theirs = ((await (await t.postJson(`/api/papers/${ID}/comments`, { title: "Not the bot's", body: "Mine." }, other)).json()) as { id: number }).id;
+  const named = await t.text(`/${ID}/scans/comments?bot=${bot.id}&kind=left&ids=${theirs},${away}`);
+  assert.equal(named.split('<article class="scan-card"').length - 1, 1);
+  assert.doesNotMatch(named, /Not the bot/);
+  // received: only what is on this page
+  assert.doesNotMatch(await t.text(`/${ID}/scans/comments?bot=${bot.id}&kind=got&ids=${here},${away}`), new RegExp(`data-comment="${away}"`));
+  // not a bot a maintainer approved, or not a paper
+  assert.equal((await t.get(`/${ID}/scans/comments?bot=${other.id}&ids=${theirs}`)).status, 404);
+  assert.equal((await t.get(`/${ID}/scans/comments?bot=bot-nobody&ids=${away}`)).status, 404);
+  assert.equal((await t.get(`/2025/999/scans/comments?bot=${bot.id}&ids=${away}`)).status, 404);
 });
 
 test("a request nobody picked up lapses, and a run that goes quiet has failed", async () => {
