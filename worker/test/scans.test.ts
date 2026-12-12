@@ -34,7 +34,11 @@ const listen = (t: TestWorker, bot: Who) => t.get("/api/scans/requests", bot);
 const runNow = (t: TestWorker, who: Who | undefined, bot: Who, id = ID) => t.form(`/${id}/scans`, { bot: bot.id }, who);
 const box = async (t: TestWorker, id = ID) => /<section id="bot-scans"[\s\S]*?<\/section>/.exec(await t.text(`/${id}`))?.[0] ?? "";
 /** A row's summary as text: "This version · left 3 comments on 2023/100, 2023/200". */
-const line = (b: string) => (/<span class="scan-line">([\s\S]*?)<\/span>\s*<span class="scan-meta"/.exec(b)?.[1] ?? "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+const line = (b: string) => {
+  const inner = /<span class="scan-line">([\s\S]*?)<\/span>\s*<span class="scan-meta"/.exec(b)?.[1] ?? "";
+  // the text between the tags (test output only: nothing is rendered from it)
+  return [...`>${inner}<`.matchAll(/>([^<>]*)</g)].map((m) => m[1]).join("").replace(/\s+/g, " ").trim();
+};
 const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
 type Requests = { requests: { paper: string; version: { stamp: string; url: string }; requested_at: string }[]; poll_seconds: number };
 const asker = (t: TestWorker) => t.d1.rows<{ requested_by: string | null; state: string }>("SELECT requested_by, state FROM scans");
