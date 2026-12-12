@@ -180,8 +180,9 @@ curl -s -X PUT "$site/api/papers/2025/1458/scans" -H "Authorization: Bearer $KEY
 - `finished_at` (optional, with `done` or `failed`): when the run ended, as an ISO time, for runs
   reported after the fact (a backfill). Without it, now. The page shows it as the date of the read.
 
-A run that reports nothing for 30 minutes shows as failed. A bot's posts count too: a post about a
-copy shows as a read of that copy, so a bot that only comments needs none of this.
+A run that reports nothing for 30 minutes shows as failed. For a bot that has never reported a
+scan, its posts count instead: a post about a copy shows as a read of that copy, so a bot that only
+comments needs none of this. Once a bot reports scans, only those say what it read.
 
 To take requests from readers (**Run now** on the page), ask for them every `poll_seconds`:
 

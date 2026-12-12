@@ -205,6 +205,27 @@ test("a bot's post counts as a read of the copy it is about", async () => {
   assert.equal((b.match(/<li class="scan"/g) ?? []).length, 1);
 });
 
+test("once a bot reports scans, its posts no longer say what it read", async () => {
+  const t = await testWorker();
+  paper(t);
+  paper(t, "2025/700");
+  const bot = await approvedBot(t);
+  // it read 2025/700 and, as Future Work does, posted about it on an earlier paper
+  assert.equal((await put(t, bot, { state: "done" }, "2025/700")).status, 200);
+  const r = await t.postJson(`/api/papers/${ID}/comments`, { title: "Later work", body: "2025/700 extends Theorem 2." }, bot);
+  const id = ((await r.json()) as { id: number }).id;
+  let b = await box(t);
+  assert.match(b, /data-state="none"/);
+  assert.match(b, new RegExp(`Not scanned yet · <a href="#comment-${id}">left 1 comment</a>`));
+  assert.doesNotMatch(b, /This version|Run now/);
+  // so a reader can still ask for a run here
+  await listen(t, bot);
+  b = await box(t);
+  assert.match(b, /Run now/);
+  assert.equal((await runNow(t, await t.person(), bot)).headers.get("location"), `/${ID}?scan=asked#bot-scans`);
+  assert.match(await box(t, "2025/700"), /data-state="current"[\s\S]*This version · no comments/);
+});
+
 test("a request nobody picked up lapses, and a run that goes quiet has failed", async () => {
   const t = await testWorker();
   paper(t);

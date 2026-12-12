@@ -6,8 +6,9 @@
 //   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?, finished_at?}
 //   GET  /api/scans/requests      an approved bot: the runs people asked it for (it polls this)
 //   GET  /api/papers/<id>/scans   anyone: the box as JSON
-// A bot from before scans, or one that only comments, still gets a row: a post of its counts as a
-// read of the copy the post is about.
+// A bot that has never reported a scan still gets a row: a post of its counts as a read of the
+// copy the post is about. Once a bot reports scans, only those say what it read: its posts may come
+// from runs on other papers (Future Work reads a paper and posts on the earlier papers it is about).
 //
 // Run now (POST /<id>/scans, bot=<id>): a signed-in person asks a bot for a run on the copy we
 // serve. It shows while the bot is listening (it asked for its requests in the last few minutes)
@@ -108,13 +109,14 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
   const [scanned, approved] = await env.DB.batch([
     env.DB.prepare(`SELECT ${COLS} FROM scans WHERE target = ?1`).bind(t.target),
     env.DB.prepare(
-      `SELECT u.id, (SELECT listening_at FROM scan_bots b WHERE b.bot_id = u.id) AS listening_at FROM users u
+      `SELECT u.id, (SELECT listening_at FROM scan_bots b WHERE b.bot_id = u.id) AS listening_at,
+              EXISTS (SELECT 1 FROM scans s WHERE s.bot_id = u.id AND s.state <> 'requested') AS reports FROM users u
         WHERE ${APPROVED} AND (u.id IN (SELECT value FROM json_each(?1)) OR u.id IN (SELECT bot_id FROM scans WHERE target = ?2)
               OR u.id IN (SELECT bot_id FROM scan_bots WHERE listening_at > ?3))`,
     ).bind(JSON.stringify([...posted.keys()]), t.target, new Date(now - LISTENING_MS).toISOString()),
   ]);
   const rows = scanned.results as Row[];
-  const bots = approved.results as { id: string; listening_at: string | null }[];
+  const bots = approved.results as { id: string; listening_at: string | null; reports: number }[];
   const missing = bots.map((b) => b.id).filter((id) => !t.people.has(id));
   const others = missing.length ? await publicUsers(env, missing) : new Map<string, User & { deleted: boolean }>();
   const cur = t.versions.current;
@@ -127,21 +129,23 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
     const onCur = cur ? mine.find((r) => r.version === cur) : undefined;
     const st = onCur ? live(onCur, now) : null;
     const p = posted.get(b.id);
+    // Its posts say what it read only if it reports no scans (see the top of the file).
+    const byPost = b.reports ? undefined : p;
     // The newest copy it finished reading, by its report or by a post about that copy (stamps sort as dates).
     const done = mine.filter((r) => r.state === "done").sort((x, y) => (x.version < y.version ? 1 : -1))[0];
-    const version = [done?.version, p?.version].filter((v): v is string => !!v).sort().pop() ?? null;
-    const read = version ? (version === cur ? "current" : "older") : p ? "older" : "none";
+    const version = [done?.version, byPost?.version].filter((v): v is string => !!v).sort().pop() ?? null;
+    const read = version ? (version === cur ? "current" : "older") : byPost ? "older" : "none";
     const byScan = done && done.version === version ? done : undefined;
     const run = st === "requested" || st === "running" ? st : null;
     const listening = !!b.listening_at && now - Date.parse(b.listening_at) < LISTENING_MS;
     const canRun = runnable && listening && !!cur && read !== "current" && !run;
-    if (read === "none" && !run && !canRun && st !== "failed") continue;
+    if (read === "none" && !run && !canRun && st !== "failed" && !p) continue;
     const since = byScan?.started_at;
     out.push({
       bot,
       read,
       version,
-      at: byScan ? byScan.finished_at : (p?.at ?? null),
+      at: byScan ? byScan.finished_at : (byPost?.at ?? null),
       run,
       failed: st === "failed",
       progress: run === "running" ? (onCur?.progress ?? null) : null,
@@ -202,7 +206,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
         ${ICON[mark]}
         <a class="scan-bot" href="/u/${c.bot.id}">${avatar(c.bot, "avatar-xs")}${c.bot.displayName}</a>
         <span class="scan-line">${c.read === "none"
-          ? c.run ? "Scanning this version" : "Not scanned yet"
+          ? html`${c.run ? "Scanning this version" : "Not scanned yet"}${c.posts > 0 && html` · ${left}`}`
           : html`${c.read === "current" ? "This version" : old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
         <span class="scan-meta">${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${c.at && c.report && " · "}${c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}</span>
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
