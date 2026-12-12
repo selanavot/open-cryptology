@@ -65,6 +65,10 @@ The cron does **not** fetch PDFs, and nothing fetches PDFs from eprint.iacr.org.
   upload of a copy we hold as an older version is refused; an accepted upload whose size differs
   from ePrint's known current size stays flagged, and the upload response says so (naming the
   program when the PDF's Producer shows a viewer or print-to-PDF re-save, e.g. PDFium or Skia).
+  The exception is an upload whose own creation date is later than the version that size belongs
+  to: ePrint has most likely posted a revision since the last harvest (2026/3265, uploaded an hour
+  after its revision), so it isn't flagged. The next harvest that reads OAI to the end flags it
+  after all if the paper's datestamp did not move (`RECHECK_SIZE` in `pipeline/harvest_remote.py`).
 
 ## Lessons and numbers
 

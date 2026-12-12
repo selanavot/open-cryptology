@@ -32,6 +32,7 @@ export async function publishUpload(
     sha: string;
     size: number;
     source: string; // R2 metadata: 'upload' | 'upload-api'
+    created?: string | null; // the PDF's own creation date (verify.ts authoredAt), for STALE_AFTER_UPLOAD
     also?: (p: Published) => D1PreparedStatement[];
   },
 ): Promise<Published | null> {
@@ -63,7 +64,7 @@ export async function publishUpload(
         env.DB.prepare(
           `UPDATE papers SET pdf_key = ?1, pdf_sha256 = ?2, pdf_size = ?3, pdf_source = 'upload',
              pdf_source_date = ?4, pdf_maybe_stale = ${STALE_AFTER_UPLOAD} WHERE id = ?5`,
-        ).bind(key, f.sha, f.size, at, f.paperId),
+        ).bind(key, f.sha, f.size, at, f.paperId, f.created ?? null),
         ...(f.also?.(p) ?? []),
       ]);
       await queueText(env, f.paperId); // its text, from the new PDF (textjob.ts)

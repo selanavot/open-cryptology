@@ -90,12 +90,28 @@ export interface Paper {
 
 /** ePrint's current PDF size, when we know it for the paper as it is now (else null). */
 export const eprintSize = (p: Paper): number | null =>
-  p.pdf_latest_size != null && p.pdf_latest_at != null && p.pdf_latest_at === p.updated ? p.pdf_latest_size : null;
+  p.pdf_latest_size != null && p.pdf_latest_at != null && p.pdf_latest_at === p.updated && !sizeSuperseded(p) ? p.pdf_latest_size : null;
+
+/** Our copy isn't flagged though its size differs from the one we hold for ePrint's PDF: an upload
+ *  written after the version that size belongs to (STALE_AFTER_UPLOAD). Until the next harvest we
+ *  don't know ePrint's current size. */
+const sizeSuperseded = (p: Paper): boolean =>
+  !!p.pdf_key && !p.pdf_maybe_stale && p.pdf_size != null && p.pdf_size !== p.pdf_latest_size;
 
 /** SQL for papers.pdf_maybe_stale after storing an upload of size ?3 as the default PDF: still
- *  outdated only if we know ePrint's current PDF and it has a different size. */
+ *  outdated only if we know ePrint's current PDF, it has a different size, and the upload wasn't
+ *  written after the version that size belongs to (?6: the PDF's own creation date, verify.ts
+ *  authoredAt, or NULL). A file written after it is most likely a revision ePrint posted since the
+ *  last harvest, and the size is the older PDF's (2026/3265, uploaded an hour after its revision).
+ *  The next harvest has ePrint's word and flags the paper if ePrint turns out unchanged
+ *  (pipeline/harvest_remote.py, RECHECK_SIZE). */
 export const STALE_AFTER_UPLOAD =
-  "CASE WHEN pdf_latest_size IS NOT NULL AND pdf_latest_at = updated AND pdf_latest_size != ?3 THEN 1 ELSE 0 END";
+  "CASE WHEN pdf_latest_size IS NOT NULL AND pdf_latest_at = updated AND pdf_latest_size != ?3 " +
+  "AND (?6 IS NULL OR ?6 <= pdf_latest_at) THEN 1 ELSE 0 END";
+
+/** The same test for an upload about to be stored: written after the version our size is of. */
+export const aheadOfHarvest = (p: Paper, created: string | null): boolean =>
+  created != null && eprintSize(p) != null && created > p.pdf_latest_at!;
 
 export interface Source {
   paper_id: string;
