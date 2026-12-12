@@ -216,14 +216,29 @@ test("once a bot reports scans, its posts no longer say what it read", async () 
   const id = ((await r.json()) as { id: number }).id;
   let b = await box(t);
   assert.match(b, /data-state="none"/);
-  assert.match(b, new RegExp(`Not scanned yet · <a href="#comment-${id}">left 1 comment</a>`));
-  assert.doesNotMatch(b, /This version|Run now/);
+  // the bot didn't leave it by reading this paper: it came from another paper's scan
+  assert.match(b, new RegExp(`Not scanned yet · <a href="#comment-${id}">1 comment</a> from other papers`));
+  assert.doesNotMatch(b, /This version|Run now|left 1 comment/);
+  // once that scan says the comment is its own, the row names the paper it came from
+  assert.equal((await put(t, bot, { state: "done", comments: [id] }, "2025/700")).status, 200);
+  b = await box(t);
+  assert.match(b, new RegExp(`Not scanned yet · <a href="#comment-${id}">1 comment</a> from <a href="/2025/700">2025/700</a>`));
+  // with a second comment here that no scan lists, the row doesn't claim it for that paper
+  const other = ((await (await t.postJson(`/api/papers/${ID}/comments`, { title: "More later work", body: "2025/701 too." }, bot)).json()) as { id: number }).id;
+  assert.match(await box(t), new RegExp(`<a href="#comment-${id}">2 comments</a> from <a href="/2025/700">2025/700</a> and others`));
+  await t.d1.exec(`UPDATE comments SET state = 'hidden' WHERE id = ${other}`);
+  const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { comments: number; comments_from_other_papers: { comments: number; from: string[] } | null }[] };
+  assert.deepEqual([pub.scans[0].comments, pub.scans[0].comments_from_other_papers], [1, { comments: 1, from: ["2025/700"] }]);
   // so a reader can still ask for a run here
   await listen(t, bot);
   b = await box(t);
   assert.match(b, /Run now/);
   assert.equal((await runNow(t, await t.person(), bot)).headers.get("location"), `/${ID}?scan=asked#bot-scans`);
-  assert.match(await box(t, "2025/700"), /data-state="current"[\s\S]*This version · no comments/);
+  assert.match(await box(t, "2025/700"), new RegExp(`data-state="current"[\\s\\S]*This version · left 1 comment on <a href="/comments/${id}">${ID}</a>`));
+  // a later report of that scan without the comment: the row here goes back to not naming it
+  await put(t, bot, { state: "done", comments: [] }, "2025/700");
+  assert.match(await box(t), /1 comment<\/a> from other papers/);
+  assert.equal(t.d1.rows("SELECT * FROM scan_comments").length, 0);
 });
 
 test("a run says which comments it left, and the row says where they went", async () => {
@@ -260,7 +275,8 @@ test("a run says which comments it left, and the row says where they went", asyn
   await put(t, bot, { state: "running" });
   await put(t, bot, { state: "running", comments: [c] });
   await put(t, bot, { state: "done" });
-  assert.match(await box(t), new RegExp(`1 more on <a href="/comments/${c}">2023/200</a>`));
+  // the comment on this page is no longer this run's own: it reads as one that came in
+  assert.match(await box(t), new RegExp(`This version · left 1 comment on <a href="/comments/${c}">2023/200</a> · <a href="#comment-${here}">1 comment</a> from other papers`));
   await put(t, bot, { state: "running" });
   await put(t, bot, { state: "done" });
   assert.doesNotMatch(await box(t), /more on/);
