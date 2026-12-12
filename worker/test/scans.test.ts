@@ -68,6 +68,7 @@ test("a bot reports a scan: progress while it runs, then the tick and its report
   b = await box(t);
   assert.match(b, /data-state="current"/);
   assert.equal(line(b), "Left no comments");
+  assert.equal(got(b), "Received no comments from other papers yet");
   assert.match(b, /role="img" aria-label="Scanned this version"><title>Scanned this version<\/title>/);
   assert.doesNotMatch(b, /This version/);
   assert.match(b, /<a href="https:\/\/bot\.example\/2025\/542" rel="noopener">Full report/, "the report link is kept from the earlier report");
@@ -215,6 +216,7 @@ test("a bot's post counts as a read of the copy it is about", async () => {
   const b = await box(t);
   assert.match(b, /data-state="current"/);
   assert.equal(line(b), "Left 1 comment");
+  assert.equal(got(b), "", "a bot that reports no scans has no second line");
   assert.match(b, new RegExp(`<a class="scan-toggle" href="#comment-${id}" role="button" aria-expanded="false" data-opens="left">Left 1 comment</a>`));
   assert.equal((b.match(/<li class="scan"/g) ?? []).length, 1);
 });
@@ -254,7 +256,7 @@ test("a bot that reports scans: what it left and what it received are two lines"
   // the paper that was read: one line, saying where its comment went
   b = await box(t, "2025/700");
   assert.equal(line(b), `Left 1 comment on ${ID}`);
-  assert.equal(got(b), "");
+  assert.equal(got(b), "Received no comments from other papers yet");
 });
 
 test("a run says which comments it left, and the row says where they went", async () => {
@@ -276,7 +278,8 @@ test("a run says which comments it left, and the row says where they went", asyn
   assert.equal(line(b), "Left 3 comments on 2023/100, 2023/200");
   assert.match(b, new RegExp(`<a class="scan-toggle" href="/comments/${a}" role="button" aria-expanded="false" data-opens="left">Left 3 comments</a> on <a href="/comments/${a}">2023/100</a>, <a href="/comments/${c}">2023/200</a>`));
   assert.match(b, new RegExp(`<div class="scan-comments" data-kind="left" data-url="/${ID}/scans/comments\\?bot=${bot.id}&amp;kind=left" hidden></div>`));
-  assert.equal(got(b), "");
+  assert.equal(got(b), "Received no comments from other papers yet");
+  assert.doesNotMatch(b, /data-kind="got"/);
   const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { comments: number; comments_elsewhere: { on: string; comments: number; url: string }[] }[] };
   assert.deepEqual(pub.scans[0].comments_elsewhere, [
     { on: "2023/100", comments: 2, url: `https://opencryptology.test/comments/${a}` },
