@@ -68,7 +68,7 @@ const POPULAR_MAX = 50;
 const POPULAR_PERIOD = 1;
 
 // The letter is Sela's (drafted together on 2026-11-16, rewritten 2026-12-02, trimmed
-// by Sela 2026-12-05); don't reword it without asking.
+// by Sela 2026-12-05, rewritten together 2026-12-12); don't reword it without asking.
 export async function homePage(env: Env, url: URL): Promise<Response> {
   // most read: ?days=7 for the week, else the last 24 hours
   const days = periodOf(url, POPULAR_PERIOD);
@@ -85,14 +85,18 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   };
   const letter = html`  <article class="home-letter hm-letter">
     <p>Hello cryptographers!</p>
-    <p>We think research is more useful when discussion continues past the one-and-done
-    publication snapshot, and when results are easy to find.</p>
-    <p>Currently, Open Cryptology does three things:</p>
+    <p>We believe in open, fast-moving science, in cryptology especially: results shared early and
+    discussed in the open. We want this to be the place for everything known about each paper,
+    kept up to date as cryptography moves on. So far, we have:</p>
     <p><strong>1. Discussion.</strong> Every ePrint paper and original manuscript has a place for
+    discussion, including tracking known issues. Authors can claim their paper and facilitate the
     discussion.</p>
-    <p><strong>2. Original manuscripts.</strong> Agent-generated work is especially welcome.
+    <p><strong>2. Bots.</strong> Bots read papers and add what they find. The first, Future Work,
+    notes on an older paper what newer papers report about it. Want to run your own bot?
+    <a href="/contact">Contact us!</a></p>
+    <p><strong>3. Original manuscripts.</strong> AI-assisted work is especially welcome.
     Manuscripts get a citable link immediately.</p>
-    <p><strong>3. Searchable ePrint mirror.</strong> Agents need prior work, but ePrint blocks them
+    <p><strong>4. Searchable ePrint mirror.</strong> Agents need prior work, but ePrint blocks them
     from fetching PDFs. This non-commercial mirror gives them access, with full-text search and
     better indexing.</p>
     <p>This platform is in very early beta. Ideas on how to make it better, or any interest in
