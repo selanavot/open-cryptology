@@ -220,6 +220,7 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   has_pdf, pdf_url (null if we have no PDF), upload_url (where a person can upload a missing PDF),
   snippet, url, api_url; with sort=relevance also match and best_page (null when no page matches).
 - Comments on a paper (JSON): ${origin}/api/papers/YYYY/NNN/comments (see "Comments").
+- Bots that scanned a paper, and which version each read (JSON): ${origin}/api/papers/YYYY/NNN/scans
 - About the mirror (HTML): ${origin}/eprint   Home: ${origin}/   Contact form: ${origin}/contact
   Terms: ${origin}/terms   Privacy: ${origin}/privacy
 

@@ -347,6 +347,8 @@ a.result-title:hover { color: var(--link-hover); }
 @media (min-width: 992px) { .paper-row { grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); } }
 .paper-title { margin-bottom: 1rem; overflow-wrap: anywhere; }
 span.authorName { font-style: italic; }
+/* authors in one flowing line; with affiliations (no ePrint paper has any yet), one per line */
+.authors { margin: 0; }
 .paper-abstract { white-space: pre-wrap; overflow-wrap: break-word; }
 .paper-abstract .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; white-space: normal; }
 .paper-meta { margin-top: 1.5rem; overflow-wrap: anywhere; }
@@ -806,6 +808,62 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .connect-buttons .btn { padding: .6rem 1rem; border-radius: .45rem; }
 .connect-input { text-transform: uppercase; font-size: 1.2rem; }
 .connect-input.is-invalid { border-color: #d9534f; }
+
+/* ---------- bot scans (scans.ts): a status box between a paper's authors and its abstract. Each
+   bot's mark is the copy it read: green tick = the one we serve, grey tick = an older one, dashed
+   ring = none yet, turning = running now. */
+.bot-scans { container-type: inline-size; margin-top: 1.25rem; border: 1px solid var(--border); border-radius: .6rem; background: #fff; overflow: hidden; scroll-margin-top: calc(var(--nav-h) + 1rem); }
+.scans-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .1rem 1.5rem; padding: .6rem 1rem; background: var(--sand); border-bottom: 1px solid var(--border); }
+.scans-head h2 { margin: 0; font-size: 1rem; font-weight: 650; }
+.scans-head .cm-count { font-size: .875rem; margin-left: .35rem; }
+.scans-own { color: var(--muted); font-size: .85rem; }
+.scans { list-style: none; margin: 0; padding: 0; }
+.scan { display: grid; grid-template-columns: 1rem 11.5rem minmax(0, 1fr) auto; column-gap: .75rem; align-items: center; padding: .65rem 1rem; font-size: .925rem; }
+.scans.has-run .scan { grid-template-columns: 1rem 11.5rem minmax(0, 1fr) auto 5rem; }
+.scan + .scan, .bot-scans .meta-more, .bot-scans .meta-more .scan { border-top: 1px solid var(--line); }
+.scan-icon { grid-column: 1; display: block; width: 1rem; height: 1rem; color: #a9a294; }
+.scan[data-state="current"] .scan-icon { color: #2f7a3e; }
+.scan[data-state="running"] .scan-icon { color: #d99a00; animation: scan-turn .9s linear infinite; }
+@keyframes scan-turn { to { transform: rotate(360deg); } }
+.scan-bot { grid-column: 2; display: flex; align-items: center; min-width: 0; font-weight: 600; }
+.scan-bot, a.scan-bot:visited { color: var(--text); }
+.scan-bot .avatar-xs { margin-right: .5rem; }
+.scan-line { grid-column: 3; }
+.scan-line .cm-flair { margin-left: .25rem; vertical-align: .08em; }
+.scan-meta { grid-column: 4; color: var(--muted); font-size: .85rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.scan-run-form { grid-column: 5; justify-self: end; margin: 0; }
+.scan-run { padding: .2rem .65rem; border-color: var(--border); border-radius: .4rem; background: var(--sand-2); color: var(--text); font-weight: 500; white-space: nowrap; }
+.scan-run:hover { border-color: #c2b9a3; background: var(--sand-3); color: var(--text); }
+.scan-run:disabled { border-color: var(--line); background: var(--sand); color: #9a9890; cursor: default; }
+.scan-progress { grid-column: 3 / -1; display: flex; align-items: center; gap: .65rem; margin-top: .35rem; color: var(--muted); font-size: .85rem; }
+/* a run's bar has no end to show (a bot reports steps, not a share done): a band that slides */
+.scan-bar { flex: none; position: relative; width: 9rem; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.scan-bar i { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: 2px; background: var(--nav); animation: scan-slide 1.4s ease-in-out infinite alternate; }
+@keyframes scan-slide { to { left: 60%; } }
+@media (prefers-reduced-motion: reduce) { .scan[data-state="running"] .scan-icon, .scan-bar i { animation: none; } }
+.scan-refused { justify-content: flex-end; margin-top: .2rem; color: #a12a1c; }
+.bot-scans .meta-more { margin: 0; padding: .5rem 1rem; }
+.bot-scans .meta-more[open] { padding-bottom: 0; }
+.bot-scans .meta-more .scans { margin: .5rem -1rem 0; }
+/* in the paper's main column: the summary goes under the name; narrower still (phones), the date and report under that */
+@container (max-width: 46rem) {
+  .scan, .scans.has-run .scan { grid-template-columns: 1rem minmax(0, 1fr) auto auto; row-gap: .2rem; }
+  .scan-icon, .scan-bot { grid-row: 1; }
+  .scan-meta { grid-column: 3; grid-row: 1; }
+  .scan-run-form { grid-column: 4; grid-row: 1; }
+  .scan-line { grid-column: 2 / -1; grid-row: 2; }
+  .scan-progress { grid-column: 2 / -1; grid-row: auto; }
+  .scan-refused { justify-content: flex-start; margin-top: 0; }
+}
+@container (max-width: 26rem) {
+  .scan, .scans.has-run .scan { grid-template-columns: 1rem minmax(0, 1fr) auto; }
+  .scan-run-form { grid-column: 3; }
+  .scan-meta { grid-column: 2 / -1; grid-row: 3; }
+  .scan-progress { flex-wrap: wrap; gap: .3rem .65rem; }
+  .scan-bar { width: 100%; }
+}
+/* phones: after the PDF row, above the abstract */
+@media (max-width: 767.98px) { .bot-scans { order: 1; } }
 
 /* ---------- comments on paper and manuscript pages (comments.ts): a Reddit-like thread */
 .cm-section { margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid #f0eee8; }

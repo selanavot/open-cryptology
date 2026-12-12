@@ -518,6 +518,40 @@
     return Math.floor(d / 365) + "y ago";
   }
 
+  // Bot scans on a paper's page (scans.ts): while a bot is running, fetch the box again every few
+  // seconds so its progress and its result show without a reload. When the run ends the page is
+  // loaded again for the bot's new comments, unless that would lose something being typed.
+  function setupScans() {
+    var sec = document.getElementById("bot-scans");
+    if (!sec || !window.fetch || !sec.replaceWith) return;
+    var url = sec.getAttribute("data-url");
+    var until = Date.now() + 30 * 60000;
+    var timer = null;
+    function plan() {
+      if (timer || document.hidden || Date.now() > until || !sec.querySelector('.scan[data-state="running"]')) return;
+      timer = setTimeout(refresh, 4000);
+    }
+    function refresh() {
+      fetch(url, { credentials: "same-origin", cache: "no-store" })
+        .then(function (r) { return r.ok ? r.text() : ""; })
+        .then(function (text) {
+          var box = document.createElement("div");
+          box.innerHTML = text;
+          var next = box.firstElementChild;
+          if (!next || next.id !== "bot-scans") return;
+          sec.replaceWith(next);
+          sec = next;
+          if (sec.querySelector('.scan[data-state="running"]')) return;
+          var typing = Array.prototype.some.call(document.querySelectorAll("textarea, input[type=text]"), function (el) { return !!el.value; });
+          if (!typing) location.reload(); // a page with a run in progress is never cached, so this is fresh
+        })
+        .catch(function () {})
+        .then(function () { timer = null; plan(); });
+    }
+    document.addEventListener("visibilitychange", plan);
+    plan();
+  }
+
   function setupComments() {
     var sec = document.getElementById("comments");
     if (!sec) return;
@@ -1022,6 +1056,7 @@
   }
 
   setupComments();
+  setupScans();
   renderTex();
   setupAccountLink();
   setupLoginDialog();

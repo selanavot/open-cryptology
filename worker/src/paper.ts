@@ -14,6 +14,7 @@ import { day, json } from "./pages";
 import { ogImage, paperHead, siteOrigin } from "./seo";
 import { commentsSection, loadThread, threadHasTex } from "./comments";
 import { authorHref, claimCard, linkedPositions } from "./authors";
+import { loadScans, scansSection } from "./scans";
 import { textAllowed, textDoc, textJson } from "./fulltext";
 
 export const MAX_UPLOAD = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB
@@ -42,9 +43,11 @@ export async function paperPage(
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
   const [versions, doc] = await Promise.all([getVersions(env, id), pdfHref && textAllowed(p) ? textDoc(env, id) : null]);
   const [thread, reads] = await Promise.all([loadThread(env, id), paperReads(env, id)]);
-  const linked = await linkedPositions(env, id);
+  const [linked, scans] = await Promise.all([linkedPositions(env, id), loadScans(env, thread, !withdrawn)]);
   const title = p.title || `Withdrawn paper ${id}`;
 
+  const authorLink = (a: string, i: number): Html =>
+    html`<span class="authorName">${linked.has(i) ? html`<a href="${authorHref(id, i, linked)}">${a}</a>` : html`<a href="${authorHref(id, i, linked)}" rel="nofollow">${a}</a>`}</span>`;
   const body = html`<div class="paper-row">
   <div class="paper-main">
     <h4>Paper ${id}</h4>
@@ -53,9 +56,12 @@ export async function paperPage(
       ${pdfHref ? "The last version we have is kept for reference." : ""}
     </div>`}
     <h3 class="paper-title tex"><a href="${pdfHref ?? orig}">${title}</a></h3>
-    ${authors.map((a, i) => html`<div class="author"><span class="authorName">${linked.has(i) ? html`<a href="${authorHref(id, i, linked)}">${a}</a>` : html`<a href="${authorHref(id, i, linked)}" rel="nofollow">${a}</a>`}</span>${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)}
+    ${affs.some(Boolean)
+      ? authors.map((a, i) => html`<div class="author">${authorLink(a, i)}${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)
+      : html`<p class="authors">${authors.map((a, i) => html`${i ? ", " : ""}${authorLink(a, i)}`)}</p>`}
     ${pdfHref && !outdated ? uploadNotice(url.searchParams.get("upload")) : ""}
     ${(!pdfHref || outdated) && uploadForm(env, p, orig, uploadNotice(url.searchParams.get("upload")))}
+    ${scansSection(scans, url)}
     <h5 class="mt-3">Abstract</h5>
     <p class="paper-abstract tex">${p.abstract || "No abstract available."}</p>
   </div>
@@ -94,7 +100,7 @@ ${commentsSection(thread, url)}`;
     ogImage: ogImage(origin),
     head: paperHead(p, title, pdfHref && `${origin}${pdfHref}`),
     // Pages that can still change through an upload must not be served stale from a browser cache.
-    cache: url.searchParams.has("upload") || url.searchParams.has("comment") ? "no-store" : pdfHref && !p.pdf_maybe_stale ? "public, max-age=600" : "no-cache",
+    cache: url.searchParams.has("upload") || url.searchParams.has("comment") || url.searchParams.has("scan") || scans.bots.some((b) => b.run) ? "no-store" : pdfHref && !p.pdf_maybe_stale ? "public, max-age=600" : "no-cache",
     headers: lic.url ? { link: `<${lic.url}>; rel="license"` } : undefined,
   });
 }

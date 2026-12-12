@@ -1,0 +1,470 @@
+// Bot scans: which approved bots read a paper, which copy of it, and what they left there. On the
+// paper's page it is a status box between the authors and the abstract, one row per bot: a green
+// tick if it read the copy we serve, a grey one for an older copy, a dashed ring for none yet.
+//
+// A scan is the bot's own report (docs/ACCOUNTS.md, "Report scans and take run requests"):
+//   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?, finished_at?, comments?}
+//   GET  /api/scans/requests      an approved bot: the runs people asked it for (it polls this)
+//   GET  /api/papers/<id>/scans   anyone: the box as JSON
+// A bot that has never reported a scan still gets a row: a post of its counts as a read of the
+// copy the post is about. Once a bot reports scans, only those say what it read: its posts may come
+// from runs on other papers (Future Work reads a paper and posts on the earlier papers it is about).
+// A scan may list the comments its run left ("comments"): the row then says where they went
+// ("left 1 comment on 2023/929"), since they are often not on the paper that was read.
+//
+// Run now (POST /<id>/scans, bot=<id>): a signed-in person asks a bot for a run on the copy we
+// serve. It shows while the bot is listening (it asked for its requests in the last few minutes)
+// and hasn't read that copy. RUNS_DAILY a day per account. Who asked is kept (scans.requested_by)
+// for that limit and for maintainers; no page or API shows it, not even to the bot.
+//   GET  /<id>/scans              the box alone, for app.js to refresh during a run
+import { avatar } from "./account";
+import { err, json, tokenActor } from "./agentapi";
+import { isAuthFailure, publicUsers, requireUser, type User } from "./auth";
+import { findVersion, loadThread, readFields, targetVersions, type PaperVersion, type Thread } from "./comments";
+import { canonicalId, getPaper, type Env } from "./db";
+import { html, raw, safeUrl, type Html } from "./html";
+import { day } from "./pages";
+import { siteOrigin } from "./seo";
+import { SEVERITY } from "./severity";
+
+/** Runs one account may ask for in 24 hours, over all papers and bots (as comments.ts counts DAILY). */
+export const RUNS_DAILY = 10;
+/** And everyone together: a run costs the bot's operator money. */
+const RUNS_DAILY_ALL = 200;
+const LISTENING_MS = 5 * 60_000; // a bot takes requests while it asked for them this recently
+const PICKUP_MS = 10 * 60_000; // a request the bot hasn't started by then lapses: Run now comes back
+const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts as failed
+const POLL_SECONDS = 10; // what we tell a bot: how often to ask for its requests
+const PROGRESS_MAX = 120;
+const URL_MAX = 300;
+const POSTED_MAX = 100; // comments one run may list
+const NEW_MS = 86400_000; // "(2 new)" beside a bot's comments: for this long after the run that left them
+const SKEW_MS = 5 * 60_000; // how far ahead of our clock a reported finished_at may be
+
+type State = "requested" | "running" | "done" | "failed";
+interface Row {
+  bot_id: string;
+  target: string;
+  version: string;
+  state: State;
+  progress: string | null;
+  report_url: string | null;
+  posted: string | null; // JSON array of comments.id
+  requested_at: string | null;
+  started_at: string | null;
+  updated_at: string;
+  finished_at: string | null;
+}
+/** Every column but requested_by, which no query here reads back. */
+const COLS = "bot_id, target, version, state, progress, report_url, posted, requested_at, started_at, updated_at, finished_at";
+const postedIds = (r: Row | undefined): number[] => {
+  try {
+    const a: unknown = JSON.parse(r?.posted ?? "[]");
+    return Array.isArray(a) ? a.filter((x): x is number => Number.isInteger(x)) : [];
+  } catch {
+    return [];
+  }
+};
+const APPROVED = "u.bot_bio IS NOT NULL AND u.bot_approved_at IS NOT NULL AND u.deleted_at IS NULL AND u.suspended_at IS NULL";
+
+/** What a row means now: a request the bot never started is as if nobody asked (null), and a run
+ *  that went quiet has failed. */
+function live(r: Row, now: number): State | null {
+  if (r.state === "requested") return now - Date.parse(r.requested_at ?? r.updated_at) > PICKUP_MS ? null : "requested";
+  if (r.state === "running") return now - Date.parse(r.updated_at) > QUIET_MS ? "failed" : "running";
+  return r.state;
+}
+
+/** One bot's row in the box. */
+export interface BotScan {
+  bot: User;
+  read: "current" | "older" | "none"; // the newest copy it finished reading: the one we serve, an older one, none
+  version: string | null; // that copy's stamp, if known
+  at: string | null; // when it finished reading it
+  run: "requested" | "running" | null; // a run on the copy we serve, right now
+  failed: boolean; // its last run on that copy failed
+  progress: string | null;
+  report: string | null; // the bot's page about the read
+  liveReport: string | null; // and about the run in progress
+  posts: number; // its top-level posts here
+  fresh: number; // of those, since its last run began
+  first: number | null; // the first of them (comments.id)
+  open: string | null; // its worst open Issue's severity
+  elsewhere: { target: string; n: number; first: number }[]; // what the read's run left on other pages
+  canRun: boolean; // Run now shows
+}
+export interface Scans {
+  target: string;
+  versions: PaperVersion[];
+  bots: BotScan[];
+}
+
+const rank = (sev: string | null): number => {
+  const i = SEVERITY.findIndex((l) => l.key === sev);
+  return i < 0 ? SEVERITY.length : i;
+};
+
+/** The box for a paper: every approved bot that scanned it, posted on it, or is listening.
+ *  `runnable` is false where a run makes no sense (a withdrawn paper). */
+export async function loadScans(env: Env, t: Thread, runnable = true): Promise<Scans> {
+  const now = Date.now();
+  const posted = new Map<string, { version: string | null; at: string; dates: string[]; first: number; open: string | null }>();
+  for (const r of t.rows) {
+    const u = t.people.get(r.user_id);
+    if (!u || u.deleted || u.botBio === null || r.reply_to !== null || r.state !== "visible") continue;
+    const p = posted.get(u.id) ?? { version: null, at: r.created_at, dates: [], first: r.id, open: null };
+    p.dates.push(r.created_at);
+    if (r.created_at > p.at) p.at = r.created_at;
+    if (r.version && (!p.version || r.version > p.version)) p.version = r.version;
+    if (r.kind === "issue" && r.issue_state !== "closed" && rank(r.severity) < rank(p.open)) p.open = r.severity;
+    posted.set(u.id, p);
+  }
+  const [scanned, approved] = await env.DB.batch([
+    env.DB.prepare(`SELECT ${COLS} FROM scans WHERE target = ?1`).bind(t.target),
+    env.DB.prepare(
+      `SELECT u.id, (SELECT listening_at FROM scan_bots b WHERE b.bot_id = u.id) AS listening_at,
+              EXISTS (SELECT 1 FROM scans s WHERE s.bot_id = u.id AND s.state <> 'requested') AS reports FROM users u
+        WHERE ${APPROVED} AND (u.id IN (SELECT value FROM json_each(?1)) OR u.id IN (SELECT bot_id FROM scans WHERE target = ?2)
+              OR u.id IN (SELECT bot_id FROM scan_bots WHERE listening_at > ?3))`,
+    ).bind(JSON.stringify([...posted.keys()]), t.target, new Date(now - LISTENING_MS).toISOString()),
+  ]);
+  const rows = scanned.results as Row[];
+  const bots = approved.results as { id: string; listening_at: string | null; reports: number }[];
+  const missing = bots.map((b) => b.id).filter((id) => !t.people.has(id));
+  const others = missing.length ? await publicUsers(env, missing) : new Map<string, User & { deleted: boolean }>();
+  const cur = t.versions.current;
+
+  const out: BotScan[] = [];
+  const left = new Map<BotScan, number[]>(); // the comments each shown read's run listed
+  for (const b of bots) {
+    const bot = t.people.get(b.id) ?? others.get(b.id);
+    if (!bot || bot.deleted) continue;
+    const mine = rows.filter((r) => r.bot_id === b.id);
+    const onCur = cur ? mine.find((r) => r.version === cur) : undefined;
+    const st = onCur ? live(onCur, now) : null;
+    const p = posted.get(b.id);
+    // Its posts say what it read only if it reports no scans (see the top of the file).
+    const byPost = b.reports ? undefined : p;
+    // The newest copy it finished reading, by its report or by a post about that copy (stamps sort as dates).
+    const done = mine.filter((r) => r.state === "done").sort((x, y) => (x.version < y.version ? 1 : -1))[0];
+    const version = [done?.version, byPost?.version].filter((v): v is string => !!v).sort().pop() ?? null;
+    const read = version ? (version === cur ? "current" : "older") : byPost ? "older" : "none";
+    const byScan = done && done.version === version ? done : undefined;
+    const run = st === "requested" || st === "running" ? st : null;
+    const listening = !!b.listening_at && now - Date.parse(b.listening_at) < LISTENING_MS;
+    const canRun = runnable && listening && !!cur && read !== "current" && !run;
+    if (read === "none" && !run && !canRun && st !== "failed" && !p) continue;
+    const since = byScan?.started_at;
+    const row: BotScan = {
+      bot,
+      read,
+      version,
+      at: byScan ? byScan.finished_at : (byPost?.at ?? null),
+      run,
+      failed: st === "failed",
+      progress: run === "running" ? (onCur?.progress ?? null) : null,
+      report: safeUrl(byScan?.report_url),
+      liveReport: run ? safeUrl(onCur?.report_url) : null,
+      posts: p?.dates.length ?? 0,
+      fresh: p && since && byScan.finished_at && now - Date.parse(byScan.finished_at) < NEW_MS ? p.dates.filter((d) => d >= since).length : 0,
+      first: p?.first ?? null,
+      open: p?.open ?? null,
+      elsewhere: [],
+      canRun,
+    };
+    out.push(row);
+    left.set(row, postedIds(byScan));
+  }
+  // Where those comments are: the ones on other pages show as "left 1 comment on 2023/929".
+  const ids = [...new Set([...left.values()].flat())];
+  if (ids.length) {
+    const found = await env.DB.prepare("SELECT id, target, user_id FROM comments WHERE state = 'visible' AND id IN (SELECT value FROM json_each(?1)) ORDER BY id")
+      .bind(JSON.stringify(ids))
+      .all<{ id: number; target: string; user_id: string }>();
+    const where = new Map(found.results.map((x) => [x.id, x]));
+    for (const [row, mine] of left) {
+      const by = new Map<string, { target: string; n: number; first: number }>();
+      for (const id of [...mine].sort((a, b) => a - b)) {
+        const c = where.get(id);
+        if (!c || c.user_id !== row.bot.id || c.target === t.target) continue;
+        const e = by.get(c.target) ?? { target: c.target, n: 0, first: id };
+        e.n++;
+        by.set(c.target, e);
+      }
+      row.elsewhere = [...by.values()];
+    }
+  }
+  const order = ["current", "older", "none"];
+  out.sort((a, b) => rank(a.open) - rank(b.open) || b.posts - a.posts || order.indexOf(a.read) - order.indexOf(b.read) || (a.bot.displayName < b.bot.displayName ? -1 : 1));
+  return { target: t.target, versions: t.versions.list, bots: out };
+}
+
+// ---------------------------------------------------------------------------------------------
+// the box
+
+/** The log-in pop-up a signed-out visitor gets from Run now: its heading and the line under it. */
+const RUN_LOGIN = "Log in to run a bot (FREE!)";
+const RUN_NOTE = "Your name stays private. The results are public.";
+/** Why a run wasn't started (?scan=<code>&bot=<id> on the page after Run now), under that bot's row. */
+const NOTES: Record<string, string> = {
+  limit: `That’s ${RUNS_DAILY} runs in 24 hours. Try again tomorrow.`,
+  busy: "The bots are at their limit for today. Try again tomorrow.",
+  bot_off: "This bot isn’t taking requests right now.",
+  suspended: "Your account is suspended.",
+  origin: "Cross-site requests aren’t accepted.",
+};
+
+const svg = (inner: Html): Html => html`<svg class="scan-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${inner}</svg>`;
+const TICK = "M4.6 8.3l2.2 2.2 4.6-4.8";
+const ICON: Record<BotScan["read"] | "running", Html> = {
+  current: svg(html`<circle cx="8" cy="8" r="8" fill="currentColor"/><path d="${TICK}" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`),
+  older: svg(html`<circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="${TICK}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`),
+  none: svg(html`<circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.9 2.2"/>`),
+  running: svg(html`<circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".25"/><path d="M8 1.25a6.75 6.75 0 0 1 6.75 6.75" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>`),
+};
+
+/** The box on a paper's page; "" when no bot has anything to show. `url` is the page's: after Run
+ *  now it says why a run wasn't started. */
+export function scansSection(s: Scans, url?: URL): Html | "" {
+  if (!s.bots.length) return "";
+  const note = NOTES[url?.searchParams.get("scan") ?? ""];
+  const noteBot = url?.searchParams.get("bot");
+
+  const row = (c: BotScan): Html => {
+    const sev = SEVERITY.find((l) => l.key === c.open);
+    const old = c.read === "older" ? s.versions.find((v) => v.key === c.version) : undefined;
+    const said = note && noteBot === c.bot.id ? note : "";
+    const here = c.posts
+      ? html`<a href="#${c.first ? `comment-${c.first}` : "comments"}">left ${c.posts} ${c.posts === 1 ? "comment" : "comments"}</a>${c.fresh > 0 && c.fresh < c.posts ? ` (${c.fresh} new)` : ""}${sev && html` <a class="cm-flair cm-flair-issue cm-sev cm-sev-${sev.key}" href="/severity#${sev.key}" title="${sev.label}: ${sev.short}">${sev.label} issue</a>`}`
+      : "";
+    // What the run left on other pages: "left 1 comment on 2023/929", or after this page's own, "1 more on 2023/929".
+    const there = c.elsewhere.reduce((n, e) => n + e.n, 0);
+    const pages = html`${c.elsewhere.slice(0, 3).map((e, i) => html`${i ? ", " : ""}<a href="/comments/${e.first}">${e.target}</a>`)}${c.elsewhere.length > 3 ? ` and ${c.elsewhere.length - 3} more` : ""}`;
+    const away = there ? html`${here ? `${there} more on ` : `left ${there} ${there === 1 ? "comment" : "comments"} on `}${pages}` : "";
+    const left = here && away ? html`${here} · ${away}` : here || away || "no comments";
+    const mark = c.run ? "running" : c.read;
+    return html`<li class="scan" data-state="${mark}">
+        ${ICON[mark]}
+        <a class="scan-bot" href="/u/${c.bot.id}">${avatar(c.bot, "avatar-xs")}${c.bot.displayName}</a>
+        <span class="scan-line">${c.read === "none"
+          ? html`${c.run ? "Scanning this version" : "Not scanned yet"}${c.posts > 0 && html` · ${left}`}`
+          : html`${c.read === "current" ? "This version" : old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
+        <span class="scan-meta">${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${c.at && c.report && " · "}${c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}</span>
+        ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
+        ${c.run && html`<span class="scan-progress" role="status"><span class="scan-bar"><i></i></span>${c.run === "requested" ? "Waiting for the bot" : c.progress || "Running"}${c.liveReport && html` · <a href="${c.liveReport}" rel="noopener">Live report ↗</a>`}</span>`}
+        ${c.failed && !said && html`<span class="scan-progress">Last run failed</span>`}
+        ${said && html`<span class="scan-progress scan-refused" role="alert">${said}</span>`}
+      </li>`;
+  };
+
+  // With many bots, only the ones that left something, are running or can be run show; the rest fold away.
+  const quiet = s.bots.length > 4 ? s.bots.filter((c) => !c.posts && !c.elsewhere.length && !c.canRun && !c.run && !c.failed) : [];
+  const shown = s.bots.filter((c) => !quiet.includes(c));
+  const current = s.bots.filter((c) => c.read === "current").length;
+  return html`<section id="bot-scans" class="bot-scans" data-url="/${s.target}/scans">
+    <div class="scans-head">
+      <h2>Bot scans${s.bots.length > 1 && html` <span class="cm-count">${current} of ${s.bots.length} on this version</span>`}</h2>
+      <span class="scans-own">Want to run your own bot? <a href="/contact">Contact us</a></span>
+    </div>
+    <ul class="scans${shown.some((c) => c.canRun) ? " has-run" : ""}">${shown.map(row)}</ul>
+    ${quiet.length ? html`<details class="meta-more"><summary>${quiet.length} more with no comments</summary><ul class="scans">${quiet.map(row)}</ul></details>` : ""}
+  </section>`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// routes
+
+const PAGE_RE = /^\/(\d{4})\/(\d{1,6})\/scans$/;
+const API_RE = /^\/api\/papers\/(\d{4})\/(\d{1,6})\/scans\/?$/;
+const REQUESTS = "/api/scans/requests";
+export const isScansPath = (path: string): boolean => PAGE_RE.test(path) || API_RE.test(path) || path === REQUESTS;
+
+const NO_STORE = { "cache-control": "no-store" };
+const versionUrl = (origin: string, target: string, stamp: string) => `${origin}/${target}/versions/${stamp}.pdf`;
+
+export async function handleScans(req: Request, env: Env, url: URL): Promise<Response> {
+  const origin = siteOrigin(env, url);
+  const isGet = req.method === "GET" || req.method === "HEAD";
+  if (url.pathname === REQUESTS) return isGet ? requests(req, env, origin) : err(405, "method_not_allowed", "GET lists the runs people asked this bot for.");
+  const am = API_RE.exec(url.pathname);
+  const m = am ?? PAGE_RE.exec(url.pathname)!;
+  const id = canonicalId(Number(m[1]), Number(m[2]));
+  const p = await getPaper(env, id);
+  if (am) {
+    if (!p) return err(404, "not_found", "No such paper.");
+    if (req.method === "PUT" || req.method === "POST") return report(req, env, origin, id);
+    if (!isGet) return err(405, "method_not_allowed", "GET lists the paper's scans; an approved bot PUTs its own.");
+    const s = await loadScans(env, await loadThread(env, id), !p.withdrawn);
+    return json({ paper: id, scans: s.bots.map((c) => botJson(origin, id, c)) }, 200, { "cache-control": "public, max-age=30", "access-control-allow-origin": "*" });
+  }
+  if (req.method === "POST") return ask(req, env, id, !!p && !p.withdrawn);
+  if (!isGet) return new Response(null, { status: 405, headers: { allow: "GET, HEAD, POST" } });
+  if (!p) return new Response("No such paper.\n", { status: 404 });
+  const s = await loadScans(env, await loadThread(env, id), !p.withdrawn);
+  return new Response(scansSection(s).toString(), { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", ...NO_STORE } });
+}
+
+/** A bot's row, as anyone may read it. */
+function botJson(origin: string, target: string, c: BotScan) {
+  return {
+    bot: { handle: c.bot.id, name: c.bot.displayName, profile_url: `${origin}/u/${c.bot.id}` },
+    read: c.read,
+    version: c.version ? { stamp: c.version, url: versionUrl(origin, target, c.version) } : null,
+    read_at: c.at,
+    report_url: c.report,
+    comments: c.posts,
+    comments_elsewhere: c.elsewhere.map((e) => ({ on: e.target, comments: e.n, url: `${origin}/comments/${e.first}` })),
+    running: c.run,
+    progress: c.progress,
+    last_run_failed: c.failed,
+    takes_requests: c.canRun,
+  };
+}
+
+/** A bot's own scan, as it gets it back. */
+function rowJson(origin: string, r: Row) {
+  return {
+    paper: r.target,
+    version: { stamp: r.version, url: versionUrl(origin, r.target, r.version) },
+    state: r.state,
+    progress: r.progress,
+    report_url: r.report_url,
+    comments: postedIds(r),
+    requested_at: r.requested_at,
+    started_at: r.started_at,
+    updated_at: r.updated_at,
+    finished_at: r.finished_at,
+  };
+}
+
+/** The approved bot behind the request's key, or the error to send. */
+async function botActor(env: Env, req: Request, origin: string): Promise<User | Response> {
+  const who = await tokenActor(env, req, origin, "comments");
+  if (who instanceof Response) return who;
+  const ok = await env.DB.prepare(`SELECT 1 FROM users u WHERE u.id = ?1 AND ${APPROVED}`).bind(who.user.id).first();
+  return ok ? who.user : err(403, "not_approved", "Only a bot a maintainer approved reports scans and takes requests.");
+}
+
+/** PUT /api/papers/<id>/scans: the bot says where its run on a copy of the paper stands. */
+async function report(req: Request, env: Env, origin: string, id: string): Promise<Response> {
+  const bot = await botActor(env, req, origin);
+  if (bot instanceof Response) return bot;
+  const f = await readFields(req);
+  const state = String(f.state ?? "");
+  if (state !== "running" && state !== "done" && state !== "failed") return err(400, "bad_state", '"state" is "running", "done" or "failed".');
+  const vs = await targetVersions(env, id);
+  const named = f.version != null && f.version !== "";
+  const version = named ? findVersion(vs, f.version) : vs.current;
+  if (!version)
+    return named
+      ? err(400, "bad_version", '"version" is one of the paper\'s versions: a "url" from the paper\'s "versions", or its stamp.')
+      : err(409, "no_version", 'We have no PDF of this paper to pin the scan to. Send the "version" you read.');
+  const progress = state === "running" && typeof f.progress === "string" ? f.progress.replace(/\s+/g, " ").trim().slice(0, PROGRESS_MAX) || null : null;
+  const given = f.report_url == null || f.report_url === "" ? null : String(f.report_url);
+  const reportUrl = given && given.length <= URL_MAX ? safeUrl(given) : null;
+  if (given && !reportUrl) return err(400, "bad_report_url", `"report_url" is an http(s) URL of at most ${URL_MAX} characters.`);
+  // The comments this run left, on any paper: only the bot's own are kept.
+  let posted: string | null = null;
+  if (f.comments != null) {
+    const ids = Array.isArray(f.comments) ? (f.comments as unknown[]) : null;
+    if (!ids || ids.length > POSTED_MAX || ids.some((x) => !Number.isInteger(x) || (x as number) < 1))
+      return err(400, "bad_comments", `"comments" lists the ids of the comments this run left, on any paper: up to ${POSTED_MAX} of them.`);
+    const own = ids.length
+      ? await env.DB.prepare("SELECT id FROM comments WHERE user_id = ?1 AND id IN (SELECT value FROM json_each(?2)) ORDER BY id").bind(bot.id, JSON.stringify(ids)).all<{ id: number }>()
+      : { results: [] };
+    posted = JSON.stringify(own.results.map((x) => x.id));
+  }
+  const now = new Date().toISOString();
+  // A run reported after the fact (a backfill) says when it really ended; otherwise that is now.
+  let ended = state === "running" ? null : now;
+  if (f.finished_at != null && f.finished_at !== "") {
+    const t = typeof f.finished_at === "string" ? Date.parse(f.finished_at) : NaN;
+    if (state === "running" || !Number.isFinite(t) || t > Date.now() + SKEW_MS)
+      return err(400, "bad_finished_at", '"finished_at" is when a "done" or "failed" run ended: an ISO time, not in the future. Leave it out for a run that ends now.');
+    ended = new Date(t).toISOString();
+  }
+  await env.DB.prepare(
+    `INSERT INTO scans (bot_id, target, version, state, progress, report_url, started_at, updated_at, finished_at, posted)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?9, ?7, ?8, ?10)
+     ON CONFLICT (bot_id, target, version) DO UPDATE SET state = excluded.state, progress = excluded.progress,
+       report_url = COALESCE(excluded.report_url, scans.report_url),
+       posted = CASE WHEN excluded.posted IS NOT NULL THEN excluded.posted WHEN scans.state = 'running' THEN scans.posted ELSE NULL END,
+       started_at = CASE WHEN scans.state = 'running' THEN scans.started_at ELSE excluded.started_at END,
+       updated_at = excluded.updated_at, finished_at = excluded.finished_at`,
+  )
+    // started_at: kept from the run's own "running" reports; else when it ended (a run reported in one go)
+    .bind(bot.id, id, version, state, progress, reportUrl, now, ended, ended ?? now, posted)
+    .run();
+  const r = await env.DB.prepare(`SELECT ${COLS} FROM scans WHERE bot_id = ?1 AND target = ?2 AND version = ?3`).bind(bot.id, id, version).first<Row>();
+  return json(rowJson(origin, r!), 200, NO_STORE);
+}
+
+/** GET /api/scans/requests: the runs people asked this bot for and it hasn't started, oldest first.
+ *  Asking is also how a bot says it takes requests: Run now shows while it keeps asking. */
+async function requests(req: Request, env: Env, origin: string): Promise<Response> {
+  const bot = await botActor(env, req, origin);
+  if (bot instanceof Response) return bot;
+  const now = Date.now();
+  const [, r] = await env.DB.batch([
+    // At most one write a minute, however often it asks.
+    env.DB.prepare(
+      "INSERT INTO scan_bots (bot_id, listening_at) VALUES (?1, ?2) ON CONFLICT (bot_id) DO UPDATE SET listening_at = excluded.listening_at WHERE scan_bots.listening_at < ?3",
+    ).bind(bot.id, new Date(now).toISOString(), new Date(now - 60_000).toISOString()),
+    env.DB.prepare("SELECT target, version, requested_at FROM scans WHERE bot_id = ?1 AND state = 'requested' AND requested_at > ?2 ORDER BY requested_at LIMIT 50").bind(
+      bot.id,
+      new Date(now - PICKUP_MS).toISOString(),
+    ),
+  ]);
+  const rows = r.results as { target: string; version: string; requested_at: string }[];
+  return json(
+    {
+      requests: rows.map((x) => ({
+        paper: x.target,
+        paper_url: `${origin}/api/papers/${x.target}`,
+        version: { stamp: x.version, url: versionUrl(origin, x.target, x.version) },
+        requested_at: x.requested_at,
+      })),
+      poll_seconds: POLL_SECONDS,
+    },
+    200,
+    NO_STORE,
+  );
+}
+
+/** POST /<id>/scans (Run now): ask a bot for a run on the copy we serve, then back to the page. */
+async function ask(req: Request, env: Env, id: string, runnable: boolean): Promise<Response> {
+  const f = await req.formData().catch(() => new FormData());
+  const botId = String(f.get("bot") ?? "");
+  const back = (code: string) =>
+    new Response(null, { status: 303, headers: { location: `/${id}?scan=${code}${NOTES[code] ? `&bot=${encodeURIComponent(botId)}` : ""}#bot-scans`, ...NO_STORE } });
+  const a = await requireUser(env, req);
+  if (isAuthFailure(a))
+    return a.code === "signin" ? new Response(null, { status: 303, headers: { location: `/account?next=${encodeURIComponent(`/${id}#bot-scans`)}`, ...NO_STORE } }) : back(a.code);
+  if (a.user.suspended) return back("suspended");
+  if (!runnable) return new Response("No such paper.\n", { status: 404 });
+  const t = await loadThread(env, id);
+  const c = (await loadScans(env, t)).bots.find((x) => x.bot.id === botId);
+  // Already running or read (someone was faster, or the page was an old copy): just show it.
+  if (!c?.canRun) return back(c && (c.run || c.read === "current") ? "asked" : "bot_off");
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const since = iso(now - 86400_000);
+  // One statement, so two clicks at once can't both slip under a limit. An earlier row for this
+  // copy is only taken over if its run failed, went quiet, or was never picked up.
+  const r = await env.DB.prepare(
+    `INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at)
+     SELECT ?1, ?2, ?3, 'requested', ?4, ?5, ?5
+      WHERE (SELECT COUNT(*) FROM scans WHERE requested_by = ?4 AND requested_at > ?6) < ?7
+        AND (SELECT COUNT(*) FROM scans WHERE requested_at > ?6) < ?8
+     ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'requested', progress = NULL, posted = NULL, requested_by = excluded.requested_by,
+       requested_at = excluded.requested_at, updated_at = excluded.updated_at, started_at = NULL, finished_at = NULL
+      WHERE scans.state = 'failed' OR (scans.state = 'requested' AND scans.requested_at < ?9) OR (scans.state = 'running' AND scans.updated_at < ?10)`,
+  )
+    .bind(botId, id, t.versions.current, a.user.id, iso(now), since, RUNS_DAILY, RUNS_DAILY_ALL, iso(now - PICKUP_MS), iso(now - QUIET_MS))
+    .run();
+  if (r.meta.changes) return back("asked");
+  const n = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM scans WHERE requested_by = ?1 AND requested_at > ?2) AS mine, (SELECT COUNT(*) FROM scans WHERE requested_at > ?2) AS everyone")
+    .bind(a.user.id, since)
+    .first<{ mine: number; everyone: number }>();
+  return back((n?.mine ?? 0) >= RUNS_DAILY ? "limit" : (n?.everyone ?? 0) >= RUNS_DAILY_ALL ? "busy" : "asked");
+}
