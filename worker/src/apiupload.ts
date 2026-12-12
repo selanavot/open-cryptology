@@ -1,9 +1,9 @@
-import { canonicalId, confirmCurrent, eprintSize, getPaper, knownCopy, parseAuthors, type Env } from "./db";
+import { aheadOfHarvest, canonicalId, confirmCurrent, eprintSize, getPaper, knownCopy, parseAuthors, type Env } from "./db";
 import { publishUpload } from "./publish";
 import { coverageChanged } from "./years";
 import { pendingDuplicate, queueForReview } from "./quarantine";
 import { activeContentScan, API_LIMITS, ipHash, overLimit, reviewQueueFull, scanPdf } from "./uploadguard";
-import { resavedBy, verifyPdf } from "./verify";
+import { authoredAt, resavedBy, verifyPdf } from "./verify";
 
 // Upload API for AI agents: POST /api/upload/YYYY/NNNN with the PDF as the request body
 // (Content-Type: application/pdf) or as a multipart "file" field. No CAPTCHA. Files that pass the
@@ -117,8 +117,9 @@ export async function apiUpload(env: Env, req: Request, url: URL, year: number, 
   }
 
   // Null: a parallel upload of this same file won; it's live too.
+  const made = authoredAt(report);
   await publishUpload(env, {
-    paperId: id, body: buf, sha, size: buf.byteLength, source: "upload-api",
+    paperId: id, body: buf, sha, size: buf.byteLength, source: "upload-api", created: made,
     also: (v) => [
       env.DB.prepare(
         `INSERT INTO uploads (id, paper_id, r2_key, sha256, size, uploader, created_at, status, checks, ip_hash)
@@ -128,9 +129,10 @@ export async function apiUpload(env: Env, req: Request, url: URL, year: number, 
   });
   await coverageChanged(url.origin, id);
   // Same rule as STALE_AFTER_UPLOAD: the paper stays outdated when ePrint's known current PDF has
-  // another size. Say so, so the uploader isn't left thinking the flag is our bug.
+  // another size, unless this file was written after that PDF's version. Say so, so the uploader
+  // isn't left thinking the flag is our bug.
   const latest = eprintSize(p);
-  if (latest == null || latest === buf.byteLength)
+  if (latest == null || latest === buf.byteLength || aheadOfHarvest(p, made))
     return j(201, { status: "live", id, pdf_url: pdfUrl, sha256: sha, size: buf.byteLength, check: report, maybe_stale: false });
   const resaved = resavedBy(report.producer);
   return j(201, {

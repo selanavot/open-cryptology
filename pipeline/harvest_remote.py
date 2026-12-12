@@ -18,7 +18,8 @@ GitHub Actions runners get real OAI-PMH XML. This script:
      PDF's byte size) and records that size; a paper we hold a PDF for is "may be outdated"
      exactly when the sizes differ. This tells a new PDF from a metadata-only edit (e.g.
      publication info), which OAI can't. RSS problems only warn: the OAI harvest still counts,
-  5. advances meta.last_harvest and writes meta.harvest_last_run / meta.harvest_last_ok.
+  5. flags copies of another size than ePrint's that an upload left unflagged (RECHECK_SIZE),
+  6. advances meta.last_harvest and writes meta.harvest_last_run / meta.harvest_last_ok.
 
 It fails loudly (non-zero exit, `::error::` line for GitHub) on: HTTP status != 200, a body that
 isn't OAI-PMH (Cloudflare challenge / block page), an OAI error other than noRecordsMatch, or any
@@ -293,6 +294,19 @@ def rss_stmts(items, observed_at=None):
     return [(RSS_UPDATE, [pid, size, observed_at]) for pid, size in items]
 
 
+# An upload whose PDF was written after the ePrint version our stored size belongs to is taken as a
+# newer revision and not flagged (worker/src/db.ts, STALE_AFTER_UPLOAD). A harvest that read OAI to
+# the end has ePrint's word on it: a revision moves the paper's datestamp, and the stored size then
+# no longer counts (pdf_latest_at != updated) until the feed gives the new one. A paper whose
+# datestamp did not move still has the PDF of the stored size, so a copy of another size isn't
+# ePrint's file. ?1 = when the run started: an upload after that waits for the next run.
+RECHECK_SIZE = (
+    "UPDATE papers SET pdf_maybe_stale = 1 WHERE pdf_key IS NOT NULL AND withdrawn = 0 "
+    "AND pdf_maybe_stale = 0 AND pdf_size IS NOT NULL AND pdf_latest_size IS NOT NULL "
+    "AND pdf_latest_at = updated AND pdf_size != pdf_latest_size "
+    "AND julianday(pdf_source_date) < julianday(?1)")
+
+
 def fetch_rss(url):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
                                                "Accept": "application/rss+xml, application/xml"})
@@ -396,6 +410,7 @@ def harvest(d1, base, max_pages, dry_run, lookback_days=LOOKBACK_DAYS):
                 "datestamp order, so meta.last_harvest was NOT advanced. Re-run the workflow "
                 "manually with a larger max_pages.")
         summary["status"] = f"ok (page cap {max_pages} reached; continuing next run)"
+    summary["capped"] = capped
     return summary
 
 
@@ -422,6 +437,9 @@ def main():
         if rss != "off":
             time.sleep(PAGE_GAP_S)
             s["rss"] = check_rss(d1, rss, a.dry_run)
+        if not a.dry_run and not s["capped"]:
+            s["rechecked"] = sum((r.get("meta") or {}).get("changes", 0)
+                                 for r in d1._post({"sql": RECHECK_SIZE, "params": [started]}))
         if not a.dry_run:
             stmts = [meta_stmt("harvest_last_run", json.dumps(s)), meta_stmt("harvest_last_ok", now_iso())]
             if s["newest"] > s["watermark"]:
@@ -441,6 +459,8 @@ def main():
     r = s.get("rss") or {}
     rss_part = (f"; RSS: {r['items']} sizes, {r['changed']} paper(s) updated" if "items" in r
                 else f"; RSS skipped ({r['error']})" if "error" in r else "")
+    if s.get("rechecked"):
+        rss_part += f"; {s['rechecked']} unflagged copy(ies) of another size than ePrint's flagged"
     line = (f"harvest ok: {s['pages']} page(s) from {s['from']}, {s['records']} records ({s['new']} "
             f"newer than {s['watermark']}), {s['upserted']} upserted ({s['added']} new papers), "
             f"last_harvest -> {s['newest']}{rss_part}"

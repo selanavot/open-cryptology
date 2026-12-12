@@ -1,6 +1,6 @@
 import { getPaper, parseAuthors, type Env } from "./db";
 import { publishUpload } from "./publish";
-import { resavedBy } from "./verify";
+import { authoredAt, resavedBy } from "./verify";
 import { coverageChanged } from "./years";
 import { html } from "./html";
 import { pageTitle, pager, reviewNav, row, rows } from "./ui";
@@ -157,8 +157,12 @@ export async function handleReview(req: Request, env: Env, url: URL): Promise<Re
     if (action === "approve") {
       const obj = await env.PDFS.get(up.r2_key);
       if (!obj) return messagePage(env, 404, "File missing", html`<p>The uploaded file is gone.</p>`, { cache: "no-store", noindex: true });
+      let checks: { created?: string; producer?: string } | null = null;
+      try {
+        checks = up.checks ? JSON.parse(up.checks) : null;
+      } catch {}
       const v = await publishUpload(env, {
-        paperId: p.id, body: obj.body, sha: up.sha256, size: up.size, source: "upload",
+        paperId: p.id, body: obj.body, sha: up.sha256, size: up.size, source: "upload", created: authoredAt(checks),
         also: (v) => [env.DB.prepare("UPDATE uploads SET status = 'accepted', r2_key = ?2 WHERE id = ?1").bind(up.id, v.key)],
       });
       // Null: the paper already has this file as a version (it went live another way meanwhile).

@@ -2,9 +2,9 @@ import { paperReads, readsBlock } from "./reads";
 import { pendingDuplicate, queueForReview } from "./quarantine";
 import { publishUpload } from "./publish";
 import { activeContentScan, ipHash, overLimit, scanPdf } from "./uploadguard";
-import { verifyPdf } from "./verify";
+import { authoredAt, verifyPdf } from "./verify";
 import { turnstileOk, turnstileWidget } from "./turnstile";
-import { canonicalId, confirmCurrent, eprintSize, getPaper, getSources, getVersion, getVersions, knownCopy, parseAuthors, type Env, type Paper } from "./db";
+import { aheadOfHarvest, canonicalId, confirmCurrent, eprintSize, getPaper, getSources, getVersion, getVersions, knownCopy, parseAuthors, type Env, type Paper } from "./db";
 import { coverageChanged } from "./years";
 import { versionJson, versionsList } from "./versions";
 import { html, safeUrl, type Html } from "./html";
@@ -505,8 +505,9 @@ export async function handleUpload(
   const uploadId = crypto.randomUUID();
   if (report.ok) {
     // Published immediately (publish.ts). Null: a parallel upload of this same file won; it's live too.
+    const made = authoredAt(report);
     await publishUpload(env, {
-      paperId: id, body: buf, sha, size: buf.byteLength, source: "upload",
+      paperId: id, body: buf, sha, size: buf.byteLength, source: "upload", created: made,
       also: (v) => [
         env.DB.prepare(
           `INSERT INTO uploads (id, paper_id, r2_key, sha256, size, uploader, created_at, status, checks, ip_hash)
@@ -516,7 +517,7 @@ export async function handleUpload(
     });
     await coverageChanged(url.origin, id);
     const latest = eprintSize(p);
-    return uploadRedirect(url, id, latest != null && latest !== buf.byteLength ? "live_differs" : "live");
+    return uploadRedirect(url, id, latest != null && latest !== buf.byteLength && !aheadOfHarvest(p, made) ? "live_differs" : "live");
   }
 
   await queueForReview(env, url.origin, {

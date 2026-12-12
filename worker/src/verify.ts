@@ -23,6 +23,8 @@ export interface VerifyReport {
   active?: string;
   /** The PDF's Producer / Creator (document information), to spot re-saved copies (resavedBy). */
   producer?: string;
+  /** When the PDF says it was created (document information), ISO UTC (pdfDate). */
+  created?: string;
   error?: string;
 }
 
@@ -45,14 +47,37 @@ export function resavedBy(producer: string | null | undefined): string | null {
   return null;
 }
 
-/** "Producer / Creator" from the document information dictionary (either may be missing). */
-async function producerOf(pdf: Doc): Promise<string | undefined> {
+/** A PDF date ("D:20261212145011Z", "D:20261208102542-05'00'") as ISO UTC, or null. One without a
+ *  time zone is read as the earliest moment it can mean (UTC+14), so "created after" holds wherever
+ *  it was written. */
+export function pdfDate(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const m = /^\s*(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?\s*(?:(Z)|([+-])(\d{2})'?(\d{2})?)?/i.exec(raw);
+  if (!m) return null;
+  const n = (v: string | undefined, d: number) => (v == null ? d : Number(v));
+  const offset = m[7] ? 0 : m[8] ? (m[8] === "-" ? -1 : 1) * (n(m[9], 0) * 60 + n(m[10], 0)) : 14 * 60;
+  const ms = Date.UTC(n(m[1], 0), n(m[2], 1) - 1, n(m[3], 1), n(m[4], 0), n(m[5], 0), n(m[6], 0)) - offset * 60_000;
+  return Number.isFinite(ms) ? new Date(ms).toISOString().replace(/\.\d+Z$/, "Z") : null;
+}
+
+/** When the authors' toolchain wrote the file: its creation date, unless a viewer or print dialog
+ *  wrote it (those stamp the moment of the re-save). */
+export const authoredAt = (r: { created?: string; producer?: string } | null | undefined): string | null =>
+  r?.created && !resavedBy(r.producer) ? r.created : null;
+
+/** "Producer / Creator" and the creation date from the document information dictionary (any may be
+ *  missing; a creation date more than a day ahead of now is a wrong clock and is dropped). */
+async function docInfo(pdf: Doc): Promise<{ producer?: string; created?: string }> {
   try {
-    const info = (await pdf.getMetadata()).info as { Producer?: unknown; Creator?: unknown };
+    const info = (await pdf.getMetadata()).info as { Producer?: unknown; Creator?: unknown; CreationDate?: unknown };
     const parts = [info.Producer, info.Creator].filter((v): v is string => typeof v === "string" && v.trim() !== "");
-    return parts.length ? [...new Set(parts.map((v) => v.trim()))].join(" / ").slice(0, 200) : undefined;
+    const created = pdfDate(info.CreationDate);
+    return {
+      ...(parts.length ? { producer: [...new Set(parts.map((v) => v.trim()))].join(" / ").slice(0, 200) } : {}),
+      ...(created && Date.parse(created) < Date.now() + 86_400_000 ? { created } : {}),
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -120,8 +145,7 @@ export async function verifyPdf(buf: ArrayBuffer, title: string, authors: string
       texts.push(joinItems(tc.items as TextItem[]));
       page.cleanup();
     }
-    const producer = await producerOf(pdf);
-    return { ...matchPaper(texts, title, authors), pages, ...(producer ? { producer } : {}) };
+    return { ...matchPaper(texts, title, authors), pages, ...(await docInfo(pdf)) };
   } catch (e) {
     return { ok: false, titleScore: 0, authorHit: null, pages: 0, error: e instanceof Error ? e.message : String(e) };
   } finally {

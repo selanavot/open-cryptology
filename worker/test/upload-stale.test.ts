@@ -1,11 +1,18 @@
 // Uploads for a paper marked "may be outdated" (apiupload.ts, paper.ts): a live upload that still
-// differs from ePrint's current PDF size says so, and names a viewer or print-to-PDF re-save.
+// differs from ePrint's current PDF size says so, and names a viewer or print-to-PDF re-save. One
+// written after the ePrint version that size belongs to isn't flagged; the harvest checks it.
 // Run: npm --prefix worker test
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { testWorker } from "./harness";
 import { makePdf } from "./makepdf";
-import { resavedBy, verifyPdf } from "../src/verify";
+import { authoredAt, pdfDate, resavedBy, verifyPdf } from "../src/verify";
+
+const PIPELINE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "pipeline");
+const hasPython = spawnSync("python3", ["--version"]).status === 0;
 
 const ID = "2026/856";
 const TITLE = "Succinct Arguments from Lattice Commitments";
@@ -78,4 +85,91 @@ test("a live upload of ePrint's exact size clears the flag", async () => {
   assert.equal(j.maybe_stale, false);
   assert.equal(j.resaved_by, undefined);
   assert.equal(staleFlag(t), 0);
+});
+
+// ePrint's size (flagged()) is of its 2026-11-26 version. A file written after that is most likely
+// a revision posted since the last harvest (2026/3265).
+const AFTER = "D:20261127090000Z";
+const BEFORE = "D:20261120090000Z";
+
+test("pdfDate: PDF dates as ISO UTC; without a zone, the earliest moment it can mean", () => {
+  assert.equal(pdfDate("D:20261212145011Z"), "2026-12-12T14:50:11Z");
+  assert.equal(pdfDate("D:20261208102542-05'00'"), "2026-12-08T15:25:42Z");
+  assert.equal(pdfDate("D:20261208102542+09'30'"), "2026-12-08T00:55:42Z");
+  assert.equal(pdfDate("D:20261208102542"), "2026-12-07T20:25:42Z");
+  assert.equal(pdfDate("D:2026"), "2025-12-31T10:00:00Z");
+  assert.equal(pdfDate("yesterday"), null);
+  assert.equal(pdfDate(undefined), null);
+});
+
+test("verifyPdf reports the creation date; a viewer's re-save doesn't count as the authors'", async () => {
+  const r = await verifyPdf(pdf({ Producer: "pdfTeX-1.40.29", CreationDate: AFTER }), TITLE, AUTHORS);
+  assert.equal(r.created, "2026-11-27T09:00:00Z");
+  assert.equal(authoredAt(r), "2026-11-27T09:00:00Z");
+  assert.equal(authoredAt({ created: r.created, producer: "PDFium" }), null);
+  assert.equal(authoredAt(await verifyPdf(pdf(), TITLE, AUTHORS)), null);
+  // A wrong clock: a date in the future says nothing.
+  assert.equal((await verifyPdf(pdf({ CreationDate: "D:20990101000000Z" }), TITLE, AUTHORS)).created, undefined);
+});
+
+test("an upload written after the ePrint version our size is of isn't flagged", async () => {
+  const t = await flagged(7750130);
+  const res = await upload(t, pdf({ Producer: "pdfTeX-1.40.29", CreationDate: AFTER }));
+  assert.equal(res.status, 201);
+  const j = (await res.json()) as Record<string, unknown>;
+  assert.equal(j.status, "live");
+  assert.equal(j.maybe_stale, false);
+  assert.equal(j.message, undefined);
+  assert.equal(staleFlag(t), 0);
+  assert.doesNotMatch(await t.text(`/${ID}`), /differs from ePrint|newer PDF|may be outdated/);
+  // Until the next harvest we don't know ePrint's current size.
+  const paper = (await (await t.get(`/api/papers/${ID}`)).json()) as { pdf: Record<string, unknown> };
+  assert.equal(paper.pdf.maybe_stale, false);
+  assert.equal(paper.pdf.current, null);
+  assert.equal(paper.pdf.newer_on_eprint, null);
+  assert.equal(paper.pdf.eprint_size, null);
+  const missing = (await (await t.get("/api/missing?status=outdated")).json()) as { results: { id: string }[] };
+  assert.equal(missing.results.find((r) => r.id === ID), undefined);
+});
+
+test("written before that version, or re-saved by a viewer since: still flagged", async () => {
+  const old = await flagged(7750130);
+  const a = (await (await upload(old, pdf({ Producer: "pdfTeX-1.40.29", CreationDate: BEFORE }))).json()) as Record<string, unknown>;
+  assert.equal(a.maybe_stale, true);
+  assert.equal(staleFlag(old), 1);
+  const resaved = await flagged(7750130);
+  const b = (await (await upload(resaved, pdf({ Producer: "Quartz PDFContext", CreationDate: AFTER }))).json()) as Record<string, unknown>;
+  assert.equal(b.maybe_stale, true);
+  assert.match(String(b.resaved_by), /Quartz/);
+  assert.equal(staleFlag(resaved), 1);
+});
+
+test("the harvest flags such an upload when ePrint turns out unchanged", { skip: !hasPython && "no python3" }, async () => {
+  const code = `import sys; sys.path.insert(0, ${JSON.stringify(PIPELINE)}); import harvest_remote as h; print(h.RECHECK_SIZE)`;
+  const py = spawnSync("python3", ["-I", "-c", code], { encoding: "utf8" });
+  assert.equal(py.status, 0, py.stderr);
+  const recheck = (t: Awaited<ReturnType<typeof testWorker>>, started: string) => t.d1.run(py.stdout.trim(), started);
+  const uploaded = async () => {
+    const t = await flagged(7750130);
+    await upload(t, pdf({ Producer: "pdfTeX-1.40.29", CreationDate: AFTER }));
+    assert.equal(staleFlag(t), 0);
+    return t;
+  };
+  const later = new Date(Date.now() + 60_000).toISOString();
+
+  // A run that started before the upload leaves it for the next one.
+  const t = await uploaded();
+  recheck(t, "2026-11-27T00:00:00Z");
+  assert.equal(staleFlag(t), 0);
+  // The next run: the paper's datestamp did not move, so ePrint still has the PDF of that size.
+  recheck(t, later);
+  assert.equal(staleFlag(t), 1);
+  const page = await t.text(`/${ID}`);
+  assert.match(page, /Our PDF differs from ePrint’s/);
+
+  // ePrint did post a revision: the datestamp moved, and the old size no longer counts.
+  const revised = await uploaded();
+  revised.d1.run("UPDATE papers SET updated = '2026-11-27T08:30:00Z' WHERE id = ?1", ID);
+  recheck(revised, later);
+  assert.equal(staleFlag(revised), 0);
 });
