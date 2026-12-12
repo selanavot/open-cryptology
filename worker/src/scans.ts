@@ -14,7 +14,8 @@
 // ("left 1 comment on 2023/929"), since they are often not on the paper that was read. That first
 // line counts only what the paper's own scan left. The comments scans of other papers left on this
 // page get a line of their own under it, "Received 2 comments from other papers", so a reader sees
-// both directions apart.
+// both directions apart. Both lines show even at zero ("Left no comments", "Received no comments
+// from other papers yet"): together they say what the bot does.
 //
 // Run now (POST /<id>/scans, bot=<id>): a signed-in person asks a bot for a run on the copy we
 // serve. It shows while the bot is listening (it asked for its requests in the last few minutes)
@@ -97,6 +98,7 @@ export interface BotScan {
   /** The comments behind the counts, for the cards: its read's own here, the ones that read left
    *  on other pages, and the ones scans of other papers left here ("received"). */
   ids: { own: number[]; away: number[]; got: number[] };
+  reports: boolean; // it reports scans: its row has the "Received" line, and its posts aren't reads
   canRun: boolean; // Run now shows
 }
 export interface Scans {
@@ -177,6 +179,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
       elsewhere: [],
       // A reporting bot's posts here came from other papers' scans, unless its read of this paper lists them (below).
       ids: { own: byPost?.ids ?? [], away: [], got: b.reports ? (p?.ids ?? []) : [] },
+      reports: !!b.reports,
       canRun,
     };
     out.push(row);
@@ -278,7 +281,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
             ? left
             : html`${old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
         <span class="scan-meta">${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${c.at && c.report && " · "}${c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}</span>
-        ${c.ids.got.length > 0 && html`<span class="scan-got">Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers</span>`}
+        ${c.reports && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
         ${c.run && html`<span class="scan-progress" role="status"><span class="scan-bar"><i></i></span>${c.run === "requested" ? "Waiting for the bot" : c.progress || "Running"}${c.liveReport && html` · <a href="${c.liveReport}" rel="noopener">Live report ↗</a>`}</span>`}
         ${c.failed && !said && html`<span class="scan-progress">Last run failed</span>`}
