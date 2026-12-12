@@ -23,15 +23,21 @@
 // for that limit and for maintainers; no page or API shows it, not even to the bot.
 //   GET  /<id>/scans              the box alone, for app.js to refresh during a run
 //   GET  /<id>/scans/comments?bot=<id>&kind=left|got   that bot's comments as cards, for the row to open in place
+//
+// A bot's profile (/u/<bot>) shows the papers it scanned as the homepage shows the papers we have:
+// a tile per year, and a square per paper of one year (scannedCard, at the end of this file).
+//   GET  /u/<bot>/scanned/<year>  that year's squares alone, for app.js to swap in
 import { avatar } from "./account";
 import { err, json, tokenActor } from "./agentapi";
 import { currentUser, isAuthFailure, publicUsers, requireUser, type User } from "./auth";
 import { commentCard, commentsById, findVersion, loadThread, readFields, targetVersions, type PaperVersion, type Thread } from "./comments";
 import { canonicalId, getPaper, type Env } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
-import { day } from "./pages";
+import { card } from "./layout";
+import { day, fmtInt } from "./pages";
 import { siteOrigin } from "./seo";
 import { SEVERITY } from "./severity";
+import { cached, gridHead, papersWord, tiles, yearStats, type YearStat } from "./years";
 
 /** Runs one account may ask for in 24 hours, over all papers and bots (as comments.ts counts DAILY). */
 export const RUNS_DAILY = 10;
@@ -312,7 +318,8 @@ const PAGE_RE = /^\/(\d{4})\/(\d{1,6})\/scans(\/comments)?$/;
 const CARDS_MAX = 60; // comments one row opens
 const API_RE = /^\/api\/papers\/(\d{4})\/(\d{1,6})\/scans\/?$/;
 const REQUESTS = "/api/scans/requests";
-export const isScansPath = (path: string): boolean => PAGE_RE.test(path) || API_RE.test(path) || path === REQUESTS;
+const SCANNED_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/scanned\/(\d{4})$/;
+export const isScansPath = (path: string): boolean => PAGE_RE.test(path) || API_RE.test(path) || path === REQUESTS || SCANNED_RE.test(path);
 
 const NO_STORE = { "cache-control": "no-store" };
 const versionUrl = (origin: string, target: string, stamp: string) => `${origin}/${target}/versions/${stamp}.pdf`;
@@ -321,6 +328,8 @@ export async function handleScans(req: Request, env: Env, url: URL): Promise<Res
   const origin = siteOrigin(env, url);
   const isGet = req.method === "GET" || req.method === "HEAD";
   if (url.pathname === REQUESTS) return isGet ? requests(req, env, origin) : err(405, "method_not_allowed", "GET lists the runs people asked this bot for.");
+  const sm = SCANNED_RE.exec(url.pathname);
+  if (sm) return isGet ? scannedFragment(env, url.origin, sm[1], Number(sm[2])) : new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
   const am = API_RE.exec(url.pathname);
   const m = am ?? PAGE_RE.exec(url.pathname)!;
   const id = canonicalId(Number(m[1]), Number(m[2]));
@@ -558,4 +567,103 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
     .bind(a.user.id, since)
     .first<{ mine: number; everyone: number }>();
   return back((n?.mine ?? 0) >= RUNS_DAILY ? "limit" : (n?.everyone ?? 0) >= RUNS_DAILY_ALL ? "busy" : "asked");
+}
+
+// ---------------------------------------------------------------------------------------------
+// a bot's profile: the papers it scanned
+
+/** How many papers of each year a bot finished reading, any copy of them (only ePrint papers are
+ *  scanned, so the year is in the target). None for a bot that isn't approved now. Kept a few
+ *  minutes, as the homepage's counts are (years.ts). */
+const scannedYears = (env: Env, origin: string, botId: string): Promise<{ year: number; n: number }[]> =>
+  cached(origin, `scanned-v1-${botId}`, 300, async () => {
+    const r = await env.DB.prepare(
+      `SELECT CAST(substr(s.target, 1, 4) AS INTEGER) AS year, count(DISTINCT s.target) AS n FROM scans s
+        WHERE s.bot_id = ?1 AND s.state = 'done' AND EXISTS (SELECT 1 FROM users u WHERE u.id = s.bot_id AND ${APPROVED})
+        GROUP BY 1`,
+    )
+      .bind(botId)
+      .all<{ year: number; n: number }>();
+    return r.results.map((y) => ({ year: Number(y.year), n: Number(y.n) }));
+  });
+
+/** One paper of a year: 2 if the bot read the copy we serve (as targetVersions finds it: by its
+ *  key, else its hash), 1 if only an older copy, 0 if none. `+s.state` keeps SQLite on the
+ *  (bot_id, target) index: with a plain `s.state` it walks all the bot's finished scans (the
+ *  scans_requests index) once for every paper of the year. */
+interface ScanCell {
+  num: number;
+  read: number;
+}
+const scannedCells = (env: Env, origin: string, botId: string, year: number): Promise<ScanCell[]> =>
+  cached(origin, `scanned-cells-v1-${botId}-${year}`, 300, async () => {
+    const r = await env.DB.prepare(
+      `SELECT p.num, COALESCE((SELECT max(CASE WHEN v.r2_key = p.pdf_key OR lower(v.sha256) = lower(p.pdf_sha256) THEN 2 ELSE 1 END)
+                FROM scans s LEFT JOIN versions v ON v.paper_id = s.target AND v.stamp = s.version
+               WHERE s.bot_id = ?2 AND s.target = p.id AND +s.state = 'done'), 0) AS read
+         FROM papers p WHERE p.year = ?1 ORDER BY p.num`,
+    )
+      .bind(year, botId)
+      .all<ScanCell>();
+    return r.results.map((c) => ({ num: Number(c.num), read: Number(c.read) }));
+  });
+
+const scannedHref = (botId: string, year: number) => `/u/${botId}?year=${year}#scanned`;
+
+/** One year's squares, with arrows to the years beside it: the homepage card's grid (years.ts
+ *  homeGrid) with a bot's reads for colours. Every square links to its paper; none is in the tab
+ *  order (the line above the squares says the same in words). Built as one string: a year has
+ *  thousands of squares. */
+function scannedGrid(botId: string, years: YearStat[], shown: YearStat, cells: ScanCell[]): Html {
+  const hidden = ` tabindex="-1" aria-hidden="true"`;
+  let read = 0;
+  let older = 0;
+  let out = `<div class="paper-grid small">`;
+  for (const c of cells) {
+    const id = canonicalId(shown.year, c.num);
+    if (c.read) read++;
+    if (c.read === 1) older++;
+    if (c.read === 2) out += `<a href="/${id}" title="${id} · scanned"${hidden}></a>`;
+    else if (c.read) out += `<a class="o" href="/${id}" title="${id} · scanned an older version"${hidden}></a>`;
+    else out += `<a class="m" href="/${id}" title="${id} · not scanned"${hidden}></a>`;
+  }
+  return html`<div class="home-grid" data-year="${shown.year}" data-src="/u/${botId}/scanned/">
+  ${gridHead(years.map((y) => y.year), shown.year, (y) => scannedHref(botId, y))}
+  <p class="grid-counts small mb-1">${fmtInt(read)} of ${fmtInt(cells.length)} scanned${older ? `, ${fmtInt(older)} on an older version` : ""}</p>
+  ${raw(out + "</div>")}
+  <ul class="grid-legend small">
+  <li><i></i>scanned</li>
+  <li><i class="m"></i>not scanned</li>
+  ${older > 0 && html`<li><i class="o"></i>older version</li>`}
+</ul>
+</div>`;
+}
+
+/** The card beside a bot's profile: how much of each year it scanned, and one year paper by paper
+ *  (`want` is ?year=; else the newest year it scanned any of). "" for a bot with no finished scan. */
+export async function scannedCard(env: Env, origin: string, botId: string, want: number): Promise<Html | ""> {
+  const [mine, years] = await Promise.all([scannedYears(env, origin, botId), yearStats(env, origin)]);
+  const n = new Map(mine.map((y) => [y.year, y.n]));
+  const of = (y: YearStat) => Math.min(n.get(y.year) ?? 0, y.total);
+  const scanned = years.reduce((s, y) => s + of(y), 0);
+  const shown = years.find((y) => y.year === want) ?? years.find((y) => of(y) > 0);
+  if (!scanned || !shown) return "";
+  const content = html`<p class="small mb-2"><strong>${fmtInt(scanned)} of ${papersWord(years.reduce((s, y) => s + y.total, 0))}</strong> scanned.</p>
+  ${tiles(
+    years.map((y) => ({ year: y.year, total: y.total, cur: of(y), fill: of(y), href: scannedHref(botId, y.year), tip: `${y.year}: ${fmtInt(of(y))} of ${papersWord(y.total)} scanned`, swap: true })),
+    shown.year,
+    "true",
+  )}
+  ${scannedGrid(botId, years, shown, await scannedCells(env, origin, botId, shown.year))}`;
+  return card("ePrint papers scanned", content, "bot-scanned", "scanned");
+}
+
+/** GET /u/<bot>/scanned/<year>: the card's grid for another year (HTML fragment, fetched by app.js). */
+async function scannedFragment(env: Env, origin: string, botId: string, year: number): Promise<Response> {
+  const [mine, years] = await Promise.all([scannedYears(env, origin, botId), yearStats(env, origin)]);
+  const shown = years.find((y) => y.year === year);
+  const headers = { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex" };
+  if (!mine.length || !shown) return new Response("Nothing scanned from that year\n", { status: 404, headers: { ...headers, ...NO_STORE } });
+  const cells = await scannedCells(env, origin, botId, year);
+  return new Response(scannedGrid(botId, years, shown, cells).toString(), { headers: { ...headers, "cache-control": "public, max-age=300" } });
 }
