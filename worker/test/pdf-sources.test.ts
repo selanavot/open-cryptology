@@ -7,16 +7,21 @@ import { sourceHref } from "../src/versions";
 
 const ID = "2024/123";
 const GH = "https://github.com/arturo-kong/IACR-eprint-mirror";
+const GH_FIRST = "https://github.com/tuxxy/IACR-eprint-mirror"; // the original mirror, which GH updates
 
 test("/eprint and llms.txt name the sources of the PDFs", async () => {
   const t = await testWorker();
   const page = await t.text("/eprint");
-  for (const href of ["https://eprint.iacr.asia/", "https://web.archive.org/", GH]) assert.ok(page.includes(`href="${href}"`), href);
+  for (const href of ["https://eprint.iacr.asia/", "https://web.archive.org/", GH_FIRST, GH]) assert.ok(page.includes(`href="${href}"`), href);
+  assert.ok(
+    page.includes(`[<a href="${GH_FIRST}" rel="noopener" title="tuxxy/IACR-eprint-mirror">1</a>, <a href="${GH}" rel="noopener" title="arturo-kong/IACR-eprint-mirror">2</a>]`),
+    "the GitHub mirrors as numbered links, oldest first",
+  );
   assert.match(page, /We rely on crowdsourced uploads to keep this site up to date/);
   const llms = await t.text("/llms.txt");
-  for (const s of ["eprint.iacr.asia", "web.archive.org", "github.com/arturo-kong/IACR-eprint-mirror"]) assert.ok(llms.includes(s), s);
+  for (const s of ["eprint.iacr.asia", "web.archive.org", "github.com/tuxxy/IACR-eprint-mirror", "github.com/arturo-kong/IACR-eprint-mirror"]) assert.ok(llms.includes(s), s);
   assert.match(llms, /We rely on crowdsourced uploads to keep this site up to date/);
-  assert.match(llms, /and other\n> public copies\./);
+  assert.match(llms, /and other public copies\./);
 });
 
 test("a copy's source links to the mirror's repository or to its Wayback capture; uploads have no link", async () => {

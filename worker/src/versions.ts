@@ -17,7 +17,8 @@ const SOURCE_SHORT: Record<string, string> = {
 export const PDF_SOURCES = {
   asia: "https://eprint.iacr.asia/",
   wayback: "https://web.archive.org/",
-  github: "https://github.com/arturo-kong/IACR-eprint-mirror",
+  // Oldest first: the original mirror, then the update of it that our copies were taken from.
+  github: ["https://github.com/tuxxy/IACR-eprint-mirror", "https://github.com/arturo-kong/IACR-eprint-mirror"],
 };
 
 /** The page to credit for one copy: the mirror's repository, or the Wayback Machine's own page for

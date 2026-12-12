@@ -28,8 +28,8 @@ export function llmsTxt(env: Env, origin: string): Response {
 > non-commercial, not affiliated with the IACR. Metadata comes from ePrint's OAI-PMH feed (CC0).
 > We rely on crowdsourced uploads to keep this site up to date: readers upload PDFs, and we index
 > them and make them searchable. The rest came from eprint.iacr.asia, the Wayback Machine
-> (web.archive.org), the GitHub mirror (github.com/arturo-kong/IACR-eprint-mirror), and other
-> public copies.
+> (web.archive.org), the GitHub mirrors (github.com/tuxxy/IACR-eprint-mirror,
+> github.com/arturo-kong/IACR-eprint-mirror), and other public copies.
 > The PDFs' text is searchable page by page and readable as Markdown ("Full-text search" below):
 > machine-generated, for searchability; the PDF is the source of truth.
 
