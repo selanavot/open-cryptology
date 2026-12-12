@@ -114,50 +114,60 @@
     });
   }
 
-  // Homepage "Papers by year" card: the ‹ › arrows swap in another year's grid (/__grid/YYYY)
-  // instead of going to that year's page. Fragments are kept, so going back is instant.
+  // A card of papers by year (the homepage's, a bot's scanned papers): the ‹ › arrows, and a
+  // bot card's year tiles, swap in another year's grid instead of leaving the page. The grid names
+  // where its years come from (data-src: /__grid/YYYY, /u/<bot>/scanned/YYYY). Fragments are
+  // kept, so going back is instant.
   function setupGridNav() {
-    var card = document.querySelector(".home-missing");
-    if (!card || !window.fetch) return;
+    if (!window.fetch) return;
     var got = {};
     // The fragment URL carries this script's ?v=, so a deploy never mixes old fragments in.
     var ver = ((document.currentScript && document.currentScript.src) || "").split("?")[1] || "";
-    function load(year) {
-      if (!got[year]) {
-        got[year] = fetch("/__grid/" + year + (ver ? "?" + ver : "")).then(function (r) {
+    function load(url) {
+      if (!got[url]) {
+        got[url] = fetch(url + (ver ? "?" + ver : "")).then(function (r) {
           if (!r.ok) throw new Error(r.status);
           return r.text();
         });
-        got[year].catch(function () { delete got[year]; });
+        got[url].catch(function () { delete got[url]; });
       }
-      return got[year];
+      return got[url];
     }
-    card.addEventListener("click", function (ev) {
-      var a = ev.target.closest && ev.target.closest("a.grid-nav[data-grid-year]");
-      if (!a || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
-      var cur = card.querySelector(".home-grid");
-      if (!cur) return;
-      ev.preventDefault();
-      var cls = a.classList.contains("prev") ? ".prev" : ".next";
-      cur.classList.add("loading");
-      load(a.getAttribute("data-grid-year")).then(function (frag) {
-        var t = document.createElement("template");
-        t.innerHTML = frag.trim();
-        var next = t.content.firstElementChild;
-        next.classList.add(cls === ".prev" ? "from-prev" : "from-next");
-        cur.replaceWith(next);
-        // Outline the year's tile, as the year page does.
-        var y = next.getAttribute("data-year");
-        card.querySelectorAll(".year-tile").forEach(function (tile) {
-          var on = tile.getAttribute("href") === "/" + y;
-          tile.classList.toggle("sel", on);
-          if (on) tile.setAttribute("aria-current", "true");
-          else tile.removeAttribute("aria-current");
+    document.querySelectorAll(".home-grid[data-src]").forEach(function (grid) {
+      var card = grid.closest(".eprintCard");
+      if (!card) return;
+      card.addEventListener("click", function (ev) {
+        var a = ev.target.closest && ev.target.closest("a[data-grid-year]");
+        if (!a || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
+        var cur = card.querySelector(".home-grid");
+        if (!cur) return;
+        ev.preventDefault();
+        var year = a.getAttribute("data-grid-year");
+        if (year === cur.getAttribute("data-year")) return;
+        // ‹ and a newer year's tile bring the grid in from the left, › and an older one from the right.
+        var arrow = a.classList.contains("grid-nav");
+        var prev = arrow ? a.classList.contains("prev") : Number(year) > Number(cur.getAttribute("data-year"));
+        cur.classList.add("loading");
+        load(cur.getAttribute("data-src") + year).then(function (frag) {
+          var t = document.createElement("template");
+          t.innerHTML = frag.trim();
+          var next = t.content.firstElementChild;
+          next.classList.add(prev ? "from-prev" : "from-next");
+          cur.replaceWith(next);
+          // Outline the year's tile, as the year page does.
+          var y = next.getAttribute("data-year");
+          card.querySelectorAll(".year-tile").forEach(function (tile) {
+            var on = tile.getAttribute("data-year") === y;
+            tile.classList.toggle("sel", on);
+            if (on) tile.setAttribute("aria-current", "true");
+            else tile.removeAttribute("aria-current");
+          });
+          if (!arrow) return;
+          var focus = next.querySelector("a.grid-nav" + (prev ? ".prev" : ".next")) || next.querySelector("a.grid-nav");
+          if (focus) focus.focus({ preventScroll: true });
+        }, function () {
+          location.href = a.href;
         });
-        var focus = next.querySelector("a.grid-nav" + cls) || next.querySelector("a.grid-nav");
-        if (focus) focus.focus({ preventScroll: true });
-      }, function () {
-        location.href = a.href;
       });
     });
   }

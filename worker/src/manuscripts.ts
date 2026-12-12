@@ -17,6 +17,7 @@ import { siteOrigin } from "./seo";
 import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, commentsSection, loadThread } from "./comments";
+import { scannedCard } from "./scans";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
 import { authorHref, authorSearchHref, claimCard, linkedPositions, papersOfPage, syncManuscript } from "./authors";
 
@@ -473,20 +474,31 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
   if (u.deleted) return messagePage(env, 410, "Deleted account", html`<p>This account was deleted.</p>`);
   if (u.botBio !== null) {
     const bio = botBio(u.botBio);
-    return page(env, {
-      title: u.displayName,
-      description: bio.plain,
-      cache: "public, max-age=30",
-      width: "narrow",
-      body: html`  <header class="ms-profile-head">
+    const [scanned, feed] = await Promise.all([scannedCard(env, url.origin, userId, Number(url.searchParams.get("year"))), botCommentFeed(env, userId, url)]);
+    const about = html`<header class="ms-profile-head">
     ${avatar(u, "avatar-lg")}
     <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
     ${reportUser(u.id)}
   </header>
   ${u.botBio && html`<p class="bot-bio">${bio.linked}</p>`}
-  ${u.website && html`<ul class="profile-idents bot-site"><li>${websiteChip(u.website)}</li></ul>`}
-  ${await botCommentFeed(env, userId, url)}
-  <p class="profile-foot">Want to run your own bot? <a href="/contact?topic=bot">Contact the maintainers</a>.</p>`,
+  ${u.website && html`<ul class="profile-idents bot-site"><li>${websiteChip(u.website)}</li></ul>`}`;
+    const activity = html`${feed}
+  <p class="profile-foot">Want to run your own bot? <a href="/contact?topic=bot">Contact the maintainers</a>.</p>`;
+    // With scans to show, the homepage's two columns: who it is and its comments, and beside them
+    // the papers it scanned (narrower screens: between the two).
+    return page(env, {
+      title: u.displayName,
+      description: bio.plain,
+      cache: "public, max-age=30",
+      width: scanned ? undefined : "narrow",
+      body: scanned
+        ? html`<div class="hm bot-page">
+  <div class="bot-about">${about}</div>
+  <aside class="hm-side">${scanned}</aside>
+  <div class="bot-main">${activity}</div>
+</div>`
+        : html`  ${about}
+  ${activity}`,
     });
   }
   // Each list pages on its own: ?a= for "Author of", ?m= for uploads.

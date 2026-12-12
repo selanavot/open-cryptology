@@ -27,7 +27,7 @@ export const STALE = `(pdf_key IS NOT NULL AND pdf_maybe_stale = 1 AND withdrawn
 /** All papers of one year: how many have a PDF here, how many wait for review, how many of the
  *  missing ones were withdrawn (ePrint no longer offers those; only a saved copy fills them), and
  *  how many we have but may be outdated (counted in `have` too; none with an upload in review). */
-interface YearStat {
+export interface YearStat {
   year: number;
   total: number;
   have: number;
@@ -50,7 +50,7 @@ interface Cell {
 
 /** Small JSON results kept in the colo's cache for a few minutes, so the homepage doesn't scan
  *  every paper on each view. Falls back to computing when the Cache API isn't there. */
-async function cached<T>(origin: string, key: string, ttl: number, fn: () => Promise<T>): Promise<T> {
+export async function cached<T>(origin: string, key: string, ttl: number, fn: () => Promise<T>): Promise<T> {
   const req = new Request(`${origin}/__cache/missing/${key}`);
   try {
     const hit = await caches.default.match(req);
@@ -136,24 +136,46 @@ const focusYear = (years: YearStat[]): YearStat | undefined => years.find((y) =>
 
 // ---------------------------------------------------------------------------- rendering
 
-const papersWord = (n: number) => `${fmtInt(n)} paper${n === 1 ? "" : "s"}`;
+export const papersWord = (n: number) => `${fmtInt(n)} paper${n === 1 ? "" : "s"}`;
 const pct = (have: number, total: number) => (total ? Math.floor((100 * have) / total) : 100);
 
 /** Share of a year's papers as a CSS length for the tile gradient (unrounded, so a sliver still shows). */
 const share = (n: number, total: number) => `${total ? ((100 * n) / total).toFixed(2) : 100}%`;
 
-/** One tile per year, filled from the bottom: green for papers with an up-to-date PDF here, then
- *  yellow for those whose PDF may be outdated, sand for the rest. The label is the green share. */
+/** A year's tile: of its `total` papers, `cur` fill it in green from the bottom and `fill` (those
+ *  included) in green then yellow; the rest stays sand. The label is the green share. `swap` tiles
+ *  put their year's grid in the card (app.js) instead of following `href`. */
+export interface Tile {
+  year: number;
+  total: number;
+  cur: number;
+  fill: number;
+  href: string;
+  tip: string;
+  swap?: boolean;
+}
+
 /** `selected` gets the .sel outline; `aria` is its aria-current ("page" on its own year page,
- *  "true" for the homepage card's shown grid). */
-function yearTiles(years: YearStat[], selected: number | null = null, aria = "page"): Html {
-  return html`<div class="year-tiles">${years.map((y) => {
-    const current = y.have - y.outdated;
-    const p = pct(current, y.total);
-    const m = missingOf(y);
-    const tip = `${y.year}: ${fmtInt(y.have)} of ${papersWord(y.total)} have a PDF here${m ? ` · ${fmtInt(m)} missing` : ""}${y.gone ? ` (${fmtInt(y.gone)} withdrawn)` : ""}${y.outdated ? ` · ${fmtInt(y.outdated)} may be outdated` : ""}${y.pending ? ` · ${fmtInt(y.pending)} in review` : ""}`;
-    return html`<a class="year-tile${p === 100 ? " full" : ""}${y.year === selected ? " sel" : ""}" href="/${y.year}" style="--cur:${share(current, y.total)};--fill:${share(y.have, y.total)}" title="${tip}"${y.year === selected ? html` aria-current="${aria}"` : ""}><span class="yt-year">${y.year}</span>${p < 100 ? html`<span class="yt-pct">${p}%</span>` : ""}</a>`;
+ *  "true" for a card's shown grid). */
+export function tiles(ts: Tile[], selected: number | null = null, aria = "page"): Html {
+  return html`<div class="year-tiles">${ts.map((t) => {
+    const p = pct(t.cur, t.total);
+    return html`<a class="year-tile${p === 100 ? " full" : ""}${t.year === selected ? " sel" : ""}" href="${t.href}" data-year="${t.year}"${t.swap ? html` data-grid-year="${t.year}"` : ""} style="--cur:${share(t.cur, t.total)};--fill:${share(t.fill, t.total)}" title="${t.tip}"${t.year === selected ? html` aria-current="${aria}"` : ""}><span class="yt-year">${t.year}</span>${p < 100 ? html`<span class="yt-pct">${t.cur > 0 && p === 0 ? "<1" : p}%</span>` : ""}</a>`;
   })}</div>`;
+}
+
+/** One tile per year, filled from the bottom: green for papers with an up-to-date PDF here, then
+ *  yellow for those whose PDF may be outdated, sand for the rest. */
+function yearTiles(years: YearStat[], selected: number | null = null, aria = "page"): Html {
+  return tiles(
+    years.map((y) => {
+      const m = missingOf(y);
+      const tip = `${y.year}: ${fmtInt(y.have)} of ${papersWord(y.total)} have a PDF here${m ? ` · ${fmtInt(m)} missing` : ""}${y.gone ? ` (${fmtInt(y.gone)} withdrawn)` : ""}${y.outdated ? ` · ${fmtInt(y.outdated)} may be outdated` : ""}${y.pending ? ` · ${fmtInt(y.pending)} in review` : ""}`;
+      return { year: y.year, total: y.total, cur: y.have - y.outdated, fill: y.have, href: `/${y.year}`, tip };
+    }),
+    selected,
+    aria,
+  );
 }
 
 /** One square per paper of a year, in number order, each a link to its paper. Missing and outdated
@@ -190,24 +212,29 @@ const legend = (cells: Cell[]) => {
 </ul>`;
 };
 
-/** The homepage card's grid of one year, with arrows to the years beside it, in the tiles' order
- *  (newest first): ‹ goes to the newer year, › to the older one. Without JS
- *  the arrows go to those years' pages; app.js swaps in /__grid/YYYY (gridFragment) instead. */
-function homeGrid(years: YearStat[], shown: YearStat, cells: Cell[]): Html {
-  const i = years.findIndex((y) => y.year === shown.year);
+/** A card's year, with arrows to the years beside it, in the tiles' order (`years` is newest
+ *  first): ‹ goes to the newer year, › to the older one. Without JS the arrows follow `href`;
+ *  app.js swaps in that year's grid instead (the card's .home-grid names where it comes from). */
+export function gridHead(years: number[], shown: number, href: (year: number) => string): Html {
+  const i = years.indexOf(shown);
   const older = years[i + 1];
   const newer = i > 0 ? years[i - 1] : undefined;
   const chevron = (d: string) =>
     html`<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const arrow = (y: YearStat | undefined, cls: string, label: string, d: string) =>
+  const arrow = (y: number | undefined, cls: string, label: string, d: string) =>
     y
-      ? html`<a class="grid-nav ${cls}" href="/${y.year}" data-grid-year="${y.year}" aria-label="${label} (${y.year})" title="${y.year}">${chevron(d)}</a>`
+      ? html`<a class="grid-nav ${cls}" href="${href(y)}" data-grid-year="${y}" aria-label="${label} (${y})" title="${y}">${chevron(d)}</a>`
       : html`<span class="grid-nav ${cls} off" aria-hidden="true">${chevron(d)}</span>`;
+  return html`<p class="grid-head small mt-3 mb-0">${arrow(newer, "prev", "Newer year", "M10 3.5 5.5 8l4.5 4.5")}<strong>${shown}</strong>${arrow(older, "next", "Older year", "M6 3.5 10.5 8 6 12.5")}</p>`;
+}
+
+/** The homepage card's grid of one year (/__grid/YYYY: gridFragment). */
+function homeGrid(years: YearStat[], shown: YearStat, cells: Cell[]): Html {
   // The three add up to the year's total: green squares, papers with no PDF yet (an upload in
   // review included), yellow squares.
   const counts = `${fmtInt(shown.have - shown.outdated)} available, ${fmtInt(shown.total - shown.have)} missing, ${fmtInt(shown.outdated)} outdated`;
-  return html`<div class="home-grid" data-year="${shown.year}">
-  <p class="grid-head small mt-3 mb-0">${arrow(newer, "prev", "Newer year", "M10 3.5 5.5 8l4.5 4.5")}<strong>${shown.year}</strong>${arrow(older, "next", "Older year", "M6 3.5 10.5 8 6 12.5")}</p>
+  return html`<div class="home-grid" data-year="${shown.year}" data-src="/__grid/">
+  ${gridHead(years.map((y) => y.year), shown.year, (y) => `/${y}`)}
   <p class="grid-counts small mb-1">${counts}</p>
   ${paperGrid(shown.year, cells, true)}
   ${legend(cells)}
