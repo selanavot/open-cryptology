@@ -1,6 +1,7 @@
 // Bot scans: which approved bots read a paper, which copy of it, and what they left there. On the
 // paper's page it is a status box between the authors and the abstract, one row per bot: a green
-// tick if it read the copy we serve, a grey one for an older copy, a dashed ring for none yet.
+// tick if it read the copy we serve (the tick says it; the row spends no words on it), a grey one
+// and "Older version" for an older copy, a dashed ring for none yet.
 //
 // A scan is the bot's own report (docs/ACCOUNTS.md, "Report scans and take run requests"):
 //   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?, finished_at?, comments?}
@@ -232,13 +233,15 @@ const NOTES: Record<string, string> = {
   origin: "Cross-site requests aren’t accepted.",
 };
 
-const svg = (inner: Html): Html => html`<svg class="scan-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${inner}</svg>`;
+/** A row's mark. It is the only thing that says "this version", so it carries that as its name (and tooltip). */
+const svg = (label: string, inner: Html): Html =>
+  html`<svg class="scan-icon" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="${label}"><title>${label}</title>${inner}</svg>`;
 const TICK = "M4.6 8.3l2.2 2.2 4.6-4.8";
 const ICON: Record<BotScan["read"] | "running", Html> = {
-  current: svg(html`<circle cx="8" cy="8" r="8" fill="currentColor"/><path d="${TICK}" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`),
-  older: svg(html`<circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="${TICK}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`),
-  none: svg(html`<circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.9 2.2"/>`),
-  running: svg(html`<circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".25"/><path d="M8 1.25a6.75 6.75 0 0 1 6.75 6.75" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>`),
+  current: svg("Scanned this version", html`<circle cx="8" cy="8" r="8" fill="currentColor"/><path d="${TICK}" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`),
+  older: svg("Scanned an older version", html`<circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="${TICK}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`),
+  none: svg("Not scanned yet", html`<circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.9 2.2"/>`),
+  running: svg("Scanning now", html`<circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".25"/><path d="M8 1.25a6.75 6.75 0 0 1 6.75 6.75" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>`),
 };
 
 /** The box on a paper's page; "" when no bot has anything to show. `url` is the page's: after Run
@@ -257,19 +260,23 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     // Each count opens the comments in place (app.js); without it, it is a link to the first of them.
     const toggle = (href: string, text: string, opens = "left") => html`<a class="scan-toggle" href="${href}" role="button" aria-expanded="false" data-opens="${opens}">${text}</a>`;
     const panel = (kind: string) => html`<div class="scan-comments" data-kind="${kind}" data-url="/${s.target}/scans/comments?bot=${c.bot.id}&amp;kind=${kind}" hidden></div>`;
-    const here = c.own ? html`${toggle(`#${c.first ? `comment-${c.first}` : "comments"}`, `left ${n(c.own)}`)}${chip}` : "";
+    // A read of the copy we serve needs no words (the green tick says it), so its summary starts the line.
+    const cap = c.read === "current";
+    const here = c.own ? html`${toggle(`#${c.first ? `comment-${c.first}` : "comments"}`, `${cap ? "Left" : "left"} ${n(c.own)}`)}${chip}` : "";
     // What the run left on other pages: "left 1 comment on 2023/929", or after this page's own, "1 more on 2023/929".
     const there = c.elsewhere.reduce((n, e) => n + e.n, 0);
     const pages = html`${c.elsewhere.slice(0, 3).map((e, i) => html`${i ? ", " : ""}<a href="/comments/${e.first}">${e.target}</a>`)}${c.elsewhere.length > 3 ? html` and ${toggle(`/comments/${c.elsewhere[3].first}`, `${c.elsewhere.length - 3} more`)}` : ""}`;
-    const away = there ? html`${toggle(`/comments/${c.elsewhere[0].first}`, here ? `${there} more` : `left ${n(there)}`)} on ${pages}` : "";
-    const left = here && away ? html`${here} · ${away}` : here || away || "no comments";
+    const away = there ? html`${toggle(`/comments/${c.elsewhere[0].first}`, here ? `${there} more` : `${cap ? "Left" : "left"} ${n(there)}`)} on ${pages}` : "";
+    const left = here && away ? html`${here} · ${away}` : here || away || (cap ? "Left no comments" : "left no comments");
     const mark = c.run ? "running" : c.read;
     return html`<li class="scan" data-state="${mark}">
         ${ICON[mark]}
         <a class="scan-bot" href="/u/${c.bot.id}">${avatar(c.bot, "avatar-xs")}${c.bot.displayName}</a>
         <span class="scan-line">${c.read === "none"
           ? c.run ? "Scanning this version" : "Not scanned yet"
-          : html`${c.read === "current" ? "This version" : old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
+          : c.read === "current"
+            ? left
+            : html`${old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
         <span class="scan-meta">${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${c.at && c.report && " · "}${c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}</span>
         ${c.ids.got.length > 0 && html`<span class="scan-got">Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}

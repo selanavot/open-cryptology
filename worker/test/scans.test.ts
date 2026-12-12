@@ -33,7 +33,7 @@ const put = (t: TestWorker, bot: Who | undefined, body: unknown, id = ID) => t.p
 const listen = (t: TestWorker, bot: Who) => t.get("/api/scans/requests", bot);
 const runNow = (t: TestWorker, who: Who | undefined, bot: Who, id = ID) => t.form(`/${id}/scans`, { bot: bot.id }, who);
 const box = async (t: TestWorker, id = ID) => /<section id="bot-scans"[\s\S]*?<\/section>/.exec(await t.text(`/${id}`))?.[0] ?? "";
-/** A row's summary as text: "This version · left 3 comments on 2023/100, 2023/200". */
+/** A row's summary as text: "Left 3 comments on 2023/100, 2023/200". */
 const line = (b: string) => {
   const inner = /<span class="scan-line">([\s\S]*?)<\/span>\s*<span class="scan-meta"/.exec(b)?.[1] ?? "";
   // the text between the tags (test output only: nothing is rendered from it)
@@ -67,7 +67,9 @@ test("a bot reports a scan: progress while it runs, then the tick and its report
   assert.equal((await put(t, bot, { state: "done" })).status, 200);
   b = await box(t);
   assert.match(b, /data-state="current"/);
-  assert.match(b, /This version · no comments/);
+  assert.equal(line(b), "Left no comments");
+  assert.match(b, /role="img" aria-label="Scanned this version"><title>Scanned this version<\/title>/);
+  assert.doesNotMatch(b, /This version/);
   assert.match(b, /<a href="https:\/\/bot\.example\/2025\/542" rel="noopener">Full report/, "the report link is kept from the earlier report");
   assert.doesNotMatch(b, /Run now|scan-progress/);
 
@@ -125,7 +127,7 @@ test("an older copy: a grey tick, with Run now once the bot listens", async () =
   assert.equal((await put(t, bot, { state: "done", version: `https://opencryptology.test/${ID}/versions/${OLD}.pdf` })).status, 200);
   let b = await box(t);
   assert.match(b, /data-state="older"/);
-  assert.match(b, new RegExp(`<a href="/${ID}/versions/${OLD}\\.pdf" rel="nofollow" title="Copy captured 2025-03-01">Older version</a> · no comments`));
+  assert.match(b, new RegExp(`<a href="/${ID}/versions/${OLD}\\.pdf" rel="nofollow" title="Copy captured 2025-03-01">Older version</a> · left no comments`));
   assert.doesNotMatch(b, /Run now/, "no button for a bot that isn't taking requests");
   assert.equal((await listen(t, bot)).status, 200);
   b = await box(t);
@@ -212,8 +214,8 @@ test("a bot's post counts as a read of the copy it is about", async () => {
   const id = ((await r.json()) as { id: number }).id;
   const b = await box(t);
   assert.match(b, /data-state="current"/);
-  assert.equal(line(b), "This version · left 1 comment");
-  assert.match(b, new RegExp(`<a class="scan-toggle" href="#comment-${id}" role="button" aria-expanded="false" data-opens="left">left 1 comment</a>`));
+  assert.equal(line(b), "Left 1 comment");
+  assert.match(b, new RegExp(`<a class="scan-toggle" href="#comment-${id}" role="button" aria-expanded="false" data-opens="left">Left 1 comment</a>`));
   assert.equal((b.match(/<li class="scan"/g) ?? []).length, 1);
 });
 
@@ -251,7 +253,7 @@ test("a bot that reports scans: what it left and what it received are two lines"
 
   // the paper that was read: one line, saying where its comment went
   b = await box(t, "2025/700");
-  assert.equal(line(b), `This version · left 1 comment on ${ID}`);
+  assert.equal(line(b), `Left 1 comment on ${ID}`);
   assert.equal(got(b), "");
 });
 
@@ -271,8 +273,8 @@ test("a run says which comments it left, and the row says where they went", asyn
   assert.equal(r.status, 200, await r.clone().text());
   assert.deepEqual(((await r.json()) as { comments: number[] }).comments, [a, b2, c], "only the bot's own comments are kept");
   let b = await box(t);
-  assert.equal(line(b), "This version · left 3 comments on 2023/100, 2023/200");
-  assert.match(b, new RegExp(`<a class="scan-toggle" href="/comments/${a}" role="button" aria-expanded="false" data-opens="left">left 3 comments</a> on <a href="/comments/${a}">2023/100</a>, <a href="/comments/${c}">2023/200</a>`));
+  assert.equal(line(b), "Left 3 comments on 2023/100, 2023/200");
+  assert.match(b, new RegExp(`<a class="scan-toggle" href="/comments/${a}" role="button" aria-expanded="false" data-opens="left">Left 3 comments</a> on <a href="/comments/${a}">2023/100</a>, <a href="/comments/${c}">2023/200</a>`));
   assert.match(b, new RegExp(`<div class="scan-comments" data-kind="left" data-url="/${ID}/scans/comments\\?bot=${bot.id}&amp;kind=left" hidden></div>`));
   assert.equal(got(b), "");
   const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { comments: number; comments_elsewhere: { on: string; comments: number; url: string }[] }[] };
@@ -286,19 +288,19 @@ test("a run says which comments it left, and the row says where they went", asyn
   const here = await post(ID);
   await put(t, bot, { state: "done", comments: [a, here] });
   b = await box(t);
-  assert.equal(line(b), "This version · left 1 comment · 1 more on 2023/100");
-  assert.match(b, new RegExp(`href="#comment-${here}" role="button" aria-expanded="false" data-opens="left">left 1 comment</a>`));
+  assert.equal(line(b), "Left 1 comment · 1 more on 2023/100");
+  assert.match(b, new RegExp(`href="#comment-${here}" role="button" aria-expanded="false" data-opens="left">Left 1 comment</a>`));
 
   // a later report of the same run keeps them; a new run starts with none
   await put(t, bot, { state: "running" });
   await put(t, bot, { state: "running", comments: [c] });
   await put(t, bot, { state: "done" });
   // the comment on this page is no longer this run's own: the first line drops it, the second has it
-  assert.equal(line(await box(t)), "This version · left 1 comment on 2023/200");
+  assert.equal(line(await box(t)), "Left 1 comment on 2023/200");
   assert.equal(got(await box(t)), "Received 1 comment from other papers");
   await put(t, bot, { state: "running" });
   await put(t, bot, { state: "done" });
-  assert.equal(line(await box(t)), "This version · no comments");
+  assert.equal(line(await box(t)), "Left no comments");
 
   assert.equal(await errorOf(await put(t, bot, { state: "done", comments: "12" })), "bad_comments");
   assert.equal(await errorOf(await put(t, bot, { state: "done", comments: [1.5] })), "bad_comments");
