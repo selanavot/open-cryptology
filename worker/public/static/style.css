@@ -830,6 +830,8 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .scan-bot .avatar-xs { margin-right: .5rem; }
 .scan-line { grid-column: 3; }
 .scan-line .cm-flair { margin-left: .25rem; vertical-align: .08em; }
+/* its second line: the comments scans of other papers left on this page */
+.scan-got { grid-column: 3 / -1; margin-top: .15rem; color: var(--muted); font-size: .875rem; }
 .scan-meta { grid-column: 4; color: var(--muted); font-size: .85rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .scan-run-form { grid-column: 5; justify-self: end; margin: 0; }
 .scan-run { padding: .2rem .65rem; border-color: var(--border); border-radius: .4rem; background: var(--sand-2); color: var(--text); font-weight: 500; white-space: nowrap; }
@@ -842,6 +844,23 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 @keyframes scan-slide { to { left: 60%; } }
 @media (prefers-reduced-motion: reduce) { .scan[data-state="running"] .scan-icon, .scan-bar i { animation: none; } }
 .scan-refused { justify-content: flex-end; margin-top: .2rem; color: #a12a1c; }
+/* a count in a row opens the comments it counts (app.js): a drawer under the row, on sand, with
+   each comment as its own white card headed by the paper it is on */
+.scan-toggle { white-space: nowrap; }
+.scan-toggle::after { content: ""; display: inline-block; width: .38em; height: .38em; margin: 0 .1em 0 .4em; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-.2em) rotate(45deg); transition: transform .15s; }
+.scan-toggle[aria-expanded="true"] { padding: .12rem .55rem; border-radius: 999px; background: var(--nav); color: var(--text); font-weight: 600; text-decoration: none; }
+.scan-toggle[aria-expanded="true"]::after { transform: translateY(.05em) rotate(-135deg); }
+.scan-comments { grid-column: 1 / -1; margin: .7rem -1rem -.65rem; padding: .9rem 1rem 1rem; border-top: 1px solid var(--border); background: var(--sand-2); box-shadow: inset 0 4px 5px -4px rgba(60, 45, 10, .18); }
+.scan-comments.is-loading { color: var(--muted); font-size: .85rem; }
+.scan-card { padding: 0 .95rem .3rem; border: 1px solid var(--border); border-radius: .6rem; background: #fff; box-shadow: 0 1px 2px rgba(60, 45, 10, .06); overflow: hidden; }
+.scan-card + .scan-card { margin-top: .75rem; }
+.scan-card-where { display: flex; align-items: baseline; gap: .55rem; min-width: 0; margin: 0 -.95rem; padding: .45rem .95rem; border-bottom: 1px solid var(--line); background: var(--sand); color: var(--muted); font-size: .82rem; }
+.scan-card-paper { flex: none; font-weight: 650; font-variant-numeric: tabular-nums; }
+.scan-card-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scan-card .cm-post-title { margin-top: .6rem; }
+.scan-card .cm-post-title a, .scan-card .cm-post-title a:visited { color: var(--text); }
+.scan-card .cm-actions { margin-top: .2rem; }
+.scan-card-date { margin-left: .5rem; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
 .bot-scans .meta-more { margin: 0; padding: .5rem 1rem; }
 .bot-scans .meta-more[open] { padding-bottom: 0; }
 .bot-scans .meta-more .scans { margin: .5rem -1rem 0; }
@@ -852,13 +871,15 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
   .scan-meta { grid-column: 3; grid-row: 1; }
   .scan-run-form { grid-column: 4; grid-row: 1; }
   .scan-line { grid-column: 2 / -1; grid-row: 2; }
+  .scan-got { grid-column: 2 / -1; grid-row: 3; margin-top: 0; }
   .scan-progress { grid-column: 2 / -1; grid-row: auto; }
+  .scan-comments { grid-row: auto; }
   .scan-refused { justify-content: flex-start; margin-top: 0; }
 }
 @container (max-width: 26rem) {
   .scan, .scans.has-run .scan { grid-template-columns: 1rem minmax(0, 1fr) auto; }
   .scan-run-form { grid-column: 3; }
-  .scan-meta { grid-column: 2 / -1; grid-row: 3; }
+  .scan-meta { grid-column: 2 / -1; grid-row: 4; }
   .scan-progress { flex-wrap: wrap; gap: .3rem .65rem; }
   .scan-bar { width: 100%; }
 }

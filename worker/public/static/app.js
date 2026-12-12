@@ -532,6 +532,8 @@
       timer = setTimeout(refresh, 4000);
     }
     function refresh() {
+      // Not while someone is reading a row's comments: the new box would close them.
+      if (sec.querySelector(".scan-comments:not([hidden])")) { timer = null; timer = setTimeout(refresh, 4000); return; }
       fetch(url, { credentials: "same-origin", cache: "no-store" })
         .then(function (r) { return r.ok ? r.text() : ""; })
         .then(function (text) {
@@ -550,6 +552,57 @@
     }
     document.addEventListener("visibilitychange", plan);
     plan();
+
+    // A count in a row ("left 6 comments", "Received 2 comments") opens those comments as cards
+    // under the row, fetched once. Delegated from the document: the box itself is replaced during a run.
+    document.addEventListener("click", function (e) {
+      var tg = e.target.closest && e.target.closest("#bot-scans .scan-toggle");
+      if (!tg || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      var row = tg.closest(".scan");
+      var kind = tg.getAttribute("data-opens");
+      var panel = row && row.querySelector('.scan-comments[data-kind="' + kind + '"]');
+      if (!panel) return;
+      e.preventDefault();
+      var open = panel.hidden;
+      panel.hidden = !open;
+      row.querySelectorAll('.scan-toggle[data-opens="' + kind + '"]').forEach(function (x) { x.setAttribute("aria-expanded", open ? "true" : "false"); });
+      if (!open || panel.getAttribute("data-loaded")) return;
+      panel.setAttribute("data-loaded", "1");
+      panel.classList.add("is-loading");
+      panel.textContent = "Loading…";
+      fetch(panel.getAttribute("data-url"), { credentials: "same-origin", cache: "no-store" })
+        .then(function (r) { return r.ok ? r.text() : Promise.reject(); })
+        .then(function (text) {
+          panel.classList.remove("is-loading");
+          panel.innerHTML = text;
+          withTex(function () { texIn(panel); });
+        })
+        .catch(function () { location.assign(tg.href); });
+    });
+    // The arrows on those cards: as in the discussion (setupComments), with the score they answer.
+    document.addEventListener("submit", function (e) {
+      var form = e.target;
+      if (!form.matches || !form.matches("#bot-scans .cm-vote") || !e.submitter) return;
+      var next = "/comments/" + form.closest("[data-comment]").getAttribute("data-comment");
+      if (!/(?:^|;\s*)oc_login=/.test(document.cookie)) {
+        e.preventDefault();
+        if (!(window.ocLogin && window.ocLogin("Log in or create an account to vote", next))) location.assign("/account?next=" + encodeURIComponent(next));
+        return;
+      }
+      if (!window.URLSearchParams) return;
+      e.preventDefault();
+      fetch(form.action, { method: "POST", credentials: "same-origin", headers: { accept: "application/json" }, body: new URLSearchParams({ vote: e.submitter.value }) })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d && d.error === "signin") return location.assign("/account?next=" + encodeURIComponent(next));
+          if (!d || typeof d.score !== "number") return;
+          form.querySelector(".cm-score").textContent = d.score;
+          form.classList.toggle("is-up", d.vote > 0);
+          form.classList.toggle("is-down", d.vote < 0);
+          form.querySelector(".cm-up").setAttribute("aria-pressed", d.vote > 0 ? "true" : "false");
+          form.querySelector(".cm-down").setAttribute("aria-pressed", d.vote < 0 ? "true" : "false");
+        }, function () { /* leave it as it was */ });
+    });
   }
 
   function setupComments() {

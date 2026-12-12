@@ -627,18 +627,3 @@ CREATE TABLE IF NOT EXISTS scan_bots (
   bot_id        TEXT PRIMARY KEY,            -- users.id
   listening_at  TEXT NOT NULL
 );
-
--- bot scans: which scan left a comment (2026-12): worker/src/scans.ts. Run on an existing database with:
---   sed -n '/^-- bot scans: which scan left a comment/,$p' db/schema.sql
--- (every statement is idempotent).
--- scans.posted, one row per comment, to find the scan behind a comment: a bot's comment on a
--- paper's page often comes from its scan of another paper ("1 comment from 2025/891").
-CREATE TABLE IF NOT EXISTS scan_comments (
-  comment_id  INTEGER NOT NULL,              -- comments.id
-  scan_id     INTEGER NOT NULL,              -- scans.id
-  PRIMARY KEY (comment_id, scan_id)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS scan_comments_scan ON scan_comments(scan_id);
--- For scans reported before this table.
-INSERT OR IGNORE INTO scan_comments (comment_id, scan_id)
-  SELECT j.value, s.id FROM scans s, json_each(s.posted) j WHERE s.posted IS NOT NULL;
