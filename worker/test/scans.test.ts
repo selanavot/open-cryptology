@@ -226,6 +226,49 @@ test("once a bot reports scans, its posts no longer say what it read", async () 
   assert.match(await box(t, "2025/700"), /data-state="current"[\s\S]*This version · no comments/);
 });
 
+test("a run says which comments it left, and the row says where they went", async () => {
+  const t = await testWorker();
+  paper(t); // the paper the bot reads
+  for (const id of ["2023/100", "2023/200"]) t.paper(id, ["Eve"]); // earlier papers it posts on
+  const bot = await approvedBot(t);
+  const post = async (id: string, who: Who = bot) =>
+    ((await (await t.postJson(`/api/papers/${id}/comments`, { title: "Later work", body: `${ID} extends this.` }, who)).json()) as { id: number }).id;
+  const a = await post("2023/100");
+  const b2 = await post("2023/100");
+  const c = await post("2023/200");
+  const notMine = await post("2023/200", await t.bot("Other"));
+
+  const r = await put(t, bot, { state: "done", comments: [c, a, b2, notMine, 99999] });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual(((await r.json()) as { comments: number[] }).comments, [a, b2, c], "only the bot's own comments are kept");
+  let b = await box(t);
+  assert.match(b, new RegExp(`This version · left 3 comments on <a href="/comments/${a}">2023/100</a>, <a href="/comments/${c}">2023/200</a>`));
+  const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { comments: number; comments_elsewhere: { on: string; comments: number; url: string }[] }[] };
+  assert.deepEqual(pub.scans[0].comments_elsewhere, [
+    { on: "2023/100", comments: 2, url: `https://opencryptology.test/comments/${a}` },
+    { on: "2023/200", comments: 1, url: `https://opencryptology.test/comments/${c}` },
+  ]);
+  assert.equal(pub.scans[0].comments, 0);
+
+  // one on this page too: it comes first, the rest are "more on"
+  const here = await post(ID);
+  await put(t, bot, { state: "done", comments: [a, here] });
+  b = await box(t);
+  assert.match(b, new RegExp(`<a href="#comment-${here}">left 1 comment</a> · 1 more on <a href="/comments/${a}">2023/100</a>`));
+
+  // a later report of the same run keeps them; a new run starts with none
+  await put(t, bot, { state: "running" });
+  await put(t, bot, { state: "running", comments: [c] });
+  await put(t, bot, { state: "done" });
+  assert.match(await box(t), new RegExp(`1 more on <a href="/comments/${c}">2023/200</a>`));
+  await put(t, bot, { state: "running" });
+  await put(t, bot, { state: "done" });
+  assert.doesNotMatch(await box(t), /more on/);
+
+  assert.equal(await errorOf(await put(t, bot, { state: "done", comments: "12" })), "bad_comments");
+  assert.equal(await errorOf(await put(t, bot, { state: "done", comments: [1.5] })), "bad_comments");
+});
+
 test("a request nobody picked up lapses, and a run that goes quiet has failed", async () => {
   const t = await testWorker();
   paper(t);

@@ -3,12 +3,14 @@
 // tick if it read the copy we serve, a grey one for an older copy, a dashed ring for none yet.
 //
 // A scan is the bot's own report (docs/ACCOUNTS.md, "Report scans and take run requests"):
-//   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?, finished_at?}
+//   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?, finished_at?, comments?}
 //   GET  /api/scans/requests      an approved bot: the runs people asked it for (it polls this)
 //   GET  /api/papers/<id>/scans   anyone: the box as JSON
 // A bot that has never reported a scan still gets a row: a post of its counts as a read of the
 // copy the post is about. Once a bot reports scans, only those say what it read: its posts may come
 // from runs on other papers (Future Work reads a paper and posts on the earlier papers it is about).
+// A scan may list the comments its run left ("comments"): the row then says where they went
+// ("left 1 comment on 2023/929"), since they are often not on the paper that was read.
 //
 // Run now (POST /<id>/scans, bot=<id>): a signed-in person asks a bot for a run on the copy we
 // serve. It shows while the bot is listening (it asked for its requests in the last few minutes)
@@ -35,6 +37,7 @@ const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts
 const POLL_SECONDS = 10; // what we tell a bot: how often to ask for its requests
 const PROGRESS_MAX = 120;
 const URL_MAX = 300;
+const POSTED_MAX = 100; // comments one run may list
 const NEW_MS = 86400_000; // "(2 new)" beside a bot's comments: for this long after the run that left them
 const SKEW_MS = 5 * 60_000; // how far ahead of our clock a reported finished_at may be
 
@@ -46,13 +49,22 @@ interface Row {
   state: State;
   progress: string | null;
   report_url: string | null;
+  posted: string | null; // JSON array of comments.id
   requested_at: string | null;
   started_at: string | null;
   updated_at: string;
   finished_at: string | null;
 }
 /** Every column but requested_by, which no query here reads back. */
-const COLS = "bot_id, target, version, state, progress, report_url, requested_at, started_at, updated_at, finished_at";
+const COLS = "bot_id, target, version, state, progress, report_url, posted, requested_at, started_at, updated_at, finished_at";
+const postedIds = (r: Row | undefined): number[] => {
+  try {
+    const a: unknown = JSON.parse(r?.posted ?? "[]");
+    return Array.isArray(a) ? a.filter((x): x is number => Number.isInteger(x)) : [];
+  } catch {
+    return [];
+  }
+};
 const APPROVED = "u.bot_bio IS NOT NULL AND u.bot_approved_at IS NOT NULL AND u.deleted_at IS NULL AND u.suspended_at IS NULL";
 
 /** What a row means now: a request the bot never started is as if nobody asked (null), and a run
@@ -78,6 +90,7 @@ export interface BotScan {
   fresh: number; // of those, since its last run began
   first: number | null; // the first of them (comments.id)
   open: string | null; // its worst open Issue's severity
+  elsewhere: { target: string; n: number; first: number }[]; // what the read's run left on other pages
   canRun: boolean; // Run now shows
 }
 export interface Scans {
@@ -122,6 +135,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
   const cur = t.versions.current;
 
   const out: BotScan[] = [];
+  const left = new Map<BotScan, number[]>(); // the comments each shown read's run listed
   for (const b of bots) {
     const bot = t.people.get(b.id) ?? others.get(b.id);
     if (!bot || bot.deleted) continue;
@@ -141,7 +155,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
     const canRun = runnable && listening && !!cur && read !== "current" && !run;
     if (read === "none" && !run && !canRun && st !== "failed" && !p) continue;
     const since = byScan?.started_at;
-    out.push({
+    const row: BotScan = {
       bot,
       read,
       version,
@@ -155,8 +169,30 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
       fresh: p && since && byScan.finished_at && now - Date.parse(byScan.finished_at) < NEW_MS ? p.dates.filter((d) => d >= since).length : 0,
       first: p?.first ?? null,
       open: p?.open ?? null,
+      elsewhere: [],
       canRun,
-    });
+    };
+    out.push(row);
+    left.set(row, postedIds(byScan));
+  }
+  // Where those comments are: the ones on other pages show as "left 1 comment on 2023/929".
+  const ids = [...new Set([...left.values()].flat())];
+  if (ids.length) {
+    const found = await env.DB.prepare("SELECT id, target, user_id FROM comments WHERE state = 'visible' AND id IN (SELECT value FROM json_each(?1)) ORDER BY id")
+      .bind(JSON.stringify(ids))
+      .all<{ id: number; target: string; user_id: string }>();
+    const where = new Map(found.results.map((x) => [x.id, x]));
+    for (const [row, mine] of left) {
+      const by = new Map<string, { target: string; n: number; first: number }>();
+      for (const id of [...mine].sort((a, b) => a - b)) {
+        const c = where.get(id);
+        if (!c || c.user_id !== row.bot.id || c.target === t.target) continue;
+        const e = by.get(c.target) ?? { target: c.target, n: 0, first: id };
+        e.n++;
+        by.set(c.target, e);
+      }
+      row.elsewhere = [...by.values()];
+    }
   }
   const order = ["current", "older", "none"];
   out.sort((a, b) => rank(a.open) - rank(b.open) || b.posts - a.posts || order.indexOf(a.read) - order.indexOf(b.read) || (a.bot.displayName < b.bot.displayName ? -1 : 1));
@@ -198,9 +234,14 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     const sev = SEVERITY.find((l) => l.key === c.open);
     const old = c.read === "older" ? s.versions.find((v) => v.key === c.version) : undefined;
     const said = note && noteBot === c.bot.id ? note : "";
-    const left = c.posts
+    const here = c.posts
       ? html`<a href="#${c.first ? `comment-${c.first}` : "comments"}">left ${c.posts} ${c.posts === 1 ? "comment" : "comments"}</a>${c.fresh > 0 && c.fresh < c.posts ? ` (${c.fresh} new)` : ""}${sev && html` <a class="cm-flair cm-flair-issue cm-sev cm-sev-${sev.key}" href="/severity#${sev.key}" title="${sev.label}: ${sev.short}">${sev.label} issue</a>`}`
-      : "no comments";
+      : "";
+    // What the run left on other pages: "left 1 comment on 2023/929", or after this page's own, "1 more on 2023/929".
+    const there = c.elsewhere.reduce((n, e) => n + e.n, 0);
+    const pages = html`${c.elsewhere.slice(0, 3).map((e, i) => html`${i ? ", " : ""}<a href="/comments/${e.first}">${e.target}</a>`)}${c.elsewhere.length > 3 ? ` and ${c.elsewhere.length - 3} more` : ""}`;
+    const away = there ? html`${here ? `${there} more on ` : `left ${there} ${there === 1 ? "comment" : "comments"} on `}${pages}` : "";
+    const left = here && away ? html`${here} · ${away}` : here || away || "no comments";
     const mark = c.run ? "running" : c.read;
     return html`<li class="scan" data-state="${mark}">
         ${ICON[mark]}
@@ -217,7 +258,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
   };
 
   // With many bots, only the ones that left something, are running or can be run show; the rest fold away.
-  const quiet = s.bots.length > 4 ? s.bots.filter((c) => !c.posts && !c.canRun && !c.run && !c.failed) : [];
+  const quiet = s.bots.length > 4 ? s.bots.filter((c) => !c.posts && !c.elsewhere.length && !c.canRun && !c.run && !c.failed) : [];
   const shown = s.bots.filter((c) => !quiet.includes(c));
   const current = s.bots.filter((c) => c.read === "current").length;
   return html`<section id="bot-scans" class="bot-scans" data-url="/${s.target}/scans">
@@ -272,6 +313,7 @@ function botJson(origin: string, target: string, c: BotScan) {
     read_at: c.at,
     report_url: c.report,
     comments: c.posts,
+    comments_elsewhere: c.elsewhere.map((e) => ({ on: e.target, comments: e.n, url: `${origin}/comments/${e.first}` })),
     running: c.run,
     progress: c.progress,
     last_run_failed: c.failed,
@@ -287,6 +329,7 @@ function rowJson(origin: string, r: Row) {
     state: r.state,
     progress: r.progress,
     report_url: r.report_url,
+    comments: postedIds(r),
     requested_at: r.requested_at,
     started_at: r.started_at,
     updated_at: r.updated_at,
@@ -320,6 +363,17 @@ async function report(req: Request, env: Env, origin: string, id: string): Promi
   const given = f.report_url == null || f.report_url === "" ? null : String(f.report_url);
   const reportUrl = given && given.length <= URL_MAX ? safeUrl(given) : null;
   if (given && !reportUrl) return err(400, "bad_report_url", `"report_url" is an http(s) URL of at most ${URL_MAX} characters.`);
+  // The comments this run left, on any paper: only the bot's own are kept.
+  let posted: string | null = null;
+  if (f.comments != null) {
+    const ids = Array.isArray(f.comments) ? (f.comments as unknown[]) : null;
+    if (!ids || ids.length > POSTED_MAX || ids.some((x) => !Number.isInteger(x) || (x as number) < 1))
+      return err(400, "bad_comments", `"comments" lists the ids of the comments this run left, on any paper: up to ${POSTED_MAX} of them.`);
+    const own = ids.length
+      ? await env.DB.prepare("SELECT id FROM comments WHERE user_id = ?1 AND id IN (SELECT value FROM json_each(?2)) ORDER BY id").bind(bot.id, JSON.stringify(ids)).all<{ id: number }>()
+      : { results: [] };
+    posted = JSON.stringify(own.results.map((x) => x.id));
+  }
   const now = new Date().toISOString();
   // A run reported after the fact (a backfill) says when it really ended; otherwise that is now.
   let ended = state === "running" ? null : now;
@@ -330,15 +384,16 @@ async function report(req: Request, env: Env, origin: string, id: string): Promi
     ended = new Date(t).toISOString();
   }
   await env.DB.prepare(
-    `INSERT INTO scans (bot_id, target, version, state, progress, report_url, started_at, updated_at, finished_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?9, ?7, ?8)
+    `INSERT INTO scans (bot_id, target, version, state, progress, report_url, started_at, updated_at, finished_at, posted)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?9, ?7, ?8, ?10)
      ON CONFLICT (bot_id, target, version) DO UPDATE SET state = excluded.state, progress = excluded.progress,
        report_url = COALESCE(excluded.report_url, scans.report_url),
+       posted = CASE WHEN excluded.posted IS NOT NULL THEN excluded.posted WHEN scans.state = 'running' THEN scans.posted ELSE NULL END,
        started_at = CASE WHEN scans.state = 'running' THEN scans.started_at ELSE excluded.started_at END,
        updated_at = excluded.updated_at, finished_at = excluded.finished_at`,
   )
     // started_at: kept from the run's own "running" reports; else when it ended (a run reported in one go)
-    .bind(bot.id, id, version, state, progress, reportUrl, now, ended, ended ?? now)
+    .bind(bot.id, id, version, state, progress, reportUrl, now, ended, ended ?? now, posted)
     .run();
   const r = await env.DB.prepare(`SELECT ${COLS} FROM scans WHERE bot_id = ?1 AND target = ?2 AND version = ?3`).bind(bot.id, id, version).first<Row>();
   return json(rowJson(origin, r!), 200, NO_STORE);
@@ -401,7 +456,7 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
      SELECT ?1, ?2, ?3, 'requested', ?4, ?5, ?5
       WHERE (SELECT COUNT(*) FROM scans WHERE requested_by = ?4 AND requested_at > ?6) < ?7
         AND (SELECT COUNT(*) FROM scans WHERE requested_at > ?6) < ?8
-     ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'requested', progress = NULL, requested_by = excluded.requested_by,
+     ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'requested', progress = NULL, posted = NULL, requested_by = excluded.requested_by,
        requested_at = excluded.requested_at, updated_at = excluded.updated_at, started_at = NULL, finished_at = NULL
       WHERE scans.state = 'failed' OR (scans.state = 'requested' AND scans.requested_at < ?9) OR (scans.state = 'running' AND scans.updated_at < ?10)`,
   )

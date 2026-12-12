@@ -611,6 +611,7 @@ CREATE TABLE IF NOT EXISTS scans (
   state         TEXT NOT NULL,               -- requested | running | done | failed
   progress      TEXT,                        -- while running: one line from the bot
   report_url    TEXT,                        -- the bot's own page about this run
+  posted        TEXT,                        -- JSON array of comments.id: what this run left, on any paper
   requested_by  TEXT,                        -- users.id of who asked; never shown, and never sent to anyone
   requested_at  TEXT,
   started_at    TEXT,                        -- when the bot began this run
