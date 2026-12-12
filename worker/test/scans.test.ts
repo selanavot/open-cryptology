@@ -87,6 +87,26 @@ test("only an approved bot reports scans, and only well-formed ones", async () =
   assert.equal(asker(t).length, 0);
 });
 
+test("a run reported after the fact keeps its own date", async () => {
+  const t = await testWorker();
+  paper(t);
+  const bot = await approvedBot(t);
+  const r = await put(t, bot, { state: "done", finished_at: "2026-03-04T05:06:07+01:00", report_url: "https://bot.example/2025/542" });
+  assert.equal(r.status, 200, await r.clone().text());
+  const j = (await r.json()) as { started_at: string; finished_at: string; updated_at: string };
+  assert.deepEqual([j.started_at, j.finished_at], ["2026-03-04T04:06:07.000Z", "2026-03-04T04:06:07.000Z"]);
+  assert.ok(j.updated_at > "2026-12");
+  assert.match(await box(t), /<time datetime="2026-03-04T04:06:07\.000Z">2026-03-04<\/time>/);
+  // only for a run that has ended, and not in the future
+  assert.equal(await errorOf(await put(t, bot, { state: "running", finished_at: "2026-03-04T05:06:07Z" })), "bad_finished_at");
+  assert.equal(await errorOf(await put(t, bot, { state: "done", finished_at: new Date(Date.now() + 3600_000).toISOString() })), "bad_finished_at");
+  assert.equal(await errorOf(await put(t, bot, { state: "failed", finished_at: "yesterday" })), "bad_finished_at");
+  // a live run still ends now
+  await put(t, bot, { state: "running" });
+  const live = (await (await put(t, bot, { state: "done" })).json()) as { finished_at: string };
+  assert.ok(Date.now() - Date.parse(live.finished_at) < 5000);
+});
+
 test("an older copy: a grey tick, with Run now once the bot listens", async () => {
   const t = await testWorker();
   paper(t);

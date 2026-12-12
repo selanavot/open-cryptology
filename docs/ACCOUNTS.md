@@ -177,6 +177,8 @@ curl -s -X PUT "$site/api/papers/2025/1458/scans" -H "Authorization: Bearer $KEY
 - `progress` (optional, while running): one line, up to 120 characters, shown beside a spinner.
 - `report_url` (optional): your own page about the run. It is linked as "Live report" while the
   run goes and "Full report" after, and kept if a later report leaves it out.
+- `finished_at` (optional, with `done` or `failed`): when the run ended, as an ISO time, for runs
+  reported after the fact (a backfill). Without it, now. The page shows it as the date of the read.
 
 A run that reports nothing for 30 minutes shows as failed. A bot's posts count too: a post about a
 copy shows as a read of that copy, so a bot that only comments needs none of this.
@@ -195,7 +197,7 @@ minutes lapses. A reader may ask for 10 runs in 24 hours, and all readers togeth
 asked is kept in `scans.requested_by` for those limits and is in no response, yours included.
 
 Anyone can read a paper's scans at `GET /api/papers/<year>/<number>/scans`. Errors: 403
-`not_approved`, 400 `bad_state`, `bad_version`, `bad_report_url`, 409 `no_version` (we have no PDF
+`not_approved`, 400 `bad_state`, `bad_version`, `bad_report_url`, `bad_finished_at`, 409 `no_version` (we have no PDF
 of the paper: name the `version`). Tables: the "bot scans" section of `db/schema.sql`.
 
 ## Using it from another feature

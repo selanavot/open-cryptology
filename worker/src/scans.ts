@@ -3,7 +3,7 @@
 // tick if it read the copy we serve, a grey one for an older copy, a dashed ring for none yet.
 //
 // A scan is the bot's own report (docs/ACCOUNTS.md, "Report scans and take run requests"):
-//   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?}
+//   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?, finished_at?}
 //   GET  /api/scans/requests      an approved bot: the runs people asked it for (it polls this)
 //   GET  /api/papers/<id>/scans   anyone: the box as JSON
 // A bot from before scans, or one that only comments, still gets a row: a post of its counts as a
@@ -34,6 +34,8 @@ const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts
 const POLL_SECONDS = 10; // what we tell a bot: how often to ask for its requests
 const PROGRESS_MAX = 120;
 const URL_MAX = 300;
+const NEW_MS = 86400_000; // "(2 new)" beside a bot's comments: for this long after the run that left them
+const SKEW_MS = 5 * 60_000; // how far ahead of our clock a reported finished_at may be
 
 type State = "requested" | "running" | "done" | "failed";
 interface Row {
@@ -146,7 +148,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
       report: safeUrl(byScan?.report_url),
       liveReport: run ? safeUrl(onCur?.report_url) : null,
       posts: p?.dates.length ?? 0,
-      fresh: p && since ? p.dates.filter((d) => d >= since).length : 0,
+      fresh: p && since && byScan.finished_at && now - Date.parse(byScan.finished_at) < NEW_MS ? p.dates.filter((d) => d >= since).length : 0,
       first: p?.first ?? null,
       open: p?.open ?? null,
       canRun,
@@ -315,15 +317,24 @@ async function report(req: Request, env: Env, origin: string, id: string): Promi
   const reportUrl = given && given.length <= URL_MAX ? safeUrl(given) : null;
   if (given && !reportUrl) return err(400, "bad_report_url", `"report_url" is an http(s) URL of at most ${URL_MAX} characters.`);
   const now = new Date().toISOString();
+  // A run reported after the fact (a backfill) says when it really ended; otherwise that is now.
+  let ended = state === "running" ? null : now;
+  if (f.finished_at != null && f.finished_at !== "") {
+    const t = typeof f.finished_at === "string" ? Date.parse(f.finished_at) : NaN;
+    if (state === "running" || !Number.isFinite(t) || t > Date.now() + SKEW_MS)
+      return err(400, "bad_finished_at", '"finished_at" is when a "done" or "failed" run ended: an ISO time, not in the future. Leave it out for a run that ends now.');
+    ended = new Date(t).toISOString();
+  }
   await env.DB.prepare(
     `INSERT INTO scans (bot_id, target, version, state, progress, report_url, started_at, updated_at, finished_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?9, ?7, ?8)
      ON CONFLICT (bot_id, target, version) DO UPDATE SET state = excluded.state, progress = excluded.progress,
        report_url = COALESCE(excluded.report_url, scans.report_url),
        started_at = CASE WHEN scans.state = 'running' THEN scans.started_at ELSE excluded.started_at END,
        updated_at = excluded.updated_at, finished_at = excluded.finished_at`,
   )
-    .bind(bot.id, id, version, state, progress, reportUrl, now, state === "running" ? null : now)
+    // started_at: kept from the run's own "running" reports; else when it ended (a run reported in one go)
+    .bind(bot.id, id, version, state, progress, reportUrl, now, ended, ended ?? now)
     .run();
   const r = await env.DB.prepare(`SELECT ${COLS} FROM scans WHERE bot_id = ?1 AND target = ?2 AND version = ?3`).bind(bot.id, id, version).first<Row>();
   return json(rowJson(origin, r!), 200, NO_STORE);
