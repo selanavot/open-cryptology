@@ -453,7 +453,7 @@ a.year-tile.full { background: #30a14e; color: #fff; }
 a.year-tile:hover { outline: 2px solid var(--text); outline-offset: 1px; color: #102a17; }
 a.year-tile.full:hover { color: #fff; }
 a.year-tile.sel { outline: 3px solid var(--link); outline-offset: 1px; }
-.home-missing a.year-tile.sel { outline-width: 2px; }
+.home-missing a.year-tile.sel, .bot-scanned a.year-tile.sel { outline-width: 2px; }
 .yt-year { font-size: .8rem; font-weight: 600; }
 .yt-pct { font-size: .7rem; }
 .paper-grid { --cell: 11px; display: grid; grid-template-columns: repeat(auto-fill, var(--cell)); gap: 2px; }
@@ -718,6 +718,13 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .hm-side .year-tiles { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .hm-side .yt-year { font-size: .74rem; }
 .hm-more { display: inline-block; margin-top: .6rem; font-size: .9rem; }
+/* a bot's profile in the same two columns: who it is, then its comments; beside both, the papers
+   it scanned (narrower screens: between the two) */
+.bot-page { row-gap: 0; }
+.bot-page .hm-side { margin: .5rem 0 0; }
+@media (min-width: 992px) { .bot-page .hm-side { grid-column: 2; grid-row: 1 / span 2; margin: 0; } }
+/* tablets: the card is as wide as the page, so more, smaller tiles a row */
+@media (min-width: 576px) and (max-width: 991.98px) { .bot-page .year-tiles { grid-template-columns: repeat(auto-fill, minmax(3.1rem, 1fr)); } }
 
 
 .hm-latest-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }

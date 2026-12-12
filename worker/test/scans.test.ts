@@ -382,3 +382,43 @@ test("deleting an account forgets that it asked", async () => {
   await deleteAccount(t.env, me.id);
   assert.deepEqual(asker(t), [{ requested_by: null, state: "requested" }]);
 });
+
+test("a bot's profile shows the papers it scanned: a tile per year and a square per paper", async () => {
+  const t = await testWorker();
+  paper(t);
+  paper(t, "2025/543");
+  t.paper("2025/544", ["Cy"]);
+  paper(t, "2024/007");
+  const bot = await approvedBot(t);
+  const card = async (q = "") => /<section class="eprintCard bot-scanned"[\s\S]*?<\/section>/.exec(await t.text(`/u/${bot.id}${q}`))?.[0] ?? "";
+  assert.equal(await card(), "", "no card before it has finished a scan");
+  assert.equal((await t.get(`/u/${bot.id}/scanned/2025`)).status, 404);
+
+  await put(t, bot, { state: "done" }); // the copy we serve
+  await put(t, bot, { state: "done", version: OLD }, "2025/543"); // an older copy
+  await put(t, bot, { state: "running" }, "2024/007"); // not finished: not scanned
+  let c = await card();
+  assert.match(c, /<strong>2 of 4 papers<\/strong> scanned\./);
+  assert.match(c, /title="2025: 2 of 3 papers scanned" aria-current="true"/);
+  assert.match(c, /title="2024: 0 of 1 paper scanned"/);
+  assert.match(c, new RegExp(`<div class="home-grid" data-year="2025" data-src="/u/${bot.id}/scanned/">`));
+  assert.match(c, /2 of 3 scanned, 1 on an older version/);
+  assert.match(c, /<a href="\/2025\/542" title="2025\/542 · scanned"/);
+  assert.match(c, /<a class="o" href="\/2025\/543" title="2025\/543 · scanned an older version"/);
+  assert.match(c, /<a class="m" href="\/2025\/544" title="2025\/544 · not scanned"/);
+  assert.match(c, /older version<\/li>/);
+
+  // another year: ?year= on the page (the arrows and tiles without JS), and the grid alone for app.js
+  assert.match(c, new RegExp(`<a class="grid-nav next" href="/u/${bot.id}\\?year=2024#scanned" data-grid-year="2024"`));
+  c = await card("?year=2024");
+  assert.match(c, /data-year="2024"[\s\S]*0 of 1 scanned<[\s\S]*<a class="m" href="\/2024\/007"/);
+  assert.doesNotMatch(c, /older version<\/li>/);
+  const frag = await t.get(`/u/${bot.id}/scanned/2025`);
+  assert.equal(frag.status, 200);
+  assert.match(await frag.text(), /^<div class="home-grid" data-year="2025"[\s\S]*2 of 3 scanned, 1 on an older version/);
+  assert.equal((await t.get(`/u/${bot.id}/scanned/1901`)).status, 404);
+
+  // a bot that is no longer approved shows none
+  t.d1.run("UPDATE users SET bot_approved_at = NULL WHERE id = ?1", bot.id);
+  assert.equal(await card(), "");
+});
