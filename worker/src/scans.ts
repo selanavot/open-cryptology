@@ -10,16 +10,17 @@
 // copy the post is about. Once a bot reports scans, only those say what it read: its posts may come
 // from runs on other papers (Future Work reads a paper and posts on the earlier papers it is about).
 // A scan may list the comments its run left ("comments"): the row then says where they went
-// ("left 1 comment on 2023/929"), since they are often not on the paper that was read. The row
-// counts only what that paper's own scan left: a comment another paper's scan left on this page
-// is in the discussion below, and the bot's row here says nothing of it.
+// ("left 1 comment on 2023/929"), since they are often not on the paper that was read. That first
+// line counts only what the paper's own scan left. The comments scans of other papers left on this
+// page get a line of their own under it, "Received 2 comments from other papers", so a reader sees
+// both directions apart.
 //
 // Run now (POST /<id>/scans, bot=<id>): a signed-in person asks a bot for a run on the copy we
 // serve. It shows while the bot is listening (it asked for its requests in the last few minutes)
 // and hasn't read that copy. RUNS_DAILY a day per account. Who asked is kept (scans.requested_by)
 // for that limit and for maintainers; no page or API shows it, not even to the bot.
 //   GET  /<id>/scans              the box alone, for app.js to refresh during a run
-//   GET  /<id>/scans/comments?bot=<id>   that bot's comments as cards, for the row to open in place
+//   GET  /<id>/scans/comments?bot=<id>&kind=left|got   that bot's comments as cards, for the row to open in place
 import { avatar } from "./account";
 import { err, json, tokenActor } from "./agentapi";
 import { currentUser, isAuthFailure, publicUsers, requireUser, type User } from "./auth";
@@ -92,7 +93,9 @@ export interface BotScan {
   first: number | null; // the first of those (comments.id)
   open: string | null; // its worst open Issue's severity here (a bot that reports no scans)
   elsewhere: { target: string; n: number; first: number }[]; // what the read's run left on other pages
-  ids: { own: number[]; away: number[] }; // the comments behind those counts, for the cards
+  /** The comments behind the counts, for the cards: its read's own here, the ones that read left
+   *  on other pages, and the ones scans of other papers left here ("received"). */
+  ids: { own: number[]; away: number[]; got: number[] };
   canRun: boolean; // Run now shows
 }
 export interface Scans {
@@ -146,7 +149,8 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
     const st = onCur ? live(onCur, now) : null;
     // Its posts say what it read, and count as left by that read, only if it reports no scans (see
     // the top of the file).
-    const byPost = b.reports ? undefined : posted.get(b.id);
+    const p = posted.get(b.id);
+    const byPost = b.reports ? undefined : p;
     // The newest copy it finished reading, by its report or by a post about that copy (stamps sort as dates).
     const done = mine.filter((r) => r.state === "done").sort((x, y) => (x.version < y.version ? 1 : -1))[0];
     const version = [done?.version, byPost?.version].filter((v): v is string => !!v).sort().pop() ?? null;
@@ -155,7 +159,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
     const run = st === "requested" || st === "running" ? st : null;
     const listening = !!b.listening_at && now - Date.parse(b.listening_at) < LISTENING_MS;
     const canRun = runnable && listening && !!cur && read !== "current" && !run;
-    if (read === "none" && !run && !canRun && st !== "failed") continue;
+    if (read === "none" && !run && !canRun && st !== "failed" && !p) continue;
     const row: BotScan = {
       bot,
       read,
@@ -170,7 +174,8 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
       first: byPost?.first ?? null,
       open: byPost?.open ?? null,
       elsewhere: [],
-      ids: { own: byPost?.ids ?? [], away: [] },
+      // A reporting bot's posts here came from other papers' scans, unless its read of this paper lists them (below).
+      ids: { own: byPost?.ids ?? [], away: [], got: b.reports ? (p?.ids ?? []) : [] },
       canRun,
     };
     out.push(row);
@@ -202,13 +207,13 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
         away.push(id);
       }
       row.elsewhere = [...by.values()];
-      row.ids = { own, away };
+      row.ids = { own, away, got: row.ids.got.filter((id) => !own.includes(id)) };
       row.own = own.length;
       row.first = own[0] ?? null;
     }
   }
   const order = ["current", "older", "none"];
-  out.sort((a, b) => rank(a.open) - rank(b.open) || b.own + b.ids.away.length - (a.own + a.ids.away.length) || order.indexOf(a.read) - order.indexOf(b.read) || (a.bot.displayName < b.bot.displayName ? -1 : 1));
+  out.sort((a, b) => rank(a.open) - rank(b.open) || b.own + b.ids.away.length + b.ids.got.length - (a.own + a.ids.away.length + a.ids.got.length) || order.indexOf(a.read) - order.indexOf(b.read) || (a.bot.displayName < b.bot.displayName ? -1 : 1));
   return { target: t.target, versions: t.versions.list, bots: out };
 }
 
@@ -250,7 +255,8 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     const chip = sev && html` <a class="cm-flair cm-flair-issue cm-sev cm-sev-${sev.key}" href="/severity#${sev.key}" title="${sev.label}: ${sev.short}">${sev.label} issue</a>`;
     const n = (k: number) => `${k} ${k === 1 ? "comment" : "comments"}`;
     // Each count opens the comments in place (app.js); without it, it is a link to the first of them.
-    const toggle = (href: string, text: string) => html`<a class="scan-toggle" href="${href}" role="button" aria-expanded="false">${text}</a>`;
+    const toggle = (href: string, text: string, opens = "left") => html`<a class="scan-toggle" href="${href}" role="button" aria-expanded="false" data-opens="${opens}">${text}</a>`;
+    const panel = (kind: string) => html`<div class="scan-comments" data-kind="${kind}" data-url="/${s.target}/scans/comments?bot=${c.bot.id}&amp;kind=${kind}" hidden></div>`;
     const here = c.own ? html`${toggle(`#${c.first ? `comment-${c.first}` : "comments"}`, `left ${n(c.own)}`)}${chip}` : "";
     // What the run left on other pages: "left 1 comment on 2023/929", or after this page's own, "1 more on 2023/929".
     const there = c.elsewhere.reduce((n, e) => n + e.n, 0);
@@ -265,16 +271,18 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
           ? c.run ? "Scanning this version" : "Not scanned yet"
           : html`${c.read === "current" ? "This version" : old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
         <span class="scan-meta">${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${c.at && c.report && " · "}${c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}</span>
+        ${c.ids.got.length > 0 && html`<span class="scan-got">Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
         ${c.run && html`<span class="scan-progress" role="status"><span class="scan-bar"><i></i></span>${c.run === "requested" ? "Waiting for the bot" : c.progress || "Running"}${c.liveReport && html` · <a href="${c.liveReport}" rel="noopener">Live report ↗</a>`}</span>`}
         ${c.failed && !said && html`<span class="scan-progress">Last run failed</span>`}
         ${said && html`<span class="scan-progress scan-refused" role="alert">${said}</span>`}
-        ${(c.own > 0 || there > 0) && html`<div class="scan-comments" data-url="/${s.target}/scans/comments?bot=${c.bot.id}" hidden></div>`}
+        ${(c.own > 0 || there > 0) && panel("left")}
+        ${c.ids.got.length > 0 && panel("got")}
       </li>`;
   };
 
   // With many bots, only the ones that left something, are running or can be run show; the rest fold away.
-  const quiet = s.bots.length > 4 ? s.bots.filter((c) => !c.own && !c.elsewhere.length && !c.canRun && !c.run && !c.failed) : [];
+  const quiet = s.bots.length > 4 ? s.bots.filter((c) => !c.own && !c.elsewhere.length && !c.ids.got.length && !c.canRun && !c.run && !c.failed) : [];
   const shown = s.bots.filter((c) => !quiet.includes(c));
   const current = s.bots.filter((c) => c.read === "current").length;
   return html`<section id="bot-scans" class="bot-scans" data-url="/${s.target}/scans">
@@ -316,7 +324,7 @@ export async function handleScans(req: Request, env: Env, url: URL): Promise<Res
   }
   if (m[3]) {
     if (!isGet) return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
-    return p ? cards(req, env, id, url.searchParams.get("bot") ?? "") : new Response("No such paper.\n", { status: 404 });
+    return p ? cards(req, env, id, url.searchParams.get("bot") ?? "", url.searchParams.get("kind") === "got") : new Response("No such paper.\n", { status: 404 });
   }
   if (req.method === "POST") return ask(req, env, id, !!p && !p.withdrawn);
   if (!isGet) return new Response(null, { status: 405, headers: { allow: "GET, HEAD, POST" } });
@@ -325,21 +333,37 @@ export async function handleScans(req: Request, env: Env, url: URL): Promise<Res
   return new Response(scansSection(s).toString(), { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", ...NO_STORE } });
 }
 
-/** GET /<id>/scans/comments?bot=<id>: the comments a bot's row counts, as cards (app.js opens them
- *  under the row): what its scan of this paper left here, then on other papers. Never cached: it
- *  carries the reader's own votes. */
-async function cards(req: Request, env: Env, id: string, botId: string): Promise<Response> {
+/** GET /<id>/scans/comments?bot=<id>&kind=left|got: the comments a line of a bot's row counts, as
+ *  cards (app.js opens them under the row). left: what its scan of this paper left, here then on
+ *  other papers. got: what scans of other papers left here, each with the paper whose scan it was
+ *  when a scan on record lists it. Never cached: it carries the reader's own votes. */
+async function cards(req: Request, env: Env, id: string, botId: string, got: boolean): Promise<Response> {
   const t = await loadThread(env, id);
   const c = (await loadScans(env, t)).bots.find((x) => x.bot.id === botId);
   if (!c) return new Response("", { status: 404, headers: NO_STORE });
   const hereRows = new Map(t.rows.map((r) => [r.id, r]));
-  const awayRows = await commentsById(env, c.ids.away.slice(0, CARDS_MAX));
-  const list: { row: (typeof awayRows)[number]; on?: string }[] = [
-    ...c.ids.own.flatMap((x) => (hereRows.has(x) ? [{ row: hereRows.get(x)! }] : [])),
-    ...awayRows.filter((r) => r.user_id === c.bot.id).map((row) => ({ row, on: row.target })),
-  ].slice(0, CARDS_MAX);
+  const awayRows = got ? [] : await commentsById(env, c.ids.away.slice(0, CARDS_MAX));
+  // The scan behind each received comment: the bot's scan that lists it. Looked up only here, when
+  // a reader opens them (it reads through the bot's scans).
+  const gotIds = got ? c.ids.got.slice(0, CARDS_MAX) : [];
+  const sources = gotIds.length
+    ? await env.DB.prepare(
+        `SELECT j.value AS id, s.target FROM scans s, json_each(s.posted) j
+          WHERE s.bot_id = ?1 AND s.posted IS NOT NULL AND s.target <> ?3 AND j.value IN (SELECT value FROM json_each(?2))
+          ORDER BY COALESCE(s.finished_at, s.updated_at) DESC`,
+      )
+        .bind(c.bot.id, JSON.stringify(gotIds), id)
+        .all<{ id: number; target: string }>()
+    : { results: [] };
+  const sourceOf = new Map(sources.results.map((x) => [x.id, x.target])); // the earliest scan wins
+  const list: { row: (typeof awayRows)[number]; on?: string; from?: string | null }[] = got
+    ? gotIds.flatMap((x) => (hereRows.has(x) ? [{ row: hereRows.get(x)!, from: sourceOf.get(x) ?? null }] : []))
+    : [
+        ...c.ids.own.flatMap((x) => (hereRows.has(x) ? [{ row: hereRows.get(x)! }] : [])),
+        ...awayRows.filter((r) => r.user_id === c.bot.id).map((row) => ({ row, on: row.target })),
+      ].slice(0, CARDS_MAX);
   const ids = JSON.stringify(list.map((x) => x.row.id));
-  const papers = JSON.stringify([...new Set(list.flatMap((x) => x.on ?? []))]);
+  const papers = JSON.stringify([...new Set(list.flatMap((x) => x.on ?? x.from ?? []))]);
   const me = await currentUser(env, req);
   const [titles, replies, votes] = await env.DB.batch([
     env.DB.prepare("SELECT id, title FROM papers WHERE id IN (SELECT value FROM json_each(?1))").bind(papers),
@@ -349,10 +373,10 @@ async function cards(req: Request, env: Env, id: string, botId: string): Promise
   const title = new Map((titles.results as { id: string; title: string | null }[]).map((x) => [x.id, x.title]));
   const reply = new Map((replies.results as { id: number; n: number }[]).map((x) => [x.id, x.n]));
   const mine = new Map((votes.results as { id: number; vote: number }[]).map((x) => [x.id, x.vote]));
-  const on = (pid: string) => html`On <a href="/${pid}">${pid}</a>${title.get(pid) && html` · ${title.get(pid)}`}`;
+  const paper = (word: string, pid: string) => html`<span>${word}</span> <a class="scan-card-paper" href="/${pid}">${pid}</a>${title.get(pid) && html`<span class="scan-card-title">${title.get(pid)}</span>`}`;
   const out = list.map((x) =>
     commentCard(x.row, {
-      where: x.on ? on(x.on) : "",
+      where: x.on ? paper("On", x.on) : x.from ? paper("From the scan of", x.from) : x.from === null ? html`From the scan of another paper` : "",
       mine: mine.get(x.row.id) ?? 0,
       replies: reply.get(x.row.id) ?? 0,
     }),
@@ -369,6 +393,7 @@ function botJson(origin: string, target: string, c: BotScan) {
     read_at: c.at,
     report_url: c.report,
     comments: c.own,
+    comments_received: c.ids.got.length,
     comments_elsewhere: c.elsewhere.map((e) => ({ on: e.target, comments: e.n, url: `${origin}/comments/${e.first}` })),
     running: c.run,
     progress: c.progress,

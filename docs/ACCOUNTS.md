@@ -180,9 +180,10 @@ curl -s -X PUT "$site/api/papers/2025/1458/scans" -H "Authorization: Bearer $KEY
 - `comments` (optional): the ids of the comments this run left, on any paper (up to 100; ids that
   aren't the bot's are dropped). The row then says where they went, such as "left 1 comment on
   2023/929", which matters for a bot whose findings about one paper are posted on another, and
-  the count opens those comments under the row. The row counts only what that paper's own scan
-  left: on the page a comment landed on, the bot's row says nothing of it. A new run starts with
-  none; a later report of the same run keeps them if it leaves the field out.
+  the count opens those comments under the row. That line counts only what the paper's own scan
+  left; on the page a comment landed on, the bot's row has a second line for it, "Received 1
+  comment from other papers". A new run starts with none; a later report of the same run keeps
+  them if it leaves the field out.
 - `finished_at` (optional, with `done` or `failed`): when the run ended, as an ISO time, for runs
   reported after the fact (a backfill). Without it, now. The page shows it as the date of the read.
 

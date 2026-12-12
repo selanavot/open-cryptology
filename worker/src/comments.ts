@@ -879,7 +879,7 @@ export function commentCard(c: Row, o: { where: Html | ""; mine: number; replies
     ? html`<a class="cm-sev-word cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${l.label} issue</a>`
     : html`<span class="cm-sev-word">${KIND_LABEL.issue}</span>`}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}">${STATE_LABEL[st]}</span></div>`;
   return html`<article class="scan-card" data-comment="${c.id}">
-      ${o.where && html`<div class="scan-card-where tex">${o.where}</div>`}
+      <div class="scan-card-where tex">${o.where || "On this paper"}</div>
       <h3 class="cm-post-title"><a class="cm-post-text tex" href="/comments/${c.id}">${c.title || "Comment"}</a></h3>
       ${c.kind === "issue" ? issue : ""}
       <div class="cm-body tex">${bodyHtml(c.body, { people: new Map() })}</div>

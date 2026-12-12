@@ -553,18 +553,19 @@
     document.addEventListener("visibilitychange", plan);
     plan();
 
-    // A count in a row ("left 6 comments", "2 comments") opens those comments as cards under the
-    // row, fetched once. Delegated from the document: the box itself is replaced during a run.
+    // A count in a row ("left 6 comments", "Received 2 comments") opens those comments as cards
+    // under the row, fetched once. Delegated from the document: the box itself is replaced during a run.
     document.addEventListener("click", function (e) {
       var tg = e.target.closest && e.target.closest("#bot-scans .scan-toggle");
       if (!tg || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       var row = tg.closest(".scan");
-      var panel = row && row.querySelector(".scan-comments");
+      var kind = tg.getAttribute("data-opens");
+      var panel = row && row.querySelector('.scan-comments[data-kind="' + kind + '"]');
       if (!panel) return;
       e.preventDefault();
       var open = panel.hidden;
       panel.hidden = !open;
-      row.querySelectorAll(".scan-toggle").forEach(function (x) { x.setAttribute("aria-expanded", open ? "true" : "false"); });
+      row.querySelectorAll('.scan-toggle[data-opens="' + kind + '"]').forEach(function (x) { x.setAttribute("aria-expanded", open ? "true" : "false"); });
       if (!open || panel.getAttribute("data-loaded")) return;
       panel.setAttribute("data-loaded", "1");
       panel.classList.add("is-loading");

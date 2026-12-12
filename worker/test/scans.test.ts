@@ -39,6 +39,11 @@ const line = (b: string) => {
   // the text between the tags (test output only: nothing is rendered from it)
   return [...`>${inner}<`.matchAll(/>([^<>]*)</g)].map((m) => m[1]).join("").replace(/\s+/g, " ").trim();
 };
+/** Its second line, as text: "Received 2 comments from other papers" ("" when there is none). */
+const got = (b: string) => {
+  const inner = /<span class="scan-got">([\s\S]*?)<\/span>/.exec(b)?.[1] ?? "";
+  return [...`>${inner}<`.matchAll(/>([^<>]*)</g)].map((m) => m[1]).join("").replace(/\s+/g, " ").trim();
+};
 const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
 type Requests = { requests: { paper: string; version: { stamp: string; url: string }; requested_at: string }[]; poll_seconds: number };
 const asker = (t: TestWorker) => t.d1.rows<{ requested_by: string | null; state: string }>("SELECT requested_by, state FROM scans");
@@ -208,11 +213,11 @@ test("a bot's post counts as a read of the copy it is about", async () => {
   const b = await box(t);
   assert.match(b, /data-state="current"/);
   assert.equal(line(b), "This version · left 1 comment");
-  assert.match(b, new RegExp(`<a class="scan-toggle" href="#comment-${id}" role="button" aria-expanded="false">left 1 comment</a>`));
+  assert.match(b, new RegExp(`<a class="scan-toggle" href="#comment-${id}" role="button" aria-expanded="false" data-opens="left">left 1 comment</a>`));
   assert.equal((b.match(/<li class="scan"/g) ?? []).length, 1);
 });
 
-test("a bot that reports scans: a comment another paper's scan left here is not in its row", async () => {
+test("a bot that reports scans: what it left and what it received are two lines", async () => {
   const t = await testWorker();
   paper(t);
   paper(t, "2025/700");
@@ -222,19 +227,32 @@ test("a bot that reports scans: a comment another paper's scan left here is not 
   const r = await t.postJson(`/api/papers/${ID}/comments`, { title: "Later work", body: "2025/700 extends Theorem 2." }, bot);
   const id = ((await r.json()) as { id: number }).id;
   await put(t, bot, { state: "done", comments: [id] }, "2025/700");
-  // on the earlier paper: no row from that comment alone
-  assert.equal(await box(t), "");
-  // once it takes requests: not scanned, Run now, and still nothing about the comment
-  await listen(t, bot);
-  const b = await box(t);
+
+  // the earlier paper: it wasn't read, and it received a comment
+  let b = await box(t);
+  assert.match(b, /data-state="none"/);
   assert.equal(line(b), "Not scanned yet");
+  assert.equal(got(b), "Received 1 comment from other papers");
+  assert.match(b, new RegExp(`<a class="scan-toggle" href="#comment-${id}" role="button" aria-expanded="false" data-opens="got">1 comment</a>`));
+  assert.doesNotMatch(b, /Run now|left 1 comment|data-kind="left"/);
+  const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { read: string; comments: number; comments_received: number; comments_elsewhere: unknown[] }[] };
+  assert.deepEqual([pub.scans[0].read, pub.scans[0].comments, pub.scans[0].comments_received, pub.scans[0].comments_elsewhere], ["none", 0, 1, []]);
+  // opened, the card says whose scan it came from
+  const card = await t.text(`/${ID}/scans/comments?bot=${bot.id}&kind=got`);
+  assert.match(card, /<span>From the scan of<\/span> <a class="scan-card-paper" href="\/2025\/700">2025\/700<\/a><span class="scan-card-title">Paper 2025\/700<\/span>/);
+  assert.match(card, />Later work<\/a>/);
+  assert.equal((await t.text(`/${ID}/scans/comments?bot=${bot.id}`)).trim(), "", "nothing was left by a scan of this paper");
+
+  // once the bot takes requests, Run now is offered here
+  await listen(t, bot);
+  b = await box(t);
   assert.match(b, /Run now/);
-  assert.doesNotMatch(b, /comment|scan-toggle|scan-comments/);
-  const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { read: string; comments: number; comments_elsewhere: unknown[] }[] };
-  assert.deepEqual([pub.scans[0].read, pub.scans[0].comments, pub.scans[0].comments_elsewhere], ["none", 0, []]);
   assert.equal((await runNow(t, await t.person(), bot)).headers.get("location"), `/${ID}?scan=asked#bot-scans`);
-  // the paper that was read says where its comment went
-  assert.equal(line(await box(t, "2025/700")), `This version · left 1 comment on ${ID}`);
+
+  // the paper that was read: one line, saying where its comment went
+  b = await box(t, "2025/700");
+  assert.equal(line(b), `This version · left 1 comment on ${ID}`);
+  assert.equal(got(b), "");
 });
 
 test("a run says which comments it left, and the row says where they went", async () => {
@@ -254,8 +272,9 @@ test("a run says which comments it left, and the row says where they went", asyn
   assert.deepEqual(((await r.json()) as { comments: number[] }).comments, [a, b2, c], "only the bot's own comments are kept");
   let b = await box(t);
   assert.equal(line(b), "This version · left 3 comments on 2023/100, 2023/200");
-  assert.match(b, new RegExp(`<a class="scan-toggle" href="/comments/${a}" role="button" aria-expanded="false">left 3 comments</a> on <a href="/comments/${a}">2023/100</a>, <a href="/comments/${c}">2023/200</a>`));
-  assert.match(b, new RegExp(`<div class="scan-comments" data-url="/${ID}/scans/comments\\?bot=${bot.id}" hidden></div>`));
+  assert.match(b, new RegExp(`<a class="scan-toggle" href="/comments/${a}" role="button" aria-expanded="false" data-opens="left">left 3 comments</a> on <a href="/comments/${a}">2023/100</a>, <a href="/comments/${c}">2023/200</a>`));
+  assert.match(b, new RegExp(`<div class="scan-comments" data-kind="left" data-url="/${ID}/scans/comments\\?bot=${bot.id}&amp;kind=left" hidden></div>`));
+  assert.equal(got(b), "");
   const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { comments: number; comments_elsewhere: { on: string; comments: number; url: string }[] }[] };
   assert.deepEqual(pub.scans[0].comments_elsewhere, [
     { on: "2023/100", comments: 2, url: `https://opencryptology.test/comments/${a}` },
@@ -268,14 +287,15 @@ test("a run says which comments it left, and the row says where they went", asyn
   await put(t, bot, { state: "done", comments: [a, here] });
   b = await box(t);
   assert.equal(line(b), "This version · left 1 comment · 1 more on 2023/100");
-  assert.match(b, new RegExp(`href="#comment-${here}" role="button" aria-expanded="false">left 1 comment</a>`));
+  assert.match(b, new RegExp(`href="#comment-${here}" role="button" aria-expanded="false" data-opens="left">left 1 comment</a>`));
 
   // a later report of the same run keeps them; a new run starts with none
   await put(t, bot, { state: "running" });
   await put(t, bot, { state: "running", comments: [c] });
   await put(t, bot, { state: "done" });
-  // the comment on this page is no longer this run's own, so the row doesn't count it
+  // the comment on this page is no longer this run's own: the first line drops it, the second has it
   assert.equal(line(await box(t)), "This version · left 1 comment on 2023/200");
+  assert.equal(got(await box(t)), "Received 1 comment from other papers");
   await put(t, bot, { state: "running" });
   await put(t, bot, { state: "done" });
   assert.equal(line(await box(t)), "This version · no comments");
@@ -304,10 +324,10 @@ test("a row's comments open as cards: where each is, its text, its score and the
   assert.equal(cards.length, 2);
   // this page's own first, with no "On" line
   assert.match(cards[0], new RegExp(`data-comment="${here}"`));
-  assert.doesNotMatch(cards[0], /scan-card-where/);
+  assert.match(cards[0], /<div class="scan-card-where tex">On this paper<\/div>/);
   assert.match(cards[0], /<a class="cm-post-text tex" href="\/comments\/\d+">Erratum<\/a>/);
   // then the one on another paper: where, the issue line, the text with its links, the score, my vote, its reply
-  assert.match(cards[1], /On <a href="\/2023\/100">2023\/100<\/a> · Paper 2023\/100/);
+  assert.match(cards[1], /<span>On<\/span> <a class="scan-card-paper" href="\/2023\/100">2023\/100<\/a><span class="scan-card-title">Paper 2023\/100<\/span>/);
   assert.match(cards[1], /High issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-open">Open<\/span>/);
   assert.match(cards[1], /The bound needs \$q &lt; 2\^\{64\}\$; see <a href="\/2025\/542">2025\/542<\/a>\./);
   assert.match(cards[1], /<form class="cm-vote is-up" method="post" action="\/comments\/\d+\/vote">/);
