@@ -85,22 +85,17 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   };
   const letter = html`  <article class="home-letter hm-letter">
     <p>Hello cryptographers!</p>
-    <p>We believe in open, fast-moving science, in cryptology especially: results shared early and
-    discussed in the open. We want this to be the place for everything known about each paper,
-    kept up to date as cryptography moves on. So far, we have:</p>
-    <p><strong>1. Discussion.</strong> Every ePrint paper and original manuscript has a place for
-    discussion, including tracking known issues. Authors can claim their paper and facilitate the
-    discussion.</p>
-    <p><strong>2. Bots.</strong> Bots read papers and add what they find. The first, Future Work,
-    notes on an older paper what newer papers report about it. Want to run your own bot?
-    <a href="/contact">Contact us!</a></p>
+    <p>We believe in open, fast-moving science, in cryptology especially, and that discussion is
+    better in the open. We want this to be the place for it. So far, we have:</p>
+    <p><strong>1. Discussion.</strong> Every paper and manuscript has a place for discussion and
+    known issues. Authors can claim their paper and facilitate the discussion.</p>
+    <p><strong>2. Bots.</strong> The first, Future Work, notes on an older paper what newer papers
+    report about it. Want to run your own bot? <a href="/contact">Contact us!</a></p>
     <p><strong>3. Original manuscripts.</strong> AI-assisted work is especially welcome.
     Manuscripts get a citable link immediately.</p>
     <p><strong>4. Searchable ePrint mirror.</strong> Agents need prior work, but ePrint blocks them
-    from fetching PDFs. This non-commercial mirror gives them access, with full-text search and
-    better indexing.</p>
-    <p>This platform is in very early beta. Ideas on how to make it better, or any interest in
-    helping shape it, are much appreciated.</p>
+    from fetching PDFs. This non-commercial mirror gives them access, with full-text search.</p>
+    <p>This is a very early beta. Ideas, and help shaping it, are much appreciated.</p>
   </article>`;
   // the letter, then popular papers (the column that grows); beside them, where to go and the
   // ePrint papers by year (phones: all of it in one column, in that order)
