@@ -237,26 +237,27 @@ export async function servePdf(
   const orig = originalUrl(env.ORIGIN_BASE, id);
   const p = await getPaper(env, id);
   const origin = new URL(req.url).origin;
-  const missing = (msg: string, forScripts = msg, extra: Html | "" = "") =>
+  const missing = (msg: string, forScripts = msg, unlisted = false) =>
     pdfProblem(req, 404, {
       error: "not_found",
       message: forScripts,
-      json: { id, original_url: orig, api_upload_url: `${origin}/api/upload/${id}` },
+      json: { id, original_url: orig, ...(unlisted ? { api_upload_url: `${origin}/api/upload/${id}` } : {}) },
       page: () =>
         messagePage(
           env,
           404,
           `PDF for ${id} not available`,
           html`<p>${msg}</p><p><a class="btn btn-outline-dark" href="/${id}">Back to paper ${id}</a>
-          <a class="btn btn-outline-dark" href="${orig}" rel="noopener">Original on ePrint ↗</a></p>${extra}`,
-          { original: orig },
+          <a class="btn btn-outline-dark" href="${orig}" rel="noopener">Original on ePrint ↗</a></p>
+          ${unlisted ? agentUploadLine(origin, id, false) : ""}`,
+          { original: orig, headers: { vary: "accept" } },
         ),
     });
   if (!p)
     return missing(
       "This paper isn’t in the mirror. New ePrint papers show up here within a few hours.",
       `${notListed(origin, id)}. The original: ${orig}`,
-      agentUploadLine(origin, id, false),
+      true,
     );
   // What to serve: the default PDF, or one stored version.
   let obj0: { pdf_key: string | null; pdf_sha256: string | null; pdf_size: number | null; pdf_source_date: string | null } = p;
@@ -394,7 +395,7 @@ function pdfProblem(
 ): Response {
   const accept = req.headers.get("accept") ?? "";
   if (accept.includes("text/html")) return o.page();
-  const headers = { "cache-control": "public, max-age=60", ...o.headers };
+  const headers = { "cache-control": "public, max-age=60", vary: "accept", ...o.headers };
   if (accept.includes("application/json")) {
     return new Response(JSON.stringify({ error: o.error, ...o.json, message: o.message }, null, 2), {
       status,
