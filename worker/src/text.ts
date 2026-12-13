@@ -241,6 +241,8 @@ download it there. Then either you or they can upload it:
   - 202 {"status":"queued_for_review", "id", "check", "message"}: received and stored, but we couldn't
     confirm automatically that it is this paper, so a person will review it. This is not a failure:
     do not upload it again (the same file again also gets 202, and isn't stored twice).
+  - 202 {"status":"held"}: a new paper we don't list yet. The file is kept and goes live once the
+    paper is listed (within hours), if it matches. Don't upload it again.
   - 200 {"status":"already_have_it", "maybe_stale"}: we already have this exact file. With
     "maybe_stale": true the paper stays marked outdated, because the PDF size we last saw on ePrint
     ("eprint_pdf") differs; if ePrint posted a newer version since, it clears at the next metadata

@@ -32,6 +32,7 @@ import { countReads, popularPage, READS_CRON } from "./reads";
 import { syncVectors } from "./dense";
 import { handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
+import { settleHeld } from "./early";
 
 // /YYYY/NNNN, optional trailing slash, .pdf, .md (the PDF's text; /text is the same as a web page),
 // /upload, or /versions/<stamp>.pdf (one stored version, stamp = capture time YYYYMMDDThhmmssZ).
@@ -322,6 +323,14 @@ export default {
           (e) => console.error("reads count failed", e instanceof Error ? e.message : String(e)),
         ),
       );
+      // PDFs sent before their paper was listed: check the ones whose paper has arrived (early.ts).
+      if (env.SITE_URL)
+        ctx.waitUntil(
+          settleHeld(env, env.SITE_URL).then(
+            (r) => (r.live || r.review || r.dropped || r.expired) && console.log("held uploads", JSON.stringify(r)),
+            (e) => console.error("held uploads failed", e instanceof Error ? e.message : String(e)),
+          ),
+        );
       // New and changed papers into the search vectors (dense.ts).
       ctx.waitUntil(
         syncVectors(env).then(

@@ -37,7 +37,7 @@ obtain and search for humans and AI assistants, while respecting each paper's li
 - `/YYYY/NNNN.pdf` — PDF from R2 with license headers (`Link: <license>; rel="license"`)
 - `/YYYY/NNNN/versions/<stamp>.pdf` — one stored version (see `docs/VERSIONS.md`)
 - `/YYYY/NNNN/upload` (POST) — upload (live if verified, else quarantine); `/api/upload/YYYY/NNNN`
-  (POST) — the same for agents, JSON: 201 live, 202 queued for review
+  (POST) — the same for agents, JSON: 201 live, 202 queued for review, 202 held (paper not listed yet)
 - `/review`, `/review/<uploadId>` — maintainer review of quarantined uploads (maintainer log-in, docs/ACCOUNTS.md)
 - `/report` — signed-in people report a comment, original manuscript or account; `/review/reports`,
   `/review/users/<id>`, `/review/comments/<id>` and `/review/act` (POST) — maintainer moderation:

@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS uploads (
   size        INTEGER NOT NULL,
   uploader    TEXT,                          -- later: GitHub login
   created_at  TEXT NOT NULL,
-  status      TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'accepted' | 'rejected'
+  status      TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'accepted' | 'rejected' | 'held' (paper not listed yet: early.ts)
   checks      TEXT,                          -- JSON verification report
   ip_hash     TEXT                           -- salted hash of the uploader's IP (rate limiting)
 );

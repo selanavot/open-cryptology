@@ -5,26 +5,23 @@ import { pendingDuplicate, queueForReview } from "./quarantine";
 import { activeContentScan, API_LIMITS, ipHash, overLimit, reviewQueueFull, scanPdf } from "./uploadguard";
 import { authoredAt, resavedBy, verifyPdf } from "./verify";
 import { html, type Html } from "./html";
+import { holdable, holdUpload } from "./early";
 
 // Upload API for AI agents: POST /api/upload/YYYY/NNNN with the PDF as the request body
 // (Content-Type: application/pdf) or as a multipart "file" field. No CAPTCHA. Files that pass the
 // instant title + author check go live (201). A well-formed PDF that doesn't pass is kept in
 // quarantine for the maintainer to review, like web-form uploads (202 queued_for_review), so an
 // agent never needs to retry. Broken files, active content and unneeded uploads are refused (4xx).
+// A new paper that isn't listed yet: the file is held until it is (202 held, early.ts).
 // Rate-limited per IP (API_UPLOAD_LIMITER + daily caps, plus a cap on uploads queued for review).
 
 /** Said wherever a paper has no PDF here (404s, the paper JSON): how to send it. */
 export const uploadAsk = (origin: string, id: string): string =>
   `If you have the PDF, please upload it so everyone can get it: POST it to ${origin}/api/upload/${id} (or use the form at ${origin}/${id}#upload).`;
 
-/** Said wherever a paper isn't listed yet (404s): uploads open once the harvest has brought it. */
-export const notListed = (origin: string, id: string): string =>
-  `ePrint ${id} isn't in the mirror yet. New ePrint papers show up here within a few hours. ` +
-  `If you have its PDF, please upload it once the paper is listed: POST it to ${origin}/api/upload/${id}`;
-
 /** The same on a web page, as one line: an agent reading the page can't use the form (CAPTCHA). */
-export const agentUploadLine = (origin: string, id: string, listed = true): Html =>
-  html`<p class="small text-muted">Agents: ${listed ? "" : "once it’s listed, "}POST the PDF to ${origin}/api/upload/${id}</p>`;
+export const agentUploadLine = (origin: string, id: string): Html =>
+  html`<p class="small text-muted">Agents: POST the PDF to ${origin}/api/upload/${id}</p>`;
 
 const MAX_API_UPLOAD = 30 * 1024 * 1024; // larger files: use the web form (they need human review)
 const toHex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -39,9 +36,9 @@ function j(status: number, body: Record<string, unknown>): Response {
 export async function apiUpload(env: Env, req: Request, url: URL, year: number, num: number): Promise<Response> {
   const id = canonicalId(year, num);
   const p = await getPaper(env, id);
-  if (!p) return j(404, { error: "not_found", id, message: `${notListed(url.origin, id)}.` });
+  if (!p && !(await holdable(env, year, num))) return j(404, { error: "not_found", id, message: `ePrint ${id} isn't in the mirror.` });
   const pdfUrl = `${url.origin}/${id}.pdf`;
-  if (p.pdf_key && !p.pdf_maybe_stale)
+  if (p?.pdf_key && !p.pdf_maybe_stale)
     return j(409, { error: "already_have_it", id, pdf_url: pdfUrl, message: "This paper already has an up-to-date PDF here." });
 
   const ip = await ipHash(env, req);
@@ -69,6 +66,10 @@ export async function apiUpload(env: Env, req: Request, url: URL, year: number, 
   if (bad) return j(422, { error: "bad_pdf", message: bad });
 
   const sha = toHex(await crypto.subtle.digest("SHA-256", buf));
+  if (!p) {
+    const held = await holdUpload(env, id, buf, sha, ip);
+    return j(held.status, held.body);
+  }
   const known = await knownCopy(env, p, sha);
   if (known === "current") {
     // The copy we serve: for an outdated paper, that confirms it is ePrint's latest version.

@@ -9,7 +9,8 @@ import { hasTex, messagePage, page } from "./layout";
 import { licenseInfo } from "./license";
 import { json } from "./pages";
 import { siteOrigin } from "./seo";
-import { agentUploadLine, notListed, uploadAsk } from "./apiupload";
+import { agentUploadLine, uploadAsk } from "./apiupload";
+import { holdable, unlisted } from "./early";
 
 /** Said wherever we serve extracted text. */
 export const TEXT_NOTE =
@@ -286,7 +287,7 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
   const id = canonicalId(year, num);
   const origin = url.origin;
   const p = await getPaper(env, id);
-  if (!p) return plain(404, `${notListed(origin, id)}.`, "public, max-age=60");
+  if (!p) return plain(404, (await unlisted(env, origin, year, num, id)).message, "public, max-age=60");
   const lic = licenseInfo(p, env.ORIGIN_BASE);
   if (!textAllowed(p)) {
     return plain(
@@ -364,7 +365,9 @@ export async function serveTextPage(env: Env, url: URL, year: number, num: numbe
       env,
       404,
       "Paper not found",
-      html`<p>This paper isn’t in the mirror. New ePrint papers show up here within a few hours.</p>${agentUploadLine(url.origin, id, false)}`,
+      (await holdable(env, year, num))
+        ? html`<p>This paper isn’t in the mirror. New ePrint papers show up here within a few hours.</p>${agentUploadLine(url.origin, id)}`
+        : html`<p>This paper isn’t in the mirror.</p>`,
     );
   const lic = licenseInfo(p, env.ORIGIN_BASE);
   if (!textAllowed(p)) {

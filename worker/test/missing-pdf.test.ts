@@ -4,8 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ORIGIN, testWorker } from "./harness";
 
+const Y = new Date().getUTCFullYear();
 const NO_PDF = "2026/3291"; // listed, no PDF yet
-const UNLISTED = "2026/9999"; // not harvested yet
+const LISTED = `${Y}/100`; // the newest paper we list this year
+const UNLISTED = `${Y}/107`; // a new paper, not harvested yet
 const api = (id: string) => `${ORIGIN}/api/upload/${id}`;
 
 test("a paper without a PDF: the .pdf 404 asks for an upload in the form the client reads", async () => {
@@ -48,35 +50,47 @@ test("a paper without a PDF: its text and JSON say the same", async () => {
   assert.ok(paper.missing_pdf.includes(`POST it to ${api(NO_PDF)}`), paper.missing_pdf);
 });
 
-test("a paper not listed yet: scripts get plain text, and are asked to upload once it is listed", async () => {
+test("a new paper not listed yet: scripts get plain text, and are asked to upload it now", async () => {
   const t = await testWorker();
-  const listed = /isn't in the mirror yet\. New ePrint papers show up here within a few hours\./;
+  t.paper(LISTED, ["Ada"]);
+  const soon = /isn't in the mirror yet\. New ePrint papers show up here within a few hours\./;
 
   const pdf = await t.get(`/${UNLISTED}.pdf`, undefined, { accept: "*/*" });
   assert.equal(pdf.status, 404);
   assert.match(pdf.headers.get("content-type") ?? "", /^text\/plain/);
   const body = await pdf.text();
-  assert.match(body, listed);
-  assert.ok(body.includes(`once the paper is listed: POST it to ${api(UNLISTED)}`), body);
+  assert.match(body, soon);
+  assert.ok(body.includes(`please upload it now, and it goes live once the paper is listed: POST it to ${api(UNLISTED)}`), body);
 
   const browser = await t.get(`/${UNLISTED}.pdf`, undefined, { accept: "text/html" });
   assert.match(browser.headers.get("content-type") ?? "", /^text\/html/);
-  assert.ok((await browser.text()).includes(`Agents: once it’s listed, POST the PDF to ${api(UNLISTED)}`));
+  assert.ok((await browser.text()).includes(`Agents: POST the PDF to ${api(UNLISTED)}`));
 
   for (const path of [`/${UNLISTED}.md`, `/api/papers/${UNLISTED}`]) {
     const res = await t.get(path);
     assert.equal(res.status, 404, path);
-    assert.match(await res.text(), listed, path);
+    assert.match(await res.text(), soon, path);
   }
   for (const path of [`/${UNLISTED}`, `/${UNLISTED}/text`]) {
     const res = await t.get(path);
     assert.equal(res.status, 404, path);
-    assert.ok((await res.text()).includes(`Agents: once it’s listed, POST the PDF to ${api(UNLISTED)}`), path);
+    assert.ok((await res.text()).includes(`Agents: POST the PDF to ${api(UNLISTED)}`), path);
   }
+});
 
-  const up = await t.fetch(`/api/upload/${UNLISTED}`, { method: "POST", body: "%PDF-1.7", headers: { "content-type": "application/pdf" } });
-  assert.equal(up.status, 404);
-  assert.match(((await up.json()) as { message: string }).message, listed);
+test("a number that can't be a new paper: no upload ask", async () => {
+  const t = await testWorker();
+  t.paper(LISTED, ["Ada"]);
+  for (const id of [`${Y}/9999`, "2019/500"]) {
+    const pdf = await t.get(`/${id}.pdf`, undefined, { accept: "*/*" });
+    assert.equal(pdf.status, 404, id);
+    const body = await pdf.text();
+    assert.ok(body.includes(`ePrint ${id} isn't in the mirror.`), body);
+    assert.ok(!body.includes("/api/upload/"), body);
+    for (const path of [`/${id}`, `/${id}/text`]) assert.ok(!(await t.text(path)).includes("Agents:"), path);
+    const j = (await (await t.get(`/api/papers/${id}`)).json()) as { api_upload_url?: string };
+    assert.equal(j.api_upload_url, undefined, id);
+  }
 });
 
 test("guessed paths redirect, keeping the fragment", async () => {
