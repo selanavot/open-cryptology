@@ -9,6 +9,7 @@ import { hasTex, messagePage, page } from "./layout";
 import { licenseInfo } from "./license";
 import { json } from "./pages";
 import { siteOrigin } from "./seo";
+import { agentUploadLine, notListed, uploadAsk } from "./apiupload";
 
 /** Said wherever we serve extracted text. */
 export const TEXT_NOTE =
@@ -285,7 +286,7 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
   const id = canonicalId(year, num);
   const origin = url.origin;
   const p = await getPaper(env, id);
-  if (!p) return plain(404, "This paper isn’t in the mirror.", "public, max-age=60");
+  if (!p) return plain(404, `${notListed(origin, id)}.`, "public, max-age=60");
   const lic = licenseInfo(p, env.ORIGIN_BASE);
   if (!textAllowed(p)) {
     return plain(
@@ -298,7 +299,7 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
   if (!doc) {
     return plain(
       404,
-      p.pdf_key ? `We have no text for this paper yet. The PDF: ${origin}/${id}.pdf` : `We have no PDF of this paper yet: ${origin}/${id}`,
+      p.pdf_key ? `We have no text for this paper yet. The PDF: ${origin}/${id}.pdf` : `We have no PDF of this paper yet (${origin}/${id}). ${uploadAsk(origin, id)}`,
       "public, max-age=600",
     );
   }
@@ -358,7 +359,13 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
 export async function serveTextPage(env: Env, url: URL, year: number, num: number): Promise<Response> {
   const id = canonicalId(year, num);
   const p = await getPaper(env, id);
-  if (!p) return messagePage(env, 404, "Paper not found", html`<p>This paper isn’t in the mirror.</p>`);
+  if (!p)
+    return messagePage(
+      env,
+      404,
+      "Paper not found",
+      html`<p>This paper isn’t in the mirror. New ePrint papers show up here within a few hours.</p>${agentUploadLine(url.origin, id, false)}`,
+    );
   const lic = licenseInfo(p, env.ORIGIN_BASE);
   if (!textAllowed(p)) {
     return messagePage(
@@ -378,7 +385,7 @@ export async function serveTextPage(env: Env, url: URL, year: number, num: numbe
       "No text yet",
       p.pdf_key
         ? html`<p>We have no text for this paper yet. Read <a href="/${id}.pdf">the PDF</a>.</p>`
-        : html`<p>We have no PDF of <a href="/${id}">this paper</a> yet.</p>`,
+        : html`<p>We have no PDF of <a href="/${id}">this paper</a> yet. <a href="/${id}#upload">Upload it</a>.</p>${agentUploadLine(url.origin, id)}`,
       { cache: "public, max-age=600" },
     );
   }

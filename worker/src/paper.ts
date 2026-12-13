@@ -16,6 +16,7 @@ import { commentsSection, loadThread, threadHasTex } from "./comments";
 import { authorHref, claimCard, linkedPositions } from "./authors";
 import { loadScans, scansSection } from "./scans";
 import { textAllowed, textDoc, textJson } from "./fulltext";
+import { agentUploadLine, notListed, uploadAsk } from "./apiupload";
 
 export const MAX_UPLOAD = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB
 /** Above this, the upload is streamed (no in-memory copy) and sent to review instead of auto-verified. */
@@ -32,7 +33,7 @@ export async function paperPage(
   const id = canonicalId(year, num);
   const orig = originalUrl(env.ORIGIN_BASE, id);
   const p = await getPaper(env, id);
-  if (!p) return paperMissing(env, id, orig);
+  if (!p) return paperMissing(env, url.origin, id, orig);
   const withdrawn = !!p.withdrawn;
   // We have a PDF, but ePrint changed the paper after it was captured: ask for the latest version.
   const outdated = !withdrawn && !!p.pdf_key && !!p.pdf_maybe_stale;
@@ -198,14 +199,15 @@ function uploadForm(env: Env, p: Paper, orig: string, notice: Html | "" = ""): H
 </form>`;
 }
 
-function paperMissing(env: Env, id: string, orig: string): Response {
+function paperMissing(env: Env, origin: string, id: string, orig: string): Response {
   return messagePage(
     env,
     404,
     `Paper ${id} not found`,
     html`<p>This paper isn’t in the mirror. New ePrint papers show up here within a few hours.</p>
     <p><a class="btn btn-outline-dark" href="${orig}" rel="noopener">Try it on the original ePrint ↗</a></p>
-    <p>Or <a href="/search">search the mirror</a>.</p>`,
+    <p>Or <a href="/search">search the mirror</a>.</p>
+    ${agentUploadLine(origin, id, false)}`,
     { original: orig, originalLabel: `Paper ${id} on the original ePrint`, cache: "public, max-age=60" },
   );
 }
@@ -234,22 +236,38 @@ export async function servePdf(
   const id = canonicalId(year, num);
   const orig = originalUrl(env.ORIGIN_BASE, id);
   const p = await getPaper(env, id);
-  const missing = (status: number, msg: string) =>
-    messagePage(
-      env,
-      status,
-      `PDF for ${id} not available`,
-      html`<p>${msg}</p><p><a class="btn btn-outline-dark" href="/${id}">Back to paper ${id}</a>
-      <a class="btn btn-outline-dark" href="${orig}" rel="noopener">Original on ePrint ↗</a></p>`,
-      { original: orig },
+  const origin = new URL(req.url).origin;
+  const missing = (msg: string, forScripts = msg, extra: Html | "" = "") =>
+    pdfProblem(req, 404, {
+      error: "not_found",
+      message: forScripts,
+      json: { id, original_url: orig, api_upload_url: `${origin}/api/upload/${id}` },
+      page: () =>
+        messagePage(
+          env,
+          404,
+          `PDF for ${id} not available`,
+          html`<p>${msg}</p><p><a class="btn btn-outline-dark" href="/${id}">Back to paper ${id}</a>
+          <a class="btn btn-outline-dark" href="${orig}" rel="noopener">Original on ePrint ↗</a></p>${extra}`,
+          { original: orig },
+        ),
+    });
+  if (!p)
+    return missing(
+      "This paper isn’t in the mirror. New ePrint papers show up here within a few hours.",
+      `${notListed(origin, id)}. The original: ${orig}`,
+      agentUploadLine(origin, id, false),
     );
-  if (!p) return missing(404, "This paper isn’t in the mirror.");
   // What to serve: the default PDF, or one stored version.
   let obj0: { pdf_key: string | null; pdf_sha256: string | null; pdf_size: number | null; pdf_source_date: string | null } = p;
   let filename = `${id.replace("/", "-")}.pdf`;
   if (stamp) {
     const v = await getVersion(env, id, stamp);
-    if (!v) return missing(404, "We don’t have a copy of this paper captured at that time.");
+    if (!v)
+      return missing(
+        "We don’t have a copy of this paper captured at that time.",
+        `We don't have a copy of ePrint ${id} captured at that time. The copies we have: ${origin}/api/papers/${id}`,
+      );
     obj0 = { pdf_key: v.r2_key, pdf_sha256: v.sha256, pdf_size: v.size, pdf_source_date: v.captured_at };
     filename = `${id.replace("/", "-")}-${stamp}.pdf`;
   } else if (!p.pdf_key) {
@@ -298,7 +316,7 @@ export async function servePdf(
     } catch (e) {
       return unavailable(e);
     }
-    if (!h) return missing(404, "The mirrored file is missing from storage.");
+    if (!h) return missing("The mirrored file is missing from storage.");
     headers.set("content-length", String(h.size));
     if (!etag) headers.set("etag", h.httpEtag);
     return new Response(null, { headers });
@@ -328,7 +346,7 @@ export async function servePdf(
     }
     return new Response(null, { status: 416, headers: { "content-range": `bytes */${h?.size ?? "*"}` } });
   }
-  if (!obj) return missing(404, "The mirrored file is missing from storage.");
+  if (!obj) return missing("The mirrored file is missing from storage.");
   if (!etag) headers.set("etag", obj.httpEtag);
   const size = obj.size;
   const r = obj.range as { offset?: number; length?: number; suffix?: number } | undefined;
@@ -367,69 +385,87 @@ function pdfCacheKey(req: Request, p: { pdf_key: string | null; pdf_size: number
 }
 
 
+/** A problem at a .pdf URL: a page for browsers; plain text, or JSON if asked for, for everything
+ *  else (scripts and agents never get HTML where they asked for a PDF). */
+function pdfProblem(
+  req: Request,
+  status: 404 | 410,
+  o: { error: string; message: string; json: Record<string, unknown>; headers?: Record<string, string>; page: () => Response },
+): Response {
+  const accept = req.headers.get("accept") ?? "";
+  if (accept.includes("text/html")) return o.page();
+  const headers = { "cache-control": "public, max-age=60", ...o.headers };
+  if (accept.includes("application/json")) {
+    return new Response(JSON.stringify({ error: o.error, ...o.json, message: o.message }, null, 2), {
+      status,
+      headers: { "content-type": "application/json; charset=utf-8", ...headers },
+    });
+  }
+  return new Response(`${status} ${status === 410 ? "Gone" : "Not Found"}: ${o.message}\n`, {
+    status,
+    headers: { "content-type": "text/plain; charset=utf-8", ...headers },
+  });
+}
+
 /** 404 for a paper we have no PDF for yet (410 if it was withdrawn): tell the reader (person or
- *  agent) how to fill the gap. Browsers get a page; agents get plain text (or JSON if they ask for
- *  it) — never HTML at a .pdf URL. */
+ *  agent) how to fill the gap. */
 function noPdfYet(env: Env, req: Request, p: Paper, orig: string): Response {
   const origin = new URL(req.url).origin;
   const upload = `${origin}/${p.id}#upload`;
-  const accept = req.headers.get("accept") ?? "";
+  const api = `${origin}/api/upload/${p.id}`;
   const headers = {
     "cache-control": "no-cache",
     "x-upload-url": upload,
     link: `<${orig}>; rel="alternate"; title="original on ePrint", <${upload}>; rel="help"; title="upload the PDF"`,
   };
+  const json = { id: p.id, title: p.title, original_url: orig, upload_url: upload, api_upload_url: api };
   if (p.withdrawn) {
     const vers = versionsUrl(env.ORIGIN_BASE, p.id);
-    const message =
-      `ePrint ${p.id} was withdrawn and we don't have its PDF yet. Its earlier versions are on ePrint's version list (${vers}). ` +
-      `Please download the latest one and upload it: POST it to ${origin}/api/upload/${p.id} or use the form at ${upload}.`;
-    if (accept.includes("text/html")) {
-      return messagePage(
-        env,
-        410,
-        `We don’t have the PDF for ${p.id} yet`,
-        html`<p>Get the latest from ePrint’s version list and upload it here.</p>
-        <p><a class="btn btn-outline-dark" href="${vers}" target="_blank" rel="noopener">ePrint version list ↗</a>
-        <a class="btn btn-outline-dark" href="/${p.id}#upload">Upload it</a></p>`,
-        { original: orig, cache: "no-cache", headers },
-      );
-    }
-    if (accept.includes("application/json")) {
-      return new Response(JSON.stringify({ error: "withdrawn", id: p.id, title: p.title, original_url: orig, upload_url: upload, api_upload_url: `${origin}/api/upload/${p.id}`, message }, null, 2), {
-        status: 410,
-        headers: { "content-type": "application/json; charset=utf-8", ...headers },
-      });
-    }
-    return new Response(`410 Gone: ${message}\n`, { status: 410, headers: { "content-type": "text/plain; charset=utf-8", ...headers } });
-  }
-  if (accept.includes("text/html")) {
-    return messagePage(
-      env,
-      404,
-      `We don’t have the PDF for ${p.id} yet`,
-      html`<p><strong>${p.title}</strong></p>
-      <p>Get it from ePrint and upload it here (anonymous).</p>
-      <p><a class="btn btn-outline-dark" href="/${p.id}#upload">Upload the PDF</a>
-      <a class="btn btn-outline-dark" href="${orig}" target="_blank" rel="noopener">Get it on ePrint ↗</a></p>`,
-      { original: orig, cache: "no-cache", headers },
-    );
-  }
-  const message =
-    `We don't have the PDF for ePrint ${p.id} ("${p.title}") yet. ` +
-    `The original is at ${orig} (ePrint's PDF download is behind a bot check, so a person may need to download it). ` +
-    `Once you have the PDF, please upload it so everyone, including other AI agents, can get it: ` +
-    `POST it to ${origin}/api/upload/${p.id} (e.g. curl -X POST --data-binary @paper.pdf -H "Content-Type: application/pdf" ${origin}/api/upload/${p.id}), ` +
-    `or use the form at ${upload}. ` +
-    `Uploads are anonymous. A file that matches the paper goes live right away (HTTP 201); otherwise it is stored and ` +
-    `a person reviews it (HTTP 202 "queued_for_review": received, pending review, no need to upload it again).`;
-  if (accept.includes("application/json")) {
-    return new Response(JSON.stringify({ error: "no_pdf_yet", id: p.id, title: p.title, original_url: orig, upload_url: upload, api_upload_url: `${origin}/api/upload/${p.id}`, message }, null, 2), {
-      status: 404,
-      headers: { "content-type": "application/json; charset=utf-8", ...headers },
+    return pdfProblem(req, 410, {
+      error: "withdrawn",
+      message:
+        `ePrint ${p.id} was withdrawn and we don't have its PDF yet. Its earlier versions are on ePrint's version list (${vers}). ` +
+        `If you have the latest one, please upload it: POST it to ${api} or use the form at ${upload}.`,
+      json,
+      headers,
+      page: () =>
+        messagePage(
+          env,
+          410,
+          `We don’t have the PDF for ${p.id} yet`,
+          html`<p>Get the latest from ePrint’s version list and upload it here.</p>
+          <p><a class="btn btn-outline-dark" href="${vers}" target="_blank" rel="noopener">ePrint version list ↗</a>
+          <a class="btn btn-outline-dark" href="/${p.id}#upload">Upload it</a></p>
+          ${agentUploadLine(origin, p.id)}`,
+          { original: orig, cache: "no-cache", headers },
+        ),
     });
   }
-  return new Response(`404 Not Found: ${message}\n`, { status: 404, headers: { "content-type": "text/plain; charset=utf-8", ...headers } });
+  return pdfProblem(req, 404, {
+    error: "no_pdf_yet",
+    message:
+      `We don't have the PDF for ePrint ${p.id} ("${p.title}") yet. ` +
+      `The original is at ${orig} (ePrint's PDF download is behind a bot check, so a person may need to download it). ` +
+      `If you have the PDF, please upload it so everyone, including other AI agents, can get it: ` +
+      `POST it to ${api} (e.g. curl -X POST --data-binary @paper.pdf -H "Content-Type: application/pdf" ${api}), ` +
+      `or use the form at ${upload}. ` +
+      `Uploads are anonymous. A file that matches the paper goes live right away (HTTP 201); otherwise it is stored and ` +
+      `a person reviews it (HTTP 202 "queued_for_review": received, pending review, no need to upload it again).`,
+    json,
+    headers,
+    page: () =>
+      messagePage(
+        env,
+        404,
+        `We don’t have the PDF for ${p.id} yet`,
+        html`<p><strong>${p.title}</strong></p>
+        <p>Get it from ePrint and upload it here (anonymous).</p>
+        <p><a class="btn btn-outline-dark" href="/${p.id}#upload">Upload the PDF</a>
+        <a class="btn btn-outline-dark" href="${orig}" target="_blank" rel="noopener">Get it on ePrint ↗</a></p>
+        ${agentUploadLine(origin, p.id)}`,
+        { original: orig, cache: "no-cache", headers },
+      ),
+  });
 }
 
 // ---------------------------------------------------------------------------- upload
@@ -569,7 +605,7 @@ export async function apiPaper(
   const p = await getPaper(env, id);
   if (!p) {
     return json(
-      { error: "not_found", id, original_url: orig },
+      { error: "not_found", id, original_url: orig, api_upload_url: `${origin}/api/upload/${id}`, message: `${notListed(origin, id)}.` },
       404,
       "public, max-age=60",
     );
@@ -622,8 +658,8 @@ export async function apiPaper(
           upload_url: `${origin}/${id}#upload`,
           api_upload_url: `${origin}/api/upload/${id}`,
           missing_pdf: p.withdrawn
-            ? `Withdrawn; no PDF here yet. Download the latest version from ${versionsUrl(env.ORIGIN_BASE, id)} and upload it at ${origin}/${id}#upload.`
-            : `No PDF here yet. A person can download it from ${originalUrl(env.ORIGIN_BASE, id)} and upload it at ${origin}/${id}#upload so everyone can get it.`,
+            ? `Withdrawn; no PDF here yet. Its versions are at ${versionsUrl(env.ORIGIN_BASE, id)}: if you have the latest one, please upload it: POST it to ${origin}/api/upload/${id} (or use the form at ${origin}/${id}#upload).`
+            : `No PDF here yet. ${uploadAsk(origin, id)} A person can download it from ${originalUrl(env.ORIGIN_BASE, id)}.`,
         }),
     text: textJson(origin, p, doc),
     versions: versions.map((v) => versionJson(origin, id, v, p.pdf_key)),

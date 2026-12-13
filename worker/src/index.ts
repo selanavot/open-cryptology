@@ -42,17 +42,36 @@ const API_UPLOAD_RE = /^\/api\/upload\/(\d{4})\/(\d{1,6})\/?$/;
 const YEAR_RE = /^\/(\d{4})\/?$/;
 const GRID_RE = /^\/__grid\/(\d{4})$/;
 
-/** ePrint's own paths under /eprint (/eprint/2013/451, /eprint/2013/451.pdf, /eprint/2014), which
- * agents guess: the same path without the prefix, or null. */
-export function eprintStylePath(path: string): string | null {
-  const m = /^\/eprint(\/\d{4}(?:\/\d{1,6}(?:\.pdf)?)?)\/?$/.exec(path);
-  return m ? m[1] : null;
+/** Paths people and agents guess for a paper: ePrint's own (/eprint/2013/451.pdf,
+ *  /archive/versions/2013/451), other archives' (/abs/2013/451, /pdf/2013/451) and near misses of
+ *  ours (/2013/451.txt, /2013/451/pdf, a sentence's full stop after /2013/451). The site's path
+ *  for it, or null when the path is not one of these (ours included). */
+export function guessedPath(path: string): string | null {
+  const archive = /^\/archive\/(?:versions\/)?(\d{4})\/(\d{1,6})(?:\/[\w:.-]+)?\/?$/.exec(path);
+  if (archive) return `/${archive[1]}/${archive[2]}/versions`;
+  const version = /^\/(\d{4}\/\d{1,6}\/versions\/\d{8}T\d{6}Z)\/?$/.exec(path);
+  if (version) return `/${version[1]}.pdf`;
+  const m =
+    /^\/(?:(eprint|papers?|pdfs?|abs|eprint\.iacr\.org)\/)?(\d{4})(?:\/(\d{1,6})(\.pdf|\.md|\.txt|\.|\/pdf|\/download|\/text|\/md|\/markdown|\/index)?)?\/?$/.exec(path);
+  if (!m) return null;
+  const [, prefix, year, num, suffix = ""] = m;
+  if (!num) return prefix ? `/${year}` : null;
+  const to =
+    /^(\.pdf|\/pdf|\/download)$/.test(suffix) || (!suffix && /^pdfs?$/.test(prefix ?? ""))
+      ? ".pdf"
+      : /^(\.md|\.txt|\/md|\/markdown)$/.test(suffix)
+        ? ".md"
+        : suffix === "/text"
+          ? "/text"
+          : "";
+  if (!prefix && to === suffix) return null;
+  return `/${year}/${num}${to}`;
 }
 
 function redirect(url: URL, path: string, status = 301): Response {
   const to = new URL(path, url);
   to.search = url.search;
-  return new Response(null, { status, headers: { location: to.pathname + to.search, "cache-control": "public, max-age=86400" } });
+  return new Response(null, { status, headers: { location: to.pathname + to.search + to.hash, "cache-control": "public, max-age=86400" } });
 }
 
 // Request bodies: routes that take a PDF (or a profile picture) check their own, larger limits;
@@ -104,8 +123,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   const path = url.pathname;
   const isGet = req.method === "GET" || req.method === "HEAD";
 
-  const ep = isGet ? eprintStylePath(path) : null;
-  if (ep) return redirect(url, ep);
+  const guessed = isGet ? guessedPath(path) : null;
+  if (guessed) return redirect(url, guessed);
 
   const pm = PAPER_RE.exec(path);
   if (pm) {
