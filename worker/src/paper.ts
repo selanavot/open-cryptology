@@ -16,7 +16,8 @@ import { commentsSection, loadThread, threadHasTex } from "./comments";
 import { authorHref, claimCard, linkedPositions } from "./authors";
 import { loadScans, scansSection } from "./scans";
 import { textAllowed, textDoc, textJson } from "./fulltext";
-import { agentUploadLine, notListed, uploadAsk } from "./apiupload";
+import { agentUploadLine, uploadAsk } from "./apiupload";
+import { holdable, unlisted } from "./early";
 
 export const MAX_UPLOAD = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB
 /** Above this, the upload is streamed (no in-memory copy) and sent to review instead of auto-verified. */
@@ -33,7 +34,7 @@ export async function paperPage(
   const id = canonicalId(year, num);
   const orig = originalUrl(env.ORIGIN_BASE, id);
   const p = await getPaper(env, id);
-  if (!p) return paperMissing(env, url.origin, id, orig);
+  if (!p) return paperMissing(env, url.origin, id, orig, await holdable(env, year, num));
   const withdrawn = !!p.withdrawn;
   // We have a PDF, but ePrint changed the paper after it was captured: ask for the latest version.
   const outdated = !withdrawn && !!p.pdf_key && !!p.pdf_maybe_stale;
@@ -199,7 +200,7 @@ function uploadForm(env: Env, p: Paper, orig: string, notice: Html | "" = ""): H
 </form>`;
 }
 
-function paperMissing(env: Env, origin: string, id: string, orig: string): Response {
+function paperMissing(env: Env, origin: string, id: string, orig: string, early: boolean): Response {
   return messagePage(
     env,
     404,
@@ -207,7 +208,7 @@ function paperMissing(env: Env, origin: string, id: string, orig: string): Respo
     html`<p>This paper isn’t in the mirror. New ePrint papers show up here within a few hours.</p>
     <p><a class="btn btn-outline-dark" href="${orig}" rel="noopener">Try it on the original ePrint ↗</a></p>
     <p>Or <a href="/search">search the mirror</a>.</p>
-    ${agentUploadLine(origin, id, false)}`,
+    ${early ? agentUploadLine(origin, id) : ""}`,
     { original: orig, originalLabel: `Paper ${id} on the original ePrint`, cache: "public, max-age=60" },
   );
 }
@@ -237,11 +238,11 @@ export async function servePdf(
   const orig = originalUrl(env.ORIGIN_BASE, id);
   const p = await getPaper(env, id);
   const origin = new URL(req.url).origin;
-  const missing = (msg: string, forScripts = msg, unlisted = false) =>
+  const missing = (msg: string, forScripts = msg, early = false) =>
     pdfProblem(req, 404, {
       error: "not_found",
       message: forScripts,
-      json: { id, original_url: orig, ...(unlisted ? { api_upload_url: `${origin}/api/upload/${id}` } : {}) },
+      json: { id, original_url: orig, ...(early ? { api_upload_url: `${origin}/api/upload/${id}` } : {}) },
       page: () =>
         messagePage(
           env,
@@ -249,16 +250,18 @@ export async function servePdf(
           `PDF for ${id} not available`,
           html`<p>${msg}</p><p><a class="btn btn-outline-dark" href="/${id}">Back to paper ${id}</a>
           <a class="btn btn-outline-dark" href="${orig}" rel="noopener">Original on ePrint ↗</a></p>
-          ${unlisted ? agentUploadLine(origin, id, false) : ""}`,
+          ${early ? agentUploadLine(origin, id) : ""}`,
           { original: orig, headers: { vary: "accept" } },
         ),
     });
-  if (!p)
+  if (!p) {
+    const u = await unlisted(env, origin, year, num, id);
     return missing(
-      "This paper isn’t in the mirror. New ePrint papers show up here within a few hours.",
-      `${notListed(origin, id)}. The original: ${orig}`,
-      true,
+      u.early ? "This paper isn’t in the mirror. New ePrint papers show up here within a few hours." : "This paper isn’t in the mirror.",
+      `${u.message} The original: ${orig}`,
+      u.early,
     );
+  }
   // What to serve: the default PDF, or one stored version.
   let obj0: { pdf_key: string | null; pdf_sha256: string | null; pdf_size: number | null; pdf_source_date: string | null } = p;
   let filename = `${id.replace("/", "-")}.pdf`;
@@ -605,8 +608,9 @@ export async function apiPaper(
   const orig = originalUrl(env.ORIGIN_BASE, id);
   const p = await getPaper(env, id);
   if (!p) {
+    const u = await unlisted(env, origin, year, num, id);
     return json(
-      { error: "not_found", id, original_url: orig, api_upload_url: `${origin}/api/upload/${id}`, message: `${notListed(origin, id)}.` },
+      { error: "not_found", id, original_url: orig, ...(u.early ? { api_upload_url: `${origin}/api/upload/${id}` } : {}), message: u.message },
       404,
       "public, max-age=60",
     );

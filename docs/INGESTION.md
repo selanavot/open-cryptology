@@ -47,6 +47,9 @@ The cron does **not** fetch PDFs, and nothing fetches PDFs from eprint.iacr.org.
   author's name (`worker/src/match.ts`, measured with `pipeline/verify_bench.mjs`) goes live at
   once; any other well-formed PDF lands in `quarantine/` until the maintainer approves it at
   `/review` (maintainers only, see docs/ACCOUNTS.md; at most one summary email per 15 minutes).
+  The agent API also takes a PDF for a new paper the harvest hasn't brought yet (`worker/src/early.ts`):
+  the file is held in `quarantine/` (status `held`, never served) and the hourly cron checks it the
+  same way once the paper is listed.
 - **Staleness:** `pdf_maybe_stale = 1` when the stored copy may predate ePrint's current PDF.
   The harvest sets it whenever a record's datestamp moves past our copy's capture date. The OAI
   datestamp also moves on metadata-only edits (publication info, typically on acceptance), and OAI
