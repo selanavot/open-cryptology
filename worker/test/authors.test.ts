@@ -721,3 +721,18 @@ test("a profile's lists come 20 at a time, in papersOf's order, each paging on i
   assert.match(p2, new RegExp(`href="/u/${me.id}\\?a=3#authored" rel="next"`));
   assert.match(p2, new RegExp(`href="/u/${me.id}#authored" rel="prev"`));
 });
+
+test("a name ePrint spells with the Dutch ĳ ligature is still found as the plain ij name", async () => {
+  const t = await setup();
+  t.paper("2022/010", ["Krijn Reijnders"]);
+  t.d1.run("UPDATE papers SET title = 'Pairings on Kummer Lines' WHERE id = '2022/010'");
+  t.paper("2026/2377", ["Andrea Basso", "Krijn Reĳnders"]);
+  t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id IN ('2022/010', '2026/2377')");
+  records.set(ADA, { given: "Krijn", family: "Reijnders", works: [{ title: "Pairings on Kummer Lines" }] });
+  const krijn = await orcidSignIn(t, ADA, "Krijn Reijnders");
+  assert.deepEqual(links(t).map((l) => l.target), ["2022/010"]);
+  assert.match(await t.text("/authors/find", krijn), /name="paper" value="2026\/2377"/);
+  const r = await t.form("/authors/find", { action: "add", paper: "2026/2377" }, krijn);
+  assert.equal(notice(r), "added");
+  assert.deepEqual(links(t).map((l) => [l.target, l.position]), [["2022/010", 0], ["2026/2377", 1]]);
+});

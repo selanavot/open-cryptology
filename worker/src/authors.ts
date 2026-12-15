@@ -395,6 +395,10 @@ export async function readOrcid(env: Env, orcid: string): Promise<OrcidRecord | 
 }
 
 const ftsWord = (w: string) => `"${w.replace(/"/g, "")}"`;
+/** A family name (folded to plain letters) for the full-text index. The index keeps the Dutch "ĳ"
+ *  ligature as its own letter, so a name ePrint spells "Reĳnders" isn't the word "reijnders": ask
+ *  for both spellings. */
+const ftsFamily = (f: string) => (f.includes("ij") ? `(${ftsWord(f)} OR ${ftsWord(f.replace(/ij/g, "\u0133"))})` : ftsWord(f));
 const familyKey = (r: OrcidRecord) =>
   r.family
     .normalize("NFKD")
@@ -415,7 +419,7 @@ async function candidates(env: Env, r: OrcidRecord, also: string | null): Promis
   for (const w of r.works) {
     const kw = titleKeywords(w.title);
     if (kw.length < 2) continue;
-    const q = kw.map((k) => `title:${ftsWord(k)}`).join(" AND ") + (fam ? ` AND authors:${ftsWord(fam)}` : "");
+    const q = kw.map((k) => `title:${ftsWord(k)}`).join(" AND ") + (fam ? ` AND authors:${ftsFamily(fam)}` : "");
     if (seenQ.has(q)) continue;
     seenQ.add(q);
     stmts.push(env.DB.prepare("SELECT p.id, p.title, p.authors FROM papers_fts f JOIN papers p ON p.rowid = f.rowid WHERE papers_fts MATCH ?1 LIMIT 5").bind(q));
@@ -1164,7 +1168,7 @@ type Names = ReturnType<typeof parsePerson>;
 async function suggestions(env: Env, userId: string, names: Names): Promise<{ p: PaperLite; positions: number[] }[]> {
   const fams = [...new Set(recordNames(names).map(([, f]) => [...f].sort((a, b) => b.length - a.length)[0]).filter((f) => f && f.length >= 2))];
   if (!fams.length) return [];
-  const q = fams.map((f) => `authors : ${ftsWord(f)}`).join(" OR ");
+  const q = fams.map((f) => `authors : ${ftsFamily(f)}`).join(" OR ");
   const [rows, mine] = await env.DB.batch([
     env.DB.prepare(
       `SELECT p.id, p.title, p.authors FROM papers_fts f JOIN papers p ON p.rowid = f.rowid
