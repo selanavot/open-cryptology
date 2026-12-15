@@ -370,8 +370,12 @@ span.authorName { font-style: italic; }
 .meta-top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
 .btn-pdf { background: var(--nav); border-color: var(--text); font-weight: 500; padding-left: 1rem; padding-right: 1rem; }
 .btn-pdf:hover { color: #fefefe; background: var(--text); }
-.follow-btn { display: inline-flex; align-items: center; gap: .4rem; }
-.follow-btn[aria-pressed="true"] .bell path { fill: var(--nav); }
+/* Follow: a bell; dark with a yellow bell while the person follows the paper */
+.follow-btn { display: inline-flex; align-items: center; justify-content: center; width: 2.4rem; height: 2.4rem; padding: 0; border-color: var(--border); }
+.follow-btn .bell { width: 1.15rem; height: 1.15rem; }
+.follow-btn:hover { border-color: var(--text); }
+.follow-btn[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--nav); }
+.follow-btn[aria-pressed="true"] .bell path { fill: currentColor; }
 .meta-note { margin: .5rem 0 0; font-size: .875rem; }
 .meta-versions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .85rem; margin-top: 1rem; font-size: .925rem; font-variant-numeric: tabular-nums; }
 .meta-versions strong { font-weight: 600; }

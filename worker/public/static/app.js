@@ -676,7 +676,9 @@
       var b = form.querySelector("button"), s = b.querySelector("span");
       b.value = on ? "0" : "1";
       b.setAttribute("aria-pressed", on ? "true" : "false");
-      b.setAttribute("data-tip", b.getAttribute("data-tip").replace(/^\w+/, on ? "Unfollow" : "Follow"));
+      var tip = b.getAttribute("data-tip").replace(/^\w+/, on ? "Unfollow" : "Follow");
+      b.setAttribute("data-tip", tip);
+      if (b.hasAttribute("aria-label")) b.setAttribute("aria-label", tip);
       if (s) s.textContent = on ? "Following" : "Follow";
     }
     function show(d) {

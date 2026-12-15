@@ -95,11 +95,12 @@ const bellOff = icon(`${BELL}M3 3l14 14`);
 export const isManuscriptId = (target: string): boolean => /^\d{4}-/.test(target);
 
 /** Follow / Unfollow, for a paper or (post) a conversation on it. Paper pages are cached for everyone, so
- *  there it is rendered as "Follow", and app.js shows the person's own state. `style`: "button" beside
- *  the PDF button, "link" in a list, "act" beside Reply, "icon" in a list row (says what it would do). */
+ *  there it is rendered as "Follow", and app.js shows the person's own state. `style`: "button" (a bell)
+ *  beside the PDF button, "link" in a list, "act" beside Reply, "icon" in a list row (says what it would do). */
 export function followButton(target: string, post: number, o: { style: "button" | "link" | "act" | "icon"; on?: boolean; next?: string }): Html {
   const on = !!o.on;
   const tip = `${on ? "Unfollow" : "Follow"} this ${post ? "conversation" : isManuscriptId(target) ? "manuscript" : "paper"}`;
-  const cls = { button: "btn btn-outline-dark follow-btn", link: "follow", act: "cm-act", icon: "ib" }[o.style];
-  return html`<form class="follow-form" method="post" action="/notifications/follow"><input type="hidden" name="target" value="${target}">${post ? html`<input type="hidden" name="post" value="${post}">` : ""}${o.next ? html`<input type="hidden" name="next" value="${o.next}">` : ""}<button class="${cls}" name="on" value="${on ? 0 : 1}" aria-pressed="${on ? "true" : "false"}" data-tip="${tip}"${o.style === "icon" ? html` aria-label="${tip}"` : ""}>${o.style === "icon" && on ? bellOff : bell}${o.style === "icon" ? "" : html`<span>${on ? "Following" : "Follow"}</span>`}</button></form>`;
+  const bare = o.style === "icon" || o.style === "button"; // a bell alone, named by its tooltip
+  const cls = { button: "btn follow-btn", link: "follow", act: "cm-act", icon: "ib" }[o.style];
+  return html`<form class="follow-form" method="post" action="/notifications/follow"><input type="hidden" name="target" value="${target}">${post ? html`<input type="hidden" name="post" value="${post}">` : ""}${o.next ? html`<input type="hidden" name="next" value="${o.next}">` : ""}<button class="${cls}" name="on" value="${on ? 0 : 1}" aria-pressed="${on ? "true" : "false"}" data-tip="${tip}"${bare ? html` aria-label="${tip}"` : ""}>${o.style === "icon" && on ? bellOff : bell}${bare ? "" : html`<span>${on ? "Following" : "Follow"}</span>`}</button></form>`;
 }
