@@ -352,42 +352,48 @@ span.authorName { font-style: italic; }
 .paper-abstract { white-space: pre-wrap; overflow-wrap: break-word; }
 .paper-abstract .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; white-space: normal; }
 .paper-meta { margin-top: 1.5rem; overflow-wrap: anywhere; }
-/* Phones: one column. The PDF/BibTeX/ePrint row goes under the authors, the metadata rows under the abstract. */
+/* after the authors: claim authorship, then one quiet line of dates and category */
+.claim-link { font-size: .875rem; white-space: nowrap; }
+.paper-facts { margin: .4rem 0 0; font-size: .875rem; color: var(--muted); }
+.paper-facts a, .paper-facts a:visited { color: inherit; }
+.paper-facts a:hover { color: var(--link-hover); }
+/* Phones: one column. The buttons and versions go under the authors, reads and links under the abstract. */
 @media (max-width: 767.98px) {
   .paper-main, .paper-meta { display: contents; }
   .paper-main > h5, .paper-abstract { order: 1; }
-  .meta-note, .meta-rows, .meta-report { order: 2; }
+  .meta-links { order: 2; }
   .meta-top { margin-top: 1rem; }
 }
 @media (min-width: 768px) { .paper-meta { margin-top: 0; } }
-/* Metadata column: PDF + BibTeX + ePrint in one row, then short label/value rows. */
+/* Side column: PDF, Follow and the license in one row; the versions on a line; reads; small links. */
 .paper-meta { position: relative; }
-.meta-top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.meta-top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
 .btn-pdf { background: var(--nav); border-color: var(--text); font-weight: 500; padding-left: 1rem; padding-right: 1rem; }
 .btn-pdf:hover { color: #fefefe; background: var(--text); }
+.follow-btn { display: inline-flex; align-items: center; gap: .4rem; }
+.follow-btn[aria-pressed="true"] .bell path { fill: var(--nav); }
 .meta-note { margin: .5rem 0 0; font-size: .875rem; }
-.meta-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .45rem 1rem; align-items: baseline; margin: 1.25rem 0 0; font-size: .925rem; }
-@media (max-width: 767.98px) { .meta-rows { margin-top: 1.5rem; } }
-.meta-rows dt { font-weight: 600; }
-.meta-rows dd { margin: 0; }
-.meta-report { margin: 1.25rem 0 0; font-size: .875rem; }
-/* "Are you an author? Claim this paper": an invitation, in the site's yellow. */
-.author-claim { display: block; margin: 1.25rem 0 0; padding: .6rem .85rem; border: 1px solid var(--nav); border-radius: .5rem;
+.meta-versions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .85rem; margin-top: 1rem; font-size: .925rem; font-variant-numeric: tabular-nums; }
+.meta-versions strong { font-weight: 600; }
+.meta-versions summary { list-style: none; display: inline-flex; align-items: center; gap: .15rem; cursor: pointer; color: var(--muted); }
+.meta-versions summary::-webkit-details-marker { display: none; }
+.meta-versions summary:hover { color: var(--link-hover); }
+.meta-versions > details[open] .cite-chev { transform: rotate(180deg); }
+.versions-rest { display: none; flex-basis: 100%; }
+.meta-versions > details[open] ~ .versions-rest { display: flex; flex-wrap: wrap; gap: .2rem .85rem; }
+.meta-links { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: 1.25rem; font-size: .875rem; }
+/* "Is this you?" on an author's page: an invitation, in the site's yellow. */
+.author-claim { display: inline-block; margin-top: .25rem; padding: .6rem .85rem; border: 1px solid var(--nav); border-radius: .5rem;
   background: #fff8e0; color: var(--text); font-size: .9rem; line-height: 1.35; text-decoration: none; }
 .author-claim strong { display: block; font-weight: 600; }
 .author-claim span { color: var(--link); }
 .author-claim:hover { background: var(--nav); color: var(--text); }
 .author-claim:hover span { color: var(--text); }
-.author-claim + .meta-report { margin-top: .75rem; }
-.authors-page .author-claim { display: inline-block; margin-top: .25rem; }
-.meta-list { list-style: none; margin: 0; padding: 0; }
-.meta-list li + li { margin-top: .2rem; }
-.meta-list small { white-space: nowrap; }
-.meta-more { margin-top: .2rem; }
+/* a fold under a list: "12 more with no comments" (scans.ts) */
 .meta-more > summary { cursor: pointer; color: var(--link); font-size: .875rem; width: max-content; }
 .meta-more > summary:hover { color: var(--link-hover); }
 .meta-more[open] > summary { margin-bottom: .2rem; }
-/* BibTeX: a link-style toggle in the first row; the entry opens in a quiet panel on the row below. */
+/* BibTeX: a link-style toggle; the entry opens in a quiet panel on the row below. */
 .cite > summary { list-style: none; display: inline-flex; align-items: center; gap: .15rem; cursor: pointer; color: var(--link); }
 .cite > summary::-webkit-details-marker { display: none; }
 .cite > summary:hover { color: var(--link-hover); }
@@ -1358,7 +1364,7 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 .nt-panel .result-title { font-size: .94rem; }
 .nt-panel .row-sub { font-size: .82rem; }
 .nt-panel .nt.is-unread::before { left: .4rem; top: 1rem; }
-/* Follow, beside a paper's links and beside Reply: filled while the person follows it */
+/* Follow, in a list and beside Reply (beside the PDF it is .follow-btn): filled while the person follows it */
 .follow { display: inline-flex; align-items: center; gap: .3rem; padding: 0; border: 0; background: none; font: inherit; color: var(--link); cursor: pointer; white-space: nowrap; }
 .follow:hover { color: var(--link-hover); }
 .bell { width: 1rem; height: 1rem; flex: none; }
