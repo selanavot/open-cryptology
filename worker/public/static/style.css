@@ -875,7 +875,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .bot-scans .meta-more[open] { padding-bottom: 0; }
 .bot-scans .meta-more .scans { margin: .5rem -1rem 0; }
 /* a bot that is coming soon: one line at every width */
-.scan-soon { display: flex; flex-wrap: wrap; background: var(--sand); white-space: nowrap; }
+.scan-soon { display: flex; flex-wrap: wrap; white-space: nowrap; }
 .scan-soon .scan-icon { flex: none; color: #d99a00; }
 .scan-soon .scan-bot { flex: 0 0 11.5rem; }
 .scan-soon .scan-line { color: var(--muted); }
