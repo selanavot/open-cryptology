@@ -100,3 +100,18 @@ test("the Analytics Engine data point keeps its field order", () => {
   assert.ok(b.length <= 20 && (p.doubles as number[]).length <= 20);
   assert.equal((p.doubles as number[])[0], 200);
 });
+
+test("a referer's credential values are not logged either", () => {
+  const u = new URL("https://opencryptology.org/");
+  const line = requestLine(
+    new Request(u, { headers: { referer: "https://opencryptology.org/auth/orcid/callback?code=Y174f5&state=abc&next=%2F" } }),
+    u,
+    200,
+    5,
+  );
+  assert.equal(line.referer, "https://opencryptology.org/auth/orcid/callback?code=REDACTED&state=REDACTED&next=%2F");
+  assert.equal(line.ref, "opencryptology.org");
+  // Anything else is kept exactly as sent.
+  const plain = "https://www.google.com/search?q=lattice%20attacks";
+  assert.equal(requestLine(new Request(u, { headers: { referer: plain } }), u, 200, 5).referer, plain);
+});
