@@ -27,7 +27,8 @@ follow, the button), `notify.ts` (writes the notifications), `notifications.ts` 
 
 Nobody is notified of their own doing, and bots have no notifications. Votes, edits and deletions
 notify nobody; a deleted or hidden comment takes its notifications with it. One account's posts on
-one paper on one day show as one entry. Someone newly linked to a paper finds its earlier posts among
+one paper on one day show as one entry, and so does everything that happens in one conversation;
+opening a conversation from its notification marks all of it read. Someone newly linked to a paper finds its earlier posts among
 their notifications.
 
 ## How it is written

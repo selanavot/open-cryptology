@@ -33,7 +33,7 @@ const kinds = (t: TestWorker, who: Who) => t.d1.rows<{ kind: string }>("SELECT k
 /** The page's entries as text: "subject | what happened". */
 const lines = async (t: TestWorker, who: Who, q = "") =>
   [...(await t.text(`/notifications${q}`, who)).matchAll(/class="result-title tex"[^>]*>(.*?)<\/a><div class="row-sub">(.*?)<\/div>/g)].map((m) =>
-    `${m[1]} | ${m[2].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim()}`,
+    `${m[1]} | ${m[2].split(/<[^>]*>/).join("").replace(/\s+/g, " ").trim()}`,
   );
 
 async function setup() {
@@ -139,6 +139,29 @@ test("an Issue closed: its poster hears it is theirs, followers that it is this 
   await t.settle();
   assert.deepEqual(await lines(t, eve), [`Bug | Ada closed your Issue · Paper ${ID}`]);
   assert.deepEqual(await lines(t, bob), [`Bug | Ada closed this Issue · Paper ${ID}`, `Bug | Eve posted an Issue · Paper ${ID}`]);
+});
+
+test("a conversation is one entry, led by what matters most; opening it reads all of it", async () => {
+  const { t, ada, bob, eve } = await setup();
+  await follow(t, ada);
+  const post = await posts(t, bob, "Q");
+  const other = await posts(t, eve, "Other");
+  await replies(t, eve, post);
+  const mention = await replies(t, bob, post, `@${ada.id} what do you think?`);
+  await replies(t, eve, post);
+  assert.deepEqual(await lines(t, ada), [
+    `About Q | Bob mentioned you · 2 more new · Paper ${ID}`,
+    `About Other | Eve posted a comment · Paper ${ID}`,
+    `About Q | Bob posted a comment · Paper ${ID}`,
+  ]);
+  assert.equal((await state(t, ada)).unread, 3);
+  const [{ id }] = t.d1.rows<{ id: number }>("SELECT id FROM notifications WHERE comment = ?1", mention);
+  assert.equal((await t.get(`/notifications/${id}`, ada)).headers.get("location"), `/comments/${mention}`);
+  assert.equal((await state(t, ada)).unread, 1, "the post that started it is read too; the other paper's post isn't");
+  assert.deepEqual((await lines(t, ada, "?show=unread")).length, 1);
+  await replies(t, eve, post);
+  assert.equal((await lines(t, ada))[0], `About Q | Eve replied · Paper ${ID}`, "news brings it back to the top");
+  assert.ok(other);
 });
 
 test("new versions and withdrawals go to followers, not to the authors", async () => {

@@ -649,6 +649,8 @@
     var target = sec && sec.getAttribute("data-target");
     var PENDING = "oc_follow";
     var signedIn = !!loginInfo();
+    var ignore = function () { /* leave it as it was */ };
+    function remember(f) { try { f.at = Date.now(); sessionStorage.setItem(PENDING, JSON.stringify(f)); } catch (x) { /* they follow it themselves, once back */ } }
 
     function setButton(form, on) {
       var b = form.querySelector("button"), s = b.querySelector("span");
@@ -691,10 +693,16 @@
       fetch(location.href, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (t) {
         var next = new DOMParser().parseFromString(t, "text/html").getElementById("notifications");
         if (!next) return;
+        // Keep the keyboard where it was: the same button, or what is left in its row.
+        var at = list.contains(document.activeElement) && document.activeElement.closest("li");
+        var i = at ? Array.prototype.indexOf.call(list.querySelectorAll("li"), at) : -1;
         list.replaceWith(next);
         times(next);
         tex(next);
-      });
+        var row = i >= 0 && (next.querySelectorAll("li")[i] || next.querySelector("li:last-child"));
+        var el = row && (row.querySelector(".follow-form button") || row.querySelector("a"));
+        if (el) el.focus({ preventScroll: true });
+      }).catch(ignore);
     }
     function post(path, fields) {
       return fetch(path, { method: "POST", credentials: "same-origin", headers: { accept: "application/json" }, body: new URLSearchParams(fields) })
@@ -703,15 +711,28 @@
           if (d.error === "signin") { location.assign("/account?next=" + encodeURIComponent(location.pathname + location.search)); throw new Error("signin"); }
           if (d.error) throw new Error(d.error);
           show(d);
-          refresh();
+          if (path !== "/notifications/follow" || !repaint(fields, d)) refresh();
           return d;
         });
+    }
+    // On the Following tab a row stays when it is unfollowed, so it can be followed again and the
+    // rows under it don't move. Elsewhere on the page the list is drawn again.
+    function repaint(fields, d) {
+      if (new URLSearchParams(location.search).get("show") !== "following") return false;
+      document.querySelectorAll("#notifications .follow-form").forEach(function (f) {
+        var p = f.elements.post ? f.elements.post.value : "";
+        if (f.elements.target.value === fields.target && p === fields.post) setButton(f, p && p in d.posts ? d.posts[p] : d.following);
+      });
+      return true;
     }
     function follow(f) { // f: {target, post, on, what}
       return post("/notifications/follow", { target: f.target, post: f.post, on: f.on }).then(function (d) {
         toast((f.on === "1" ? "Following " : "Unfollowed ") + f.what, function () {
           post("/notifications/follow", { target: f.target, post: f.post, on: d.was === null ? "" : d.was });
         });
+      }, function (e) {
+        if (e.message === "signin" && f.on === "1") remember(f); // the log-in had expired
+        throw e;
       });
     }
 
@@ -719,12 +740,14 @@
       var form = e.target;
       if (!form.matches || !form.matches(".follow-form, .read-form")) return;
       e.preventDefault();
-      var nothing = function () { /* leave it as it was */ };
+      if (form.hasAttribute("data-busy")) return; // a second click, before the first is answered
+      form.setAttribute("data-busy", "");
+      var done = function () { form.removeAttribute("data-busy"); };
       if (form.matches(".read-form")) {
         var all = !!form.elements.all;
         post("/notifications/read", all ? { all: "1" } : { id: form.elements.id.value }).then(function (d) {
           if (all) toast("All marked as read", function () { post("/notifications/unread", { at: d.at }); });
-        }).catch(nothing);
+        }).catch(ignore).then(done);
         return;
       }
       var b = form.querySelector("button");
@@ -734,9 +757,10 @@
         on: b.value,
         what: b.getAttribute("data-tip").replace(/^\w+ /, ""),
       };
-      if (signedIn) { follow(f).catch(nothing); return; }
+      if (signedIn) { follow(f).catch(ignore).then(done); return; }
+      done();
       var next = f.post ? "/comments/" + f.post : "/" + f.target;
-      try { f.at = Date.now(); sessionStorage.setItem(PENDING, JSON.stringify(f)); } catch (x) { /* they follow it themselves, once back */ }
+      remember(f);
       if (!(window.ocLogin && window.ocLogin("Log in or create an account to follow " + f.what, next))) location.assign("/account?next=" + encodeURIComponent(next));
     });
     var dlg = document.getElementById("login-dialog");
@@ -781,6 +805,8 @@
       if (f && f.target === target && Date.now() - f.at < 15 * 60000) follow(f).catch(function () { /* the button is still there */ });
     });
     document.addEventListener("visibilitychange", function () { if (!document.hidden && Date.now() - asked > 60000) load(); });
+    // Back to a page the browser kept as it was: what was unread then may not be now.
+    window.addEventListener("pageshow", function (e) { if (e.persisted) { load(); refresh(); } });
   }
 
   function setupComments() {

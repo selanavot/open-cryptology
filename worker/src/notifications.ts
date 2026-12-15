@@ -41,7 +41,7 @@ interface Entry {
   latest: string;
   n: number; // how many it stands for
   issues: number; // of them, how many are Issues
-  unread: number;
+  unread: number; // and how many are unread
   paper_title: string | null;
   post_title: string | null;
 }
@@ -61,14 +61,16 @@ const OF = (what: "title" | "authors", t: string) =>
   `COALESCE((SELECT ${what} FROM papers WHERE id = ${t}), (SELECT ${what} FROM manuscript_versions WHERE manuscript_id = ${t} ORDER BY v DESC LIMIT 1))`;
 
 async function entries(env: Env, userId: string, show: Exclude<Show, "following">, limit: number, offset = 0): Promise<Entry[]> {
-  // With one MAX(), SQLite takes the other columns from the row that has it: a group's newest.
+  // A group shows as its newest row; a conversation with unread ones, as the one that matters most
+  // to the person (they were mentioned, then answered).
   const r = await env.DB.prepare(
     `SELECT g.*, ${OF("title", "g.target")} AS paper_title, (SELECT title FROM comments WHERE id = g.post AND state = 'visible') AS post_title
-       FROM (SELECT n.id, n.kind, n.target, n.post, n.comment, n.actor, n.data, MAX(n.at) AS latest, COUNT(*) AS n, SUM(n.read_at IS NULL) AS unread,
-                    SUM(COALESCE(c.kind = 'issue', 0)) AS issues
-               FROM notifications n LEFT JOIN comments c ON c.id = n.comment
-              WHERE n.user_id = ?1 ${WHERE[show]} GROUP BY n.grp ORDER BY latest DESC, n.id DESC LIMIT ?2 OFFSET ?3) g
-      ORDER BY g.latest DESC, g.id DESC`,
+       FROM (SELECT n.id, n.kind, n.target, n.post, n.comment, n.actor, n.data,
+                    MAX(n.at) OVER (PARTITION BY n.grp) AS latest, COUNT(*) OVER (PARTITION BY n.grp) AS n, SUM(n.read_at IS NULL) OVER (PARTITION BY n.grp) AS unread,
+                    SUM(COALESCE(c.kind = 'issue', 0)) OVER (PARTITION BY n.grp) AS issues,
+                    ROW_NUMBER() OVER (PARTITION BY n.grp ORDER BY n.read_at IS NOT NULL, n.read_at IS NULL AND n.kind = 'mention' DESC, n.read_at IS NULL AND n.kind = 'reply_you' DESC, n.at DESC, n.id DESC) AS place
+               FROM notifications n LEFT JOIN comments c ON c.id = n.comment WHERE n.user_id = ?1 ${WHERE[show]}) g
+      WHERE g.place = 1 ORDER BY g.latest DESC, g.id DESC LIMIT ?2 OFFSET ?3`,
   )
     .bind(userId, limit, offset)
     .all<Entry>();
@@ -105,9 +107,12 @@ function what(e: Entry): string {
   }
 }
 
+/** It stands for several posts on a paper, so it is about the paper. */
+const several = (e: Pick<Entry, "kind" | "n">): boolean => e.kind === "post" && e.n > 1;
+
 /** Where an entry leads. */
-const hrefOf = (e: Pick<Entry, "kind" | "target" | "comment" | "data"> & { n: number }): string =>
-  e.n > 1
+const hrefOf = (e: Pick<Entry, "kind" | "target" | "comment" | "data" | "n">): string =>
+  several(e)
     ? `/${e.target}#comments`
     : e.comment
       ? `/comments/${e.comment}`
@@ -131,7 +136,8 @@ async function entryRows(env: Env, list: Entry[], tools?: { states: Map<string, 
   return list.map((e) => {
     const who = e.actor ? people.get(e.actor) : undefined;
     const paper = e.paper_title ?? e.target;
-    const subject = e.n === 1 && e.post_title ? e.post_title : paper;
+    const subject = !several(e) && e.post_title ? e.post_title : paper;
+    const more = IN_CONVERSATION.has(e.kind) && e.unread > 1 ? ` · ${e.unread - 1} more new` : "";
     const name = who && html`${who.displayName}${!who.deleted && who.botBio !== null ? html` <span class="cm-flair cm-flair-bot">Bot</span>` : ""} `;
     const st = tools?.states.get(e.target);
     const follow =
@@ -148,7 +154,7 @@ async function entryRows(env: Env, list: Entry[], tools?: { states: Map<string, 
         : "";
     return row(
       html`<a class="result-title tex" href="/notifications/${e.id}" rel="nofollow">${subject}</a>`,
-      html`${name}${what(e)}${subject === paper ? "" : html` · <span class="tex">${paper}</span>`}`,
+      html`${name}${what(e)}${more}${subject === paper ? "" : html` · <span class="tex">${paper}</span>`}`,
       html`<time datetime="${e.latest}">${day(e.latest)}</time>`,
       { cls: e.unread ? "nt is-unread" : "nt", corner: tools ? html`<div class="nt-tools">${read}${follow}</div>` : "" },
     );
@@ -323,12 +329,14 @@ export async function handleNotifications(req: Request, env: Env, url: URL): Pro
   if (!isPost) {
     const id = Number(part);
     const e = await env.DB.prepare(
-      "SELECT n.kind, n.target, n.comment, n.data, (SELECT COUNT(*) FROM notifications g WHERE g.user_id = n.user_id AND g.grp = n.grp) AS n FROM notifications n WHERE n.id = ?1 AND n.user_id = ?2",
+      "SELECT n.kind, n.target, n.post, n.comment, n.data, (SELECT COUNT(*) FROM notifications g WHERE g.user_id = n.user_id AND g.grp = n.grp) AS n FROM notifications n WHERE n.id = ?1 AND n.user_id = ?2",
     )
       .bind(id, u.id)
-      .first<Pick<Entry, "kind" | "target" | "comment" | "data" | "n">>();
+      .first<Pick<Entry, "kind" | "target" | "post" | "comment" | "data" | "n">>();
     if (!e) return redirect303("/notifications");
     await markRead(GROUP_OF, id);
+    // They are about to see the conversation: whatever else is new in it is read too.
+    if (e.post && !several(e)) await markRead("AND post = ?3", e.post);
     return redirect303(hrefOf(e));
   }
   let out: Record<string, unknown> = {};

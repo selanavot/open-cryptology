@@ -646,7 +646,8 @@ CREATE TABLE IF NOT EXISTS follows (
 );
 CREATE INDEX IF NOT EXISTS follows_target ON follows(target, post);
 -- One row per person per thing that happened. key names what happened, so writing it twice does
--- nothing; rows with the same grp show as one ("posted 3 comments"). Pointers only: the text is
+-- nothing; rows with the same grp show as one ("posted 3 comments", or
+-- what is new in one conversation). Pointers only: the text is
 -- read when shown. Deleted with the comment, the manuscript or the account.
 CREATE TABLE IF NOT EXISTS notifications (
   id       INTEGER PRIMARY KEY,

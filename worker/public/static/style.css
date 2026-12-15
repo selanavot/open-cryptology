@@ -1340,6 +1340,7 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 .nt:hover .ib { color: var(--muted); }
 .ib:hover, .nt .ib:hover, .ib:focus-visible { color: var(--text); background: var(--sand-3); }
 .ib .bell { width: 1.1rem; height: 1.1rem; }
+@media (hover: none) { .ib { padding: .55rem; } .nt .nt-tools { margin: 0 -.55rem -.45rem 0; } } /* fingers */
 .nt-day { margin: 1.4rem 0 .4rem; font-size: .84rem; font-weight: 600; color: var(--muted); }
 .nt-pills + .nt-day { margin-top: 1rem; }
 .nt-pills .pills a:last-child { margin-left: auto; }

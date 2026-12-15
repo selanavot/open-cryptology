@@ -25,8 +25,10 @@ interface Note {
 const PAGE = 100; // events read at a time
 const PAGES = 20; // and how many times in one run
 
-/** Posts by one account on one paper on one day show as one notification. */
+/** What shows as one notification: one account's posts on one paper on one day, and everything that
+ *  happens in one conversation. */
 const postGroup = (target: string, actor: string, at: string) => `p:${target}:${actor}:${at.slice(0, 10)}`;
+const threadGroup = (post: number) => `t:${post}`;
 
 const COLS = "(user_id, key, grp, kind, target, post, comment, actor, data, at)";
 
@@ -162,7 +164,7 @@ async function fromEvents(env: Env, cursor: number): Promise<number> {
       if (!c || c.state !== "visible") continue;
       const state = e.type === "issue.state";
       const mentioned = new Set(state ? [] : mentionHandles(c.body));
-      const base = { key: `c:${c.id}`, target, post: c.root, comment: c.id, actor: c.owner, at: e.at };
+      const base = { key: `c:${c.id}`, grp: threadGroup(c.root), target, post: c.root, comment: c.id, actor: c.owner, at: e.at };
       for (const user of new Set([...f.people(target), ...mentioned, ...(c.parent_owner ? [c.parent_owner] : [])])) {
         const here = f.choice(user, target, c.root);
         const follows = here ?? f.choice(user, target, 0) ?? f.isAuthor(user, target);
