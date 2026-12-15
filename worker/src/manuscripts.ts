@@ -11,7 +11,7 @@ import { commentCounts, type Env } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
 import { commentCount, pageTitle, pager } from "./ui";
 import { followButton } from "./follows";
-import { citeControl, icons, messagePage, metaList, page } from "./layout";
+import { citeControl, icons, messagePage, page, versionsLine } from "./layout";
 import { avatar, identityChip, websiteChip } from "./account";
 import { currentUser, isAuthFailure, publicUsers, redirect303, requireUser, type User } from "./auth";
 import { siteOrigin } from "./seo";
@@ -20,7 +20,7 @@ import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, commentsSection, loadThread } from "./comments";
 import { scannedCard } from "./scans";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
-import { authorHref, authorSearchHref, claimCard, linkedPositions, papersOfPage, syncManuscript } from "./authors";
+import { authorHref, authorSearchHref, claimLink, linkedPositions, papersOfPage, syncManuscript } from "./authors";
 
 export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf)?\/?$/;
 const AVATAR_RE = /^\/u\/([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
@@ -277,7 +277,7 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
     <h4>Original manuscript ${m.id}</h4>
     ${withdrawnNotice(m)}
     <h3 class="paper-title tex"><a href="${fileHref}">${v.title}</a></h3>
-    <div class="ms-authors">${authors.map((a, i) => html`${i ? ", " : ""}${linked.has(i) ? html`<a href="${authorHref(m.id, i, linked)}">${a}</a>` : html`<a href="${authorHref(m.id, i, linked)}" rel="nofollow">${a}</a>`}${orcids[i] && orcidLink(orcids[i]!)}`)}</div>
+    <div class="ms-authors">${authors.map((a, i) => html`${i ? ", " : ""}${linked.has(i) ? html`<a href="${authorHref(m.id, i, linked)}">${a}</a>` : html`<a href="${authorHref(m.id, i, linked)}" rel="nofollow">${a}</a>`}${orcids[i] && orcidLink(orcids[i]!)}`)} · ${claimLink(m.id)}</div>
     ${up && !up.deleted ? html`<div class="ms-uploader">Uploaded by ${person(up)}</div>` : html`<div class="ms-uploader">Uploaded by a deleted account</div>`}
     <h5 class="mt-3">Abstract</h5>
     <p class="paper-abstract tex">${v.abstract}</p>
@@ -285,16 +285,12 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
   <div id="metadata" class="paper-meta">
     <div class="meta-top">
       <a class="btn btn-pdf" href="${fileHref}">${icons.pdf}PDF</a>
-      ${followButton(m.id, 0, { style: "link" })}
-      ${citeControl(bibtex(m, v, origin))}
+      ${followButton(m.id, 0, { style: "button" })}
     </div>
-    <dl class="meta-rows">
-      <dt>License</dt><dd><a class="cc" href="${LICENSE_URL}" rel="license noopener">CC BY</a></dd>
-      <dt>Versions</dt>
-      <dd>${metaList(versions.map((x) => html`v${x.v} <small class="text-muted">${dateLong(x.created_at)}</small>`))}</dd>
-    </dl>
-    ${claimCard(m.id)}
-    <a class="report-link" href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>
+    ${versionsLine(versions.map((x) => html`<span>v${x.v} <time class="text-muted" datetime="${x.created_at}">${x.created_at.slice(0, 10)}</time></span>`))}
+    <div class="meta-links">
+      ${citeControl(bibtex(m, v, origin), html`<a href="${LICENSE_URL}" rel="license noopener">CC BY</a><a href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`)}
+    </div>
   </div>
 </div>
 ${commentsSection(thread, url)}`;

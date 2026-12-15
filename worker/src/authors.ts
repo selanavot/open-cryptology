@@ -70,10 +70,13 @@ export const CLAIM_LOGIN = "Log in or create an account to claim authorship";
 /** What being an author here gets you: under the log-in heading when claiming. */
 export const CLAIM_NOTE = "As an author, your comments get an Author badge, and soon readers will be able to reach you privately about the paper.";
 
-/** The "Are you an author?" card on paper and manuscript pages, or "Is this you?" on an author's
- *  page (signed out: the log-in pop-up). */
-export const claimCard = (target: string, position: number | null = null): Html =>
-  html`<a class="author-claim" href="${claimHref(target, position)}" rel="nofollow" data-login="${CLAIM_LOGIN}" data-login-note="${CLAIM_NOTE}"><strong>${position === null ? "Are you an author?" : "Is this you?"}</strong> <span>Claim this paper</span></a>`;
+const claimAttrs = (target: string, position: number | null): Html =>
+  html`href="${claimHref(target, position)}" rel="nofollow" data-login="${CLAIM_LOGIN}" data-login-note="${CLAIM_NOTE}"`;
+/** "Claim authorship", after the authors on a paper or manuscript page (signed out: the log-in pop-up). */
+export const claimLink = (target: string): Html => html`<a class="claim-link" ${claimAttrs(target, null)}>Claim authorship</a>`;
+/** The "Is this you?" card on an author's page. */
+const claimCard = (target: string, position: number): Html =>
+  html`<a class="author-claim" ${claimAttrs(target, position)}><strong>Is this you?</strong> <span>Claim this paper</span></a>`;
 
 /** Where an author's name on a paper or manuscript page goes: their profile, or a page saying
  *  they aren't linked to an account yet (n counts from 1). */

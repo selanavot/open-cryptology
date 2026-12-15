@@ -14,7 +14,7 @@ import { bibtex, licenseInfo, originalUrl, versionsUrl, type LicenseInfo } from 
 import { day, json } from "./pages";
 import { ogImage, paperHead, siteOrigin } from "./seo";
 import { commentsSection, loadThread, threadHasTex } from "./comments";
-import { authorHref, claimCard, linkedPositions } from "./authors";
+import { authorHref, claimLink, linkedPositions } from "./authors";
 import { loadScans, scansSection } from "./scans";
 import { textAllowed, textDoc, textJson } from "./fulltext";
 import { agentUploadLine, uploadAsk } from "./apiupload";
@@ -51,17 +51,23 @@ export async function paperPage(
 
   const authorLink = (a: string, i: number): Html =>
     html`<span class="authorName">${linked.has(i) ? html`<a href="${authorHref(id, i, linked)}">${a}</a>` : html`<a href="${authorHref(id, i, linked)}" rel="nofollow">${a}</a>`}</span>`;
+  // beside the paper's number: when ePrint got it (its last change there is in the tooltip), and its category
+  const dates = p.submitted && `Submitted ${day(p.submitted)}${!withdrawn && p.updated && day(p.updated) !== day(p.submitted) ? `, updated ${day(p.updated)}` : ""}`;
   const body = html`<div class="paper-row">
   <div class="paper-main">
-    <h4>Paper ${id}</h4>
+    <div class="paper-head">
+      <h4>Paper ${id}</h4>
+      ${dates && html`<time datetime="${p.submitted}" title="${dates}">${day(p.submitted)}</time>`}
+      ${p.category && html`<a rel="nofollow" href="/search?${new URLSearchParams({ q: p.category }).toString()}">${categoryBadge(p.category)}</a>`}
+    </div>
     ${withdrawn && html`<div class="alert alert-warning withdrawn-notice" role="note">
       <strong>Withdrawn</strong> by the authors on ePrint${p.withdrawn_on ? html` on <time datetime="${p.withdrawn_on}">${day(p.withdrawn_on)}</time>` : ""}.
       ${pdfHref ? "The last version we have is kept for reference." : ""}
     </div>`}
     <h3 class="paper-title tex"><a href="${pdfHref ?? orig}">${title}</a></h3>
     ${affs.some(Boolean)
-      ? authors.map((a, i) => html`<div class="author">${authorLink(a, i)}${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)
-      : html`<p class="authors">${authors.map((a, i) => html`${i ? ", " : ""}${authorLink(a, i)}`)}</p>`}
+      ? html`${authors.map((a, i) => html`<div class="author">${authorLink(a, i)}${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)}${claimLink(id)}`
+      : html`<p class="authors">${authors.map((a, i) => html`${i ? ", " : ""}${authorLink(a, i)}`)}${authors.length ? " · " : ""}${claimLink(id)}</p>`}
     ${pdfHref && !outdated ? uploadNotice(url.searchParams.get("upload")) : ""}
     ${(!pdfHref || outdated) && uploadForm(env, p, orig, uploadNotice(url.searchParams.get("upload")))}
     ${scansSection(scans, url)}
@@ -71,20 +77,14 @@ export async function paperPage(
   <div id="metadata" class="paper-meta">
     <div class="meta-top">
       ${pdfHref && html`<a class="btn btn-pdf" href="${pdfHref}">${icons.pdf}PDF</a>`}
-      ${followButton(id, 0, { style: "link" })}
-      ${citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>`)}
+      ${followButton(id, 0, { style: "button" })}
     </div>
     ${outdated && html`<p class="meta-note"><a href="#upload">PDF may be outdated</a></p>`}
-    <dl class="meta-rows">
-      ${p.category && html`<dt>Category</dt><dd><a rel="nofollow" href="/search?${new URLSearchParams({ q: p.category }).toString()}">${categoryBadge(p.category)}</a></dd>`}
-      <dt>License</dt><dd>${licenseBadge(lic)}</dd>
-      ${p.submitted && html`<dt>Submitted</dt><dd><time datetime="${p.submitted}">${day(p.submitted)}</time></dd>`}
-      ${!withdrawn && p.updated && p.updated !== p.submitted && html`<dt>Updated</dt><dd><time datetime="${p.updated}">${day(p.updated)}</time></dd>`}
-      ${versionsList(id, versions)}
-    </dl>
+    ${versionsList(id, versions)}
     ${reads && readsBlock(reads)}
-    ${claimCard(p.id)}
-    <p class="meta-report"><a href="/contact#paper=${p.id}" rel="nofollow">Report a problem</a></p>
+    <div class="meta-links">
+      ${citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>${licenseLink(lic)}`)}
+    </div>
   </div>
 </div>
 ${commentsSection(thread, url)}`;
@@ -110,11 +110,12 @@ ${commentsSection(thread, url)}`;
 }
 
 
-function licenseBadge(lic: LicenseInfo): Html {
-  if (!lic.code) return html`<span class="text-muted">See the original page</span>`;
+/** The license, last of the side column's links; its full name is the tooltip. */
+function licenseLink(lic: LicenseInfo): Html {
+  if (!lic.code) return html`<span class="text-muted">${lic.label}</span>`;
   const u = safeUrl(lic.url);
   const title = lic.retroactive ? `${lic.label} (assigned retroactively by the IACR)` : lic.label;
-  return u ? html`<a class="cc" href="${u}" rel="license noopener" title="${title}">${lic.code}</a>` : html`<span class="cc" title="${title}">${lic.code}</span>`;
+  return u ? html`<a href="${u}" rel="license noopener" title="${title}">${lic.code}</a>` : html`<span title="${title}">${lic.code}</span>`;
 }
 
 
