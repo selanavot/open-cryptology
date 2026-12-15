@@ -91,6 +91,8 @@ const icon = (d: string) =>
 const BELL = "M10 3a4.7 4.7 0 0 0-4.7 4.7c0 4-1.8 5.2-1.8 6h13c0-.8-1.8-2-1.8-6A4.7 4.7 0 0 0 10 3zM8.3 16a1.8 1.8 0 0 0 3.4 0";
 const bell = icon(BELL);
 const bellOff = icon(`${BELL}M3 3l14 14`);
+/** On the paper's bell while it is followed (shown by CSS): a small green check. */
+const check = raw('<svg class="follow-check" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><circle cx="6" cy="6" r="6"/><path d="M3.3 6.2l1.9 1.9 3.5-3.9" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>');
 
 export const isManuscriptId = (target: string): boolean => /^\d{4}-/.test(target);
 
@@ -102,5 +104,5 @@ export function followButton(target: string, post: number, o: { style: "button" 
   const tip = `${on ? "Unfollow" : "Follow"} this ${post ? "conversation" : isManuscriptId(target) ? "manuscript" : "paper"}`;
   const bare = o.style === "icon" || o.style === "button"; // a bell alone, named by its tooltip
   const cls = { button: "btn follow-btn", link: "follow", act: "cm-act", icon: "ib" }[o.style];
-  return html`<form class="follow-form" method="post" action="/notifications/follow"><input type="hidden" name="target" value="${target}">${post ? html`<input type="hidden" name="post" value="${post}">` : ""}${o.next ? html`<input type="hidden" name="next" value="${o.next}">` : ""}<button class="${cls}" name="on" value="${on ? 0 : 1}" aria-pressed="${on ? "true" : "false"}" data-tip="${tip}"${bare ? html` aria-label="${tip}"` : ""}>${o.style === "icon" && on ? bellOff : bell}${bare ? "" : html`<span>${on ? "Following" : "Follow"}</span>`}</button></form>`;
+  return html`<form class="follow-form" method="post" action="/notifications/follow"><input type="hidden" name="target" value="${target}">${post ? html`<input type="hidden" name="post" value="${post}">` : ""}${o.next ? html`<input type="hidden" name="next" value="${o.next}">` : ""}<button class="${cls}" name="on" value="${on ? 0 : 1}" aria-pressed="${on ? "true" : "false"}" data-tip="${tip}"${bare ? html` aria-label="${tip}"` : ""}>${o.style === "icon" && on ? bellOff : bell}${o.style === "button" ? check : ""}${bare ? "" : html`<span>${on ? "Following" : "Follow"}</span>`}</button></form>`;
 }

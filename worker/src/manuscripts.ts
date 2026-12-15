@@ -286,11 +286,10 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
     <div class="meta-top">
       <a class="btn btn-pdf" href="${fileHref}">${icons.pdf}PDF</a>
       ${followButton(m.id, 0, { style: "button" })}
-      <a class="cc" href="${LICENSE_URL}" rel="license noopener">CC BY</a>
     </div>
     ${versionsLine(versions.map((x) => html`<span>v${x.v} <time class="text-muted" datetime="${x.created_at}">${x.created_at.slice(0, 10)}</time></span>`))}
     <div class="meta-links">
-      ${citeControl(bibtex(m, v, origin), html`<a href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`)}
+      ${citeControl(bibtex(m, v, origin), html`<a href="${LICENSE_URL}" rel="license noopener">CC BY</a><a href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`)}
     </div>
   </div>
 </div>

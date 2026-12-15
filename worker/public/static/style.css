@@ -255,10 +255,6 @@ textarea.form-control { min-height: calc(1.5em + .75rem + 2px); resize: vertical
 .category-publickey      { background-color: rgba(255, 232, 130, .90); }
 .category-attacks        { background-color: rgba(181, 65, 11, .25); }
 .category-uncategorized  { background-color: rgba(200, 186, 155, .45); }
-.cc {
-  display: inline-block; padding: .05rem .4rem; border: 2px solid var(--text); border-radius: .3rem;
-  font-weight: 700; font-size: .85rem; letter-spacing: .02em; white-space: nowrap;
-}
 .alert { position: relative; padding: .75rem 1rem; margin-bottom: 1rem; border: 1px solid transparent; border-radius: .25rem; }
 .alert-warning { color: #664d03; background-color: #fff3cd; border-color: #ffecb5; }
 
@@ -365,17 +361,18 @@ span.authorName { font-style: italic; }
   .meta-top { margin-top: 1rem; }
 }
 @media (min-width: 768px) { .paper-meta { margin-top: 0; } }
-/* Side column: PDF, Follow and the license in one row; the versions on a line; reads; small links. */
+/* Side column: PDF and Follow; the versions on a line; reads; small links, the license last. */
 .paper-meta { position: relative; }
 .meta-top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
 .btn-pdf { background: var(--nav); border-color: var(--text); font-weight: 500; padding-left: 1rem; padding-right: 1rem; }
 .btn-pdf:hover { color: #fefefe; background: var(--text); }
-/* Follow: a bell; dark with a yellow bell while the person follows the paper */
+/* Follow: a bell; filled, with a green check, while the person follows the paper */
 .follow-btn { display: inline-flex; align-items: center; justify-content: center; width: 2.4rem; height: 2.4rem; padding: 0; border-color: var(--border); }
 .follow-btn .bell { width: 1.15rem; height: 1.15rem; }
 .follow-btn:hover { border-color: var(--text); }
-.follow-btn[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--nav); }
-.follow-btn[aria-pressed="true"] .bell path { fill: currentColor; }
+.follow-btn[aria-pressed="true"] .bell path { fill: var(--nav); }
+.follow-check { display: none; position: absolute; right: .28rem; bottom: .32rem; width: .68rem; height: .68rem; border-radius: 50%; box-shadow: 0 0 0 1px #fff; fill: #2f7a3e; }
+.follow-btn[aria-pressed="true"] .follow-check { display: block; }
 .meta-note { margin: .5rem 0 0; font-size: .875rem; }
 .meta-versions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .85rem; margin-top: 1rem; font-size: .925rem; font-variant-numeric: tabular-nums; }
 .meta-versions strong { font-weight: 600; }

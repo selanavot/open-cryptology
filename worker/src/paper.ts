@@ -79,13 +79,12 @@ export async function paperPage(
     <div class="meta-top">
       ${pdfHref && html`<a class="btn btn-pdf" href="${pdfHref}">${icons.pdf}PDF</a>`}
       ${followButton(id, 0, { style: "button" })}
-      ${licenseBadge(lic, orig)}
     </div>
     ${outdated && html`<p class="meta-note"><a href="#upload">PDF may be outdated</a></p>`}
     ${versionsList(id, versions)}
     ${reads && readsBlock(reads)}
     <div class="meta-links">
-      ${citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>`)}
+      ${citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>${licenseLink(lic)}`)}
     </div>
   </div>
 </div>
@@ -112,11 +111,12 @@ ${commentsSection(thread, url)}`;
 }
 
 
-function licenseBadge(lic: LicenseInfo, orig: string): Html {
-  if (!lic.code) return html`<a class="text-muted" href="${orig}" rel="noopener">${lic.label}</a>`;
+/** The license, last of the side column's links; its full name is the tooltip. */
+function licenseLink(lic: LicenseInfo): Html {
+  if (!lic.code) return html`<span class="text-muted">${lic.label}</span>`;
   const u = safeUrl(lic.url);
   const title = lic.retroactive ? `${lic.label} (assigned retroactively by the IACR)` : lic.label;
-  return u ? html`<a class="cc" href="${u}" rel="license noopener" title="${title}">${lic.code}</a>` : html`<span class="cc" title="${title}">${lic.code}</span>`;
+  return u ? html`<a href="${u}" rel="license noopener" title="${title}">${lic.code}</a>` : html`<span title="${title}">${lic.code}</span>`;
 }
 
 
