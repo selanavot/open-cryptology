@@ -38,6 +38,7 @@ import { day, fmtInt } from "./pages";
 import { siteOrigin } from "./seo";
 import { SEVERITY } from "./severity";
 import { cached, gridHead, papersWord, tiles, yearStats, type YearStat } from "./years";
+import { scanEnded } from "./notify";
 
 /** Runs one account may ask for in 24 hours, over all papers and bots (as comments.ts counts DAILY). */
 export const RUNS_DAILY = 10;
@@ -495,7 +496,7 @@ async function report(req: Request, env: Env, origin: string, id: string): Promi
       return err(400, "bad_finished_at", '"finished_at" is when a "done" or "failed" run ended: an ISO time, not in the future. Leave it out for a run that ends now.');
     ended = new Date(t).toISOString();
   }
-  await env.DB.prepare(
+  const saved = env.DB.prepare(
     `INSERT INTO scans (bot_id, target, version, state, progress, report_url, started_at, updated_at, finished_at, posted)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?9, ?7, ?8, ?10)
      ON CONFLICT (bot_id, target, version) DO UPDATE SET state = excluded.state, progress = excluded.progress,
@@ -505,8 +506,8 @@ async function report(req: Request, env: Env, origin: string, id: string): Promi
        updated_at = excluded.updated_at, finished_at = excluded.finished_at`,
   )
     // started_at: kept from the run's own "running" reports; else when it ended (a run reported in one go)
-    .bind(bot.id, id, version, state, progress, reportUrl, now, ended, ended ?? now, posted)
-    .run();
+    .bind(bot.id, id, version, state, progress, reportUrl, now, ended, ended ?? now, posted);
+  await env.DB.batch([saved, scanEnded(env, bot.id, id, version)]);
   const r = await env.DB.prepare(`SELECT ${COLS} FROM scans WHERE bot_id = ?1 AND target = ?2 AND version = ?3`).bind(bot.id, id, version).first<Row>();
   return json(rowJson(origin, r!), 200, NO_STORE);
 }

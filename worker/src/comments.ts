@@ -59,6 +59,7 @@ import { messagePage, page } from "./layout";
 import { authorIds } from "./authors";
 import { hideComment, REPORT_LOGIN, reportHref } from "./moderation";
 import { EVENT_COLS, eventStmt, newCommentEvent } from "./events";
+import { followButton, followOnPost } from "./follows";
 import { SEVERITY, SEVERITY_KEYS, severityLevel, severityList, type Severity } from "./severity";
 
 export const MAX_BODY = 10_000;
@@ -300,7 +301,7 @@ async function addComment(
   user: User,
   target: string,
   f: { body: string; replyTo: number | null; tokenId?: string; kind?: string; title?: string; severity?: string; version?: unknown; state?: string },
-): Promise<{ id: number } | Fail> {
+): Promise<{ id: number; followed: boolean } | Fail> {
   if (user.suspended) return { error: "suspended" };
   const body = checkBody(f.body);
   if (typeof body !== "string") return body;
@@ -314,12 +315,17 @@ async function addComment(
   const given = f.version != null && f.version !== "";
   let version = given ? findVersion(vs, f.version) : vs.fresh ? vs.current : null;
   if (given && !version) return { error: "bad_version" };
+  let post: number | null = null; // the conversation a reply is in
   if (f.replyTo) {
-    const p = await env.DB.prepare("SELECT target, state, version FROM comments WHERE id = ?1")
+    const p = await env.DB.prepare(
+      `WITH RECURSIVE up(id, next) AS (SELECT id, reply_to FROM comments WHERE id = ?1 UNION ALL SELECT c.id, c.reply_to FROM up JOIN comments c ON c.id = up.next)
+       SELECT target, state, version, (SELECT id FROM up WHERE next IS NULL) AS post FROM comments WHERE id = ?1`,
+    )
       .bind(f.replyTo)
-      .first<{ target: string; state: string; version: string | null }>();
+      .first<{ target: string; state: string; version: string | null; post: number }>();
     if (!p || p.target !== target || p.state !== "visible") return { error: "bad_reply" };
     if (!given && p.version != null) version = p.version;
+    post = p.post;
   }
   const now = new Date();
   // The daily limit is checked in the same statement as the insert; the event only follows an insert.
@@ -333,7 +339,9 @@ async function addComment(
     newCommentEvent(env, user.id, now.toISOString()),
   ]);
   const r = (ins.results as { id: number }[])[0];
-  return r ? { id: r.id } : { error: "rate" };
+  if (!r) return { error: "rate" };
+  // People follow the conversations they write in; bots have no notifications.
+  return { id: r.id, followed: user.botBio === null && (await followOnPost(env, user.id, target, post ?? r.id)) };
 }
 
 /** Comments an account may post in 24 hours: DAILY, or more for an approved bot. */
@@ -510,7 +518,7 @@ const URL_RE = /\bhttps?:\/\/[^\s<>"]+/g;
 const MENTION_RE = /(?<![\w.%+\-@/])@([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})(?![\w-])/g;
 
 /** The handles a body mentions, outside its URLs (to resolve before rendering). */
-function mentionHandles(s: string): string[] {
+export function mentionHandles(s: string): string[] {
   return [...s.replace(URL_RE, " ").matchAll(MENTION_RE)].map((m) => m[1]);
 }
 
@@ -813,6 +821,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
         <button class="cm-act cm-down" name="vote" value="-1" aria-label="Downvote" aria-pressed="false">${ICON.down}</button>
       </form>
       <a class="cm-act" href="${login}" rel="nofollow" data-reply="${c.id}" data-login="${LOGIN_HEADING}">${ICON.reply}<span>Reply</span></a>
+      ${post ? followButton(t.target, c.id, { style: "act" }) : ""}
       <button type="button" class="cm-act" data-share>${ICON.link}<span>Copy link</span></button>
       <details class="cm-menu">
         <summary class="cm-act" aria-label="More options">${ICON.more}</summary>
@@ -1041,11 +1050,12 @@ export async function handleComments(req: Request, env: Env, url: URL): Promise<
 }
 
 /** Back to the page, with ?comment=<code> (an error, or what was done, which also skips the cache);
- *  with a comment id, to the page that shows it. */
-async function back(env: Env, target: string, code: string, id?: number): Promise<Response> {
+ *  with a comment id, to the page that shows it. `followed`: posting it made the person follow the
+ *  conversation, which app.js says. */
+async function back(env: Env, target: string, code: string, id?: number, followed = false): Promise<Response> {
   const path = id ? await commentPath(env, target, id) : `/${target}#comments`;
   const [where, hash] = path.split("#");
-  const location = `${where}${where.includes("?") ? "&" : "?"}comment=${code}#${hash}`;
+  const location = `${where}${where.includes("?") ? "&" : "?"}comment=${code}${followed ? "&followed=1" : ""}#${hash}`;
   return new Response(null, { status: 303, headers: { location, "cache-control": "no-store" } });
 }
 
@@ -1085,7 +1095,7 @@ async function form(req: Request, env: Env, path: string): Promise<Response> {
     const severity = kind === "issue" ? field("severity") : "";
     const state = kind === "issue" ? field("state") : "";
     const r = await addComment(env, a.user, target, { body: field("body"), replyTo, kind, title: replyTo ? "" : field("title"), severity, state });
-    return "error" in r ? back(env, target, r.error) : back(env, target, "posted", r.id);
+    return "error" in r ? back(env, target, r.error) : back(env, target, "posted", r.id, r.followed);
   }
   const action = am![2];
   if (action === "status") {

@@ -346,6 +346,7 @@ Allow: /
 Disallow: /contact?
 Disallow: /auth/
 Disallow: /account
+Disallow: /notifications
 Disallow: /api/upload/
 Crawl-delay: 5
 

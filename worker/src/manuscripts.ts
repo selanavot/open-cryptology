@@ -10,6 +10,7 @@ import { EVENT_COLS } from "./events";
 import { commentCounts, type Env } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
 import { commentCount, pageTitle, pager } from "./ui";
+import { followButton } from "./follows";
 import { citeControl, icons, messagePage, metaList, page } from "./layout";
 import { avatar, identityChip, websiteChip } from "./account";
 import { currentUser, isAuthFailure, publicUsers, redirect303, requireUser, type User } from "./auth";
@@ -284,6 +285,7 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
   <div id="metadata" class="paper-meta">
     <div class="meta-top">
       <a class="btn btn-pdf" href="${fileHref}">${icons.pdf}PDF</a>
+      ${followButton(m.id, 0, { style: "link" })}
       ${citeControl(bibtex(m, v, origin))}
     </div>
     <dl class="meta-rows">

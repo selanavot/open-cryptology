@@ -10,7 +10,7 @@ const KATEX_SRI = {
   js: "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE",
   autoRender: "sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz",
 };
-const ASSET_VER = "144";
+const ASSET_VER = "145";
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": [
@@ -44,7 +44,8 @@ export interface PageOpts {
   status?: number;
   cache?: string; // Cache-Control
   katex?: boolean;
-  /** Pages with a Preview tab: when `katex` is off, app.js loads KaTeX on the first preview. */
+  /** Pages with a Preview tab: when `katex` is off, app.js loads KaTeX on the first preview. (Every
+   *  page can, once logging in is set up, for the titles in the bell's panel.) */
   texPreview?: boolean;
   /** Link shown in the "unofficial mirror" strip; defaults to the ePrint homepage. */
   original?: string;
@@ -96,7 +97,7 @@ ${o.katex &&
 html`<link rel="stylesheet" href="${KATEX}/katex.min.css" integrity="${KATEX_SRI.css}" crossorigin="anonymous" referrerpolicy="no-referrer">
 <script defer src="${KATEX}/katex.min.js" integrity="${KATEX_SRI.js}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script defer src="${KATEX}/contrib/auto-render.min.js" integrity="${KATEX_SRI.autoRender}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>`}
-${!o.katex && o.texPreview &&
+${!o.katex && (o.texPreview || login) && // a preview, or a title in the bell's panel
 html`<template id="katex-assets"><link rel="stylesheet" href="${KATEX}/katex.min.css" integrity="${KATEX_SRI.css}" crossorigin="anonymous" referrerpolicy="no-referrer">
 <script src="${KATEX}/katex.min.js" integrity="${KATEX_SRI.js}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="${KATEX}/contrib/auto-render.min.js" integrity="${KATEX_SRI.autoRender}" crossorigin="anonymous" referrerpolicy="no-referrer"></script></template>`}
@@ -118,7 +119,11 @@ ${turnstileOn(env) && html`<script src="${TURNSTILE_JS}" async defer></script>`}
         <li><a href="/submit">Submit</a></li>
         ${login && html`<li class="nav-login"><a href="/account">Log in</a></li>`}
       </ul>
-      ${login && html`<a href="/account" class="nav-account">Log in</a>`}
+      ${login && html`<details class="nav-bell" hidden>
+        <summary aria-label="Notifications">${bellIcon()}<span class="bell-count"></span></summary>
+        <div class="nt-panel"></div>
+      </details>
+      <a href="/account" class="nav-account">Log in</a>`}
       <details class="nav-search">
         <summary title="Search" aria-label="Search">${searchIcon()}</summary>
         <form class="nav-search-dd" action="/search" method="get" role="search">
@@ -160,6 +165,11 @@ function footer(env: Env): Html {
     <a href="${env.ISSUES_URL}">Report an issue</a>
   </nav>
 </footer>`;
+}
+
+/** The navbar's bell (our own drawing). Pages are cached for everyone, so it is hidden until app.js sees who is logged in. */
+function bellIcon(): Html {
+  return html`<svg viewBox="0 0 24 24" width="25" height="25" aria-hidden="true" focusable="false"><path d="M12 3.2a6 6 0 0 0-6 6c0 5-2.2 6.6-2.2 7.6h16.4c0-1-2.2-2.6-2.2-7.6a6 6 0 0 0-6-6zM9.8 19.6a2.3 2.3 0 0 0 4.4 0" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
 function searchIcon(): Html {

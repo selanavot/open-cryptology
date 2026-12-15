@@ -17,7 +17,8 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   signed-in one. Having just signed in with that sign-in, the person can reach the other account
   anyway. The offer lives 10 minutes (a cookie token; D1 keeps its hash). Merging moves the other
   account's sign-ins over, ends its sessions and turns it into a tombstone with `merged_into` set,
-  so `publicUsers` credits its content to the kept account without touching other tables.
+  so `publicUsers` credits its content to the kept account without touching other tables. (What it
+  followed and its notifications move over: [NOTIFICATIONS.md](NOTIFICATIONS.md).)
 - **Adding needs a click on our page:** `link=1` and a same-origin navigation (`Sec-Fetch-Site`), so
   another site can't attach an account to a signed-in browser. A signed-in browser sent to
   `/auth/<provider>` any other way just lands on `/account`.
