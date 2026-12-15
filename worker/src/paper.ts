@@ -267,11 +267,8 @@ export async function servePdf(
   let filename = `${id.replace("/", "-")}.pdf`;
   if (stamp) {
     const v = await getVersion(env, id, stamp);
-    if (!v)
-      return missing(
-        "We don’t have a copy of this paper captured at that time.",
-        `We don't have a copy of ePrint ${id} captured at that time. The copies we have: ${origin}/api/papers/${id}`,
-      );
+    // A stamp we don't hold (an old link, say): the paper's page, at the versions we do have.
+    if (!v) return new Response(null, { status: 302, headers: { location: `/${id}#versions`, "cache-control": "public, max-age=300" } });
     obj0 = { pdf_key: v.r2_key, pdf_sha256: v.sha256, pdf_size: v.size, pdf_source_date: v.captured_at };
     filename = `${id.replace("/", "-")}-${stamp}.pdf`;
   } else if (!p.pdf_key) {

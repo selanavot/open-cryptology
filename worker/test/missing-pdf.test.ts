@@ -103,3 +103,11 @@ test("guessed paths redirect, keeping the fragment", async () => {
   assert.equal(await to("/archive/versions/2025/415"), "/2025/415/versions");
   assert.equal(await to("/2025/415/versions"), "/2025/415#versions");
 });
+
+test("a version we don't hold (an old link) opens the paper's versions", async () => {
+  const t = await testWorker();
+  t.paper("2017/345", ["Ada"]);
+  const r = await t.get("/2017/345/versions/20250429T105051Z.pdf");
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get("location"), "/2017/345#versions");
+});
