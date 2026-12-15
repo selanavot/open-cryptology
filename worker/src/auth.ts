@@ -584,8 +584,12 @@ function readOAuthCookie(req: Request): OAuthState | null {
   }
 }
 
-/** Start an OAuth round trip: remember state + PKCE verifier in a short-lived cookie (the
- *  __Host- prefix means only we can set it), then send the browser to the provider. */
+/** How long a sign-in at the provider may take. Long enough to make an ORCID iD on the way
+ *  (sign up, confirm the email). The state still only matches this browser's own sign-in. */
+const OAUTH_MAX_AGE = 86400;
+
+/** Start an OAuth round trip: remember state + PKCE verifier in a cookie (the __Host- prefix
+ *  means only we can set it), then send the browser to the provider. */
 async function oauthRedirect(authorizeUrl: string, params: Record<string, string>, st: Omit<OAuthState, "s" | "v">, pkce = true): Promise<Response> {
   const s = randomToken(16);
   const v = randomToken(32);
@@ -597,7 +601,7 @@ async function oauthRedirect(authorizeUrl: string, params: Record<string, string
     u.searchParams.set("code_challenge_method", "S256");
   }
   const cookie = b64url(new TextEncoder().encode(JSON.stringify({ s, v, k: randomToken(32), ...st })));
-  return redirect303(u.toString(), [`${OAUTH_COOKIE}=${cookie}; HttpOnly; ${cookieAttrs(600)}`]);
+  return redirect303(u.toString(), [`${OAUTH_COOKIE}=${cookie}; HttpOnly; ${cookieAttrs(OAUTH_MAX_AGE)}`]);
 }
 
 /** Check the provider's callback against our cookie. Returns the saved state, or null. */
@@ -708,8 +712,10 @@ export async function handleAuth(req: Request, env: Env, url: URL, ctx?: Executi
       const cancelled = url.searchParams.get("error") === "access_denied";
       // An old callback in a browser that is signed in by now (one of its copies got through).
       if (!cancelled && (await currentUser(env, req))) return redirect303("/account");
+      // "Go back" returns to where the sign-in started (a claim page, say), if this browser still knows.
       return authMessage(env, 400, cancelled ? "Sign-in cancelled" : "Sign-in failed",
-        cancelled ? `You didn't authorize the ${label} sign-in.` : "The sign-in link expired or was already used. Please try again.");
+        cancelled ? `You didn't authorize the ${label} sign-in.` : "The sign-in link expired or was already used. Please try again.",
+        readOAuthCookie(req)?.n ?? "/");
     }
     if (!p.ready(env)) return authMessage(env, 503, "Sign-in isn't set up", `${label} sign-in isn't configured on this server yet.`);
     const code = url.searchParams.get("code")!;
