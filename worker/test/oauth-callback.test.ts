@@ -106,3 +106,22 @@ test("the callback URL alone doesn't sign anyone in", async () => {
   assert.equal(sessionOf(r), undefined);
   assert.equal(t.d1.rows("SELECT * FROM sessions").length, 1);
 });
+
+test("a sign-in may take a while at the provider, and a failed one goes back to where it started", async () => {
+  fakeOrcid();
+  const t = await setup();
+  const r = await t.get(`/auth/orcid?next=${encodeURIComponent("/2026/1779/authors/claim")}`);
+  const set = r.headers.getSetCookie().find((c) => c.startsWith("__Host-oc_oauth="))!;
+  assert.match(set, /Max-Age=86400/);
+  const oauth = set.split(";")[0];
+
+  // A callback that doesn't match this browser's sign-in (an older one, say): back to the claim.
+  const stale = await t.get("/auth/orcid/callback?code=Ab12Cd&state=old", undefined, { cookie: oauth });
+  assert.equal(stale.status, 400);
+  assert.match(await stale.text(), /href="\/2026\/1779\/authors\/claim"/);
+
+  // No cookie at all (another browser): back to the homepage.
+  const none = await t.get("/auth/orcid/callback?code=Ab12Cd&state=old");
+  assert.equal(none.status, 400);
+  assert.match(await none.text(), /href="\/"/);
+});
