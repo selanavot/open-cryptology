@@ -874,6 +874,12 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .bot-scans .meta-more { margin: 0; padding: .5rem 1rem; }
 .bot-scans .meta-more[open] { padding-bottom: 0; }
 .bot-scans .meta-more .scans { margin: .5rem -1rem 0; }
+/* a bot that is coming soon: one line at every width */
+.scan-soon { display: flex; flex-wrap: wrap; background: var(--sand); white-space: nowrap; }
+.scan-soon .scan-icon { flex: none; color: #d99a00; }
+.scan-soon .scan-bot { flex: 0 0 11.5rem; }
+.scan-soon .scan-line { color: var(--muted); }
+.scan-soon .scan-line strong { color: #8a5c00; font-weight: 600; }
 /* in the paper's main column: the summary goes under the name; narrower still (phones), the date and report under that */
 @container (max-width: 46rem) {
   .scan, .scans.has-run .scan { grid-template-columns: 1rem minmax(0, 1fr) auto auto; row-gap: .2rem; }
@@ -885,12 +891,16 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
   .scan-got { grid-column: 2 / -1; margin-top: 0; }
   .scan-comments { grid-row: auto; }
   .scan-refused { margin-top: 0; text-align: left; }
+  .scan-soon .scan-bot { flex: none; }
 }
+@container (max-width: 32rem) { .scan-soon-more { display: none; } }
 @container (max-width: 26rem) {
   .scan, .scans.has-run .scan { grid-template-columns: 1rem minmax(0, 1fr) auto; }
   .scan-run-form { grid-column: 3; }
   .scan-meta { grid-column: 2 / -1; grid-row: 4; }
   .scan[data-state="running"] .scan-meta { grid-column: 3; grid-row: 1; } /* where Run now was */
+  .scan-soon { column-gap: .45rem; padding-right: .5rem; }
+  .scan-soon .scan-line { font-size: .85rem; }
 }
 /* phones: after the PDF row, above the abstract */
 @media (max-width: 767.98px) { .bot-scans { order: 1; } }
