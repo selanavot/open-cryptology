@@ -5,30 +5,27 @@
 //   /<paper>/authors           redirects to the paper
 //   /<paper>/authors/<n>       public: the n-th author (from 1), not linked to an account; "Is this
 //                              you?" (a linked author's goes to their profile)
-//   /<paper>/authors/claim     signed in: "I'm an author" (signed out: log in first). Check your
-//                              ORCID record, or ask the maintainers; remove yourself; say which author
-//   /authors/find              signed in: link more papers: suggestions by name (verified ORCID
-//                              record), re-check the record, or claim a paper by its id
-//   /authors/verify            signed in: your ORCID record, whether it's vouched for, and asking the
-//                              maintainers to verify it
+//   /<paper>/authors/claim     signed in: "I'm an author" (signed out: log in first). Claim it with
+//                              ORCID, or ask the maintainers; remove yourself; say which author
+//   /authors/find              signed in: link more papers: suggestions by name (ORCID), re-check the
+//                              ORCID record, or claim a paper by its id
 //   /review/authors            maintainers: open requests with their evidence, recent events, any paper
-//   /review/authors/act (POST) approve, decline, remove, unverify, resync (re-read ORCID records)
+//   /review/authors/act (POST) approve, decline, remove, resync (re-read ORCID records)
 //
 // <paper> is an ePrint paper (2025/542) or an original manuscript (2026-11-15/3).
 //
-// An account becomes an author of a paper in one of three ways:
+// An account becomes an author of a paper in one of four ways:
 //   orcid-work        its ORCID record lists the paper (by ePrint URL or title) and the record's name
-//                     matches an author in the paper's metadata (authormatch.ts), and the record is
-//                     vouched for: a publisher or university put at least one of our papers on it, or
-//                     a maintainer verified it (/authors/verify). Anyone can make an ORCID record with
-//                     any name and add any work to it. Checked at ORCID sign-in, when the person
-//                     checks on the claim page, and when a maintainer verifies the record.
+//                     matches an author in the paper's metadata (authormatch.ts). Checked at ORCID
+//                     sign-in, and when the person or a maintainer re-reads the record.
 //   manuscript-orcid  the manuscript's uploader gave that ORCID iD for an author, and the iD's
 //                     record goes by that author's name.
-//   orcid-name        the person added it themselves (/authors/find): their ORCID record is vouched
-//                     for and its name matches an author in the paper's metadata. Grants nothing new:
-//                     they could add the paper to that record by hand and it would link.
-//   maintainer        a maintainer approved the person's request for a paper not on their ORCID record.
+//   orcid-name        the person added it themselves (the claim page, /authors/find): their ORCID
+//                     record's name matches an author in the paper's metadata.
+//   maintainer        a maintainer approved the person's request (no ORCID, or its name doesn't match).
+// Anyone can make an ORCID record with any name, so the first two are checked afterwards: the
+// maintainer is emailed the links on records that no publisher or university vouches for
+// (emailUnvouchedLinks), and can remove them.
 // Only a maintainer links a second account to an author someone is already linked as.
 // Nothing comes from PDFs: they can be uploaded by anyone.
 //
@@ -39,8 +36,8 @@ import { html, raw, type Html } from "./html";
 import { pageTitle, pager, pills, reviewNav, row, rows } from "./ui";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
-import { bibtex } from "./license";
-import { isMiss, matchingPositions, matchWork, parsePerson, parseWorks, recordName, recordNames, titleKeywords, eprintIdOf, vouched, workEvidence, type Miss, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
+import { providerHref } from "./login";
+import { isMiss, matchingPositions, matchWork, parsePerson, parseWorks, recordName, recordNames, titleKeywords, eprintIdOf, vouched, workEvidence, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
 
 export type Via = "orcid-work" | "orcid-name" | "manuscript-orcid" | "maintainer";
 type Event =
@@ -53,8 +50,9 @@ type Event =
   | "approved"
   | "declined"
   | "checked"
-  | "check_no_match"
   | "orcid_work_gone"
+  // Only in older rows, from when a maintainer had to verify a record nobody vouched for:
+  | "check_no_match"
   | "verified"
   | "unverified";
 
@@ -66,6 +64,7 @@ const REQUESTS_DAILY = 10; // requests per account per 24 hours
 const CHECKS_HOURLY = 20; // ORCID checks per account per hour
 const EMAIL_EVERY = 15 * 60_000;
 const LAST_EMAIL_KEY = "author_requests_email_sent_at";
+const LINKS_EMAILED_KEY = "author_links_emailed_to"; // the last author_log id emailed
 export const CLAIM_LOGIN = "Log in or create an account to claim authorship";
 /** What being an author here gets you: under the log-in heading when claiming. */
 export const CLAIM_NOTE = "As an author, your comments get an Author badge, and soon readers will be able to reach you privately about the paper.";
@@ -94,7 +93,6 @@ export interface Target {
   authors: string[];
   orcids: (string | null)[]; // manuscripts: the uploader's iDs, parallel to authors
   uploader: string | null; // manuscripts
-  bibtex: string | null; // ePrint papers, for importing into ORCID
 }
 
 export async function loadTarget(env: Env, id: string): Promise<Target | null> {
@@ -114,11 +112,11 @@ export async function loadTarget(env: Env, id: string): Promise<Target | null> {
     } catch {
       orcids = authors.map(() => null);
     }
-    return { id, kind: "manuscript", title: r.title, authors, orcids, uploader: r.uploader_id, bibtex: null };
+    return { id, kind: "manuscript", title: r.title, authors, orcids, uploader: r.uploader_id };
   }
-  const p = await env.DB.prepare("SELECT * FROM papers WHERE id = ?1").bind(id).first<import("./db").Paper>();
+  const p = await env.DB.prepare("SELECT title, authors FROM papers WHERE id = ?1").bind(id).first<{ title: string; authors: string }>();
   if (!p) return null;
-  return { id, kind: "eprint", title: p.title, authors: parseAuthors(p.authors), orcids: [], uploader: null, bibtex: bibtex(p, env.ORIGIN_BASE) };
+  return { id, kind: "eprint", title: p.title, authors: parseAuthors(p.authors), orcids: [], uploader: null };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -191,7 +189,7 @@ export interface LinkIn {
   evidence?: Record<string, unknown>;
   note?: string;
   event?: "linked" | "approved";
-  /** The person asked for this one (claim page) or a maintainer approved it: a link they removed
+  /** The person asked for this one (added it by name) or a maintainer approved it: a link they removed
    *  themselves comes back. Automatic matches never undo a removal. */
   explicit?: boolean;
 }
@@ -384,7 +382,7 @@ async function readOrcidNames(env: Env, orcid: string): Promise<ReturnType<typeo
 }
 
 /** A record's name and public works, or null if ORCID can't be reached or has no such iD. */
-export async function readOrcid(env: Env, orcid: string): Promise<OrcidRecord | null> {
+async function readOrcid(env: Env, orcid: string): Promise<OrcidRecord | null> {
   try {
     const [person, works] = await Promise.all([orcidGet(env, orcid, "person"), orcidGet(env, orcid, "works")]);
     if (!person || !works) return null;
@@ -410,10 +408,10 @@ const familyKey = (r: OrcidRecord) =>
 
 /** Our ePrint papers that a record's works may name: by ePrint id, and by title words plus the
  *  person's family name (full-text index), five candidates per work at most. */
-async function candidates(env: Env, r: OrcidRecord, also: string | null): Promise<Map<string, PaperLite>> {
+async function candidates(env: Env, r: OrcidRecord): Promise<Map<string, PaperLite>> {
   const fam = familyKey(r);
   const stmts: D1PreparedStatement[] = [];
-  const ids = [...new Set([...r.works.map(eprintIdOf), also].filter((x): x is string => !!x))];
+  const ids = [...new Set(r.works.map(eprintIdOf).filter((x): x is string => !!x))];
   if (ids.length) stmts.push(env.DB.prepare("SELECT id, title, authors FROM papers WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(ids)));
   const seenQ = new Set<string>();
   for (const w of r.works) {
@@ -433,48 +431,34 @@ async function candidates(env: Env, r: OrcidRecord, also: string | null): Promis
 }
 
 /** The record's works matched to our papers: one per paper (a known position beats an ambiguous
- *  one, then a vouched-for work, then an ePrint-id match), plus papers named whose authors don't
- *  match. `voucher` is a match whose work a publisher or university added, if any: it vouches that
- *  the record is that author's, so the rest of the record (works added by hand too) can link. */
-export async function matchRecord(
-  env: Env,
-  r: OrcidRecord,
-  also: string | null = null,
-): Promise<{ matches: Map<string, WorkMatch>; misses: Map<string, Miss>; voucher: WorkMatch | null }> {
-  const papers = await candidates(env, r, also);
+ *  one, then a vouched-for work, then an ePrint-id match). `voucher` is a match whose work a
+ *  publisher or university added, if any: it vouches that the record is that author's. */
+async function matchRecord(env: Env, r: OrcidRecord): Promise<{ matches: Map<string, WorkMatch>; voucher: WorkMatch | null }> {
+  const papers = await candidates(env, r);
   const matches = new Map<string, WorkMatch>();
-  const misses = new Map<string, Miss>();
   const score = (m: WorkMatch) => (m.position !== null ? 4 : 0) + (vouched(m.work) ? 2 : 0) + (m.rule === "eprint-id" ? 1 : 0);
   let voucher: WorkMatch | null = null;
   for (const w of r.works) {
     for (const p of papers.values()) {
       const m = matchWork(r, w, p);
-      if (!m) continue;
-      if (isMiss(m)) {
-        if (!misses.has(m.paper)) misses.set(m.paper, m);
-        continue;
-      }
+      if (!m || isMiss(m)) continue;
       const cur = matches.get(m.paper);
       if (!cur || score(m) > score(cur)) matches.set(m.paper, m);
       if (!voucher && vouched(w)) voucher = m;
     }
   }
-  for (const k of matches.keys()) misses.delete(k);
-  return { matches, misses, voucher };
+  return { matches, voucher };
 }
 
-export interface SyncResult {
-  record: OrcidRecord | null;
-  linked: string[]; // papers newly linked (or whose author position was filled in)
-  matches: Map<string, WorkMatch>;
-  misses: Map<string, Miss>;
-  blocked: string[];
-  taken: Map<string, string>; // paper -> the account already linked as that author
-  voucher: Voucher | null; // null: nobody vouches for the record, so nothing linked
+interface SyncResult {
+  works: number; // on the record
+  matched: number; // of our papers
+  voucher: Voucher | null;
 }
 
-/** Who vouches that an ORCID record is its owner's. */
-export type Voucher = { paper: string; put_code: string; source: string } | { maintainers: true; at: string };
+/** Who vouches that an ORCID record is its owner's. Links don't wait for it: the maintainer is
+ *  emailed the ones on a record nobody vouches for. */
+type Voucher = { paper: string; put_code: string; source: string } | { maintainers: true; at: string };
 
 interface OrcidRecordRow {
   orcid: string;
@@ -486,25 +470,20 @@ interface OrcidRecordRow {
 
 const recordRow = (env: Env, orcid: string) => env.DB.prepare("SELECT * FROM orcid_records WHERE orcid = ?1").bind(orcid).first<OrcidRecordRow>();
 
-/** The voucher a stored record has: a publisher's work (as of the last read), else a maintainer. */
+/** The voucher a stored record has: a publisher's work (as of the last read), else a maintainer
+ *  who verified it (no longer asked for; older records keep theirs). */
 function voucherOf(row: OrcidRecordRow | null): Voucher | null {
   if (row?.vouched_by) return JSON.parse(row.vouched_by) as Voucher;
   if (row?.verified_at) return { maintainers: true, at: row.verified_at };
   return null;
 }
 
-/** Read an account's ORCID record and link it to every paper it lists, if the record is vouched
- *  for. `explicit` is the paper the person asked about on its claim page (it may undo their own
- *  earlier removal). Also notes works that have gone from the record since they linked a paper. */
-export async function syncOrcid(env: Env, userId: string, orcid: string, explicit: string | null = null): Promise<SyncResult> {
-  const out: SyncResult = { record: null, linked: [], matches: new Map(), misses: new Map(), blocked: [], taken: new Map(), voucher: null };
+/** Read an account's ORCID record and link it to every paper it lists under its name. Null if
+ *  ORCID can't be reached. */
+async function syncOrcid(env: Env, userId: string, orcid: string): Promise<SyncResult | null> {
   const r = await readOrcid(env, orcid);
-  if (!r) return out;
-  out.record = r;
-  const { matches, misses, voucher: work } = await matchRecord(env, r, explicit && !isManuscript(explicit) ? explicit : null);
-  out.matches = matches;
-  out.misses = misses;
-  // A publisher's or university's work vouches for the record; failing that, a maintainer's verification.
+  if (!r) return null;
+  const { matches, voucher: work } = await matchRecord(env, r);
   const byWork = work && { paper: work.paper, put_code: work.work.putCode, source: work.work.source };
   await env.DB.prepare(
     `INSERT INTO orcid_records (orcid, checked_at, vouched_by) VALUES (?1, ?2, ?3)
@@ -512,10 +491,9 @@ export async function syncOrcid(env: Env, userId: string, orcid: string, explici
   )
     .bind(orcid, nowIso(), byWork ? JSON.stringify(byWork) : null)
     .run();
-  const vouchedBy = byWork ?? voucherOf(await recordRow(env, orcid));
-  out.voucher = vouchedBy;
-  for (const m of vouchedBy ? matches.values() : []) {
-    const res = await link(env, {
+  const voucher = byWork ?? voucherOf(await recordRow(env, orcid));
+  for (const m of matches.values()) {
+    await link(env, {
       target: m.paper,
       userId,
       position: m.position,
@@ -523,12 +501,8 @@ export async function syncOrcid(env: Env, userId: string, orcid: string, explici
       by: null,
       orcid,
       putCode: m.work.putCode,
-      evidence: workEvidence(r, m.work, { rule: m.rule, vouched_by: vouchedBy }),
-      explicit: explicit === m.paper,
+      evidence: workEvidence(r, m.work, { rule: m.rule, vouched_by: voucher }),
     });
-    if (res === "linked" || res === "position_set") out.linked.push(m.paper);
-    if (res === "blocked") out.blocked.push(m.paper);
-    if (res === "taken") out.taken.set(m.paper, (await holderOf(env, m.paper, userId, m.position!)) ?? "");
   }
   // Links through this iD whose work is no longer on the record: log it once, keep the link.
   const putCodes = new Set(r.works.map((w) => w.putCode));
@@ -541,7 +515,7 @@ export async function syncOrcid(env: Env, userId: string, orcid: string, explici
     if (last?.event === "orcid_work_gone") continue;
     await write(env, { target, userId, by: null, event: "orcid_work_gone", via: "orcid-work", evidence: { orcid, works: r.works.length } }, () => []);
   }
-  return out;
+  return { works: r.works.length, matched: matches.size, voucher };
 }
 
 /** Link an ORCID iD's account to the manuscripts whose uploader gave that iD. */
@@ -612,7 +586,6 @@ export async function afterOrcidSignIn(env: Env, userId: string, orcid: string, 
 
 interface RequestRow {
   id: number;
-  kind: "paper" | "orcid";
   target: string;
   user_id: string;
   position: number | null;
@@ -638,7 +611,7 @@ async function claimantEvidence(env: Env, user: User, author: string | null): Pr
   };
 }
 
-/** Open a request to the maintainers (from the form, or from an ORCID check they must confirm).
+/** Open a request to the maintainers (from the form, or for an author someone else is linked as).
  *  Returns the claim page's notice code. */
 async function makeRequest(
   env: Env,
@@ -664,55 +637,6 @@ async function makeRequest(
 
 const recordTarget = (orcid: string) => `orcid/${orcid}`;
 
-/** "This ORCID record is mine": asks the maintainers to verify a record nobody vouches for. The
- *  evidence keeps the record's name and the papers it would link. Returns a notice code. */
-async function requestVerification(env: Env, url: URL, u: User, orcid: string, note: string): Promise<string> {
-  const target = recordTarget(orcid);
-  if (await openRequest(env, target, u.id)) return "pending";
-  const since = new Date(Date.now() - 86400_000).toISOString();
-  const n = (await env.DB.prepare("SELECT count(*) AS n FROM author_requests WHERE user_id = ?1 AND created_at > ?2").bind(u.id, since).first<{ n: number }>())?.n ?? 0;
-  if (n >= REQUESTS_DAILY) return "request-rate";
-  const r = await readOrcid(env, orcid);
-  if (!r) return "orcid";
-  const { matches } = await matchRecord(env, r);
-  const papers = [...matches.values()].slice(0, 200).map((m) => ({ paper: m.paper, position: m.position, title: m.work.title, added_by: m.work.self ? "self" : m.work.source }));
-  const evidence = { ...(await claimantEvidence(env, u, null)), orcid, orcid_name: recordName(r), works: r.works.length, papers };
-  await write(env, { target, userId: u.id, by: u.id, event: "requested", evidence, note }, (at) => [
-    env.DB.prepare("INSERT INTO author_requests (kind, target, user_id, note, created_at) VALUES ('orcid', ?1, ?2, ?3, ?4)").bind(target, u.id, note || null, at),
-  ]);
-  await notifyRequests(env, url.origin);
-  return "requested";
-}
-
-/** A maintainer takes back their verification of a record. Papers already linked stay linked. */
-async function unverify(env: Env, by: string, orcid: string, note: string): Promise<boolean> {
-  const row = await recordRow(env, orcid);
-  if (!row?.verified_at) return false;
-  const owner = await env.DB.prepare("SELECT user_id FROM identities WHERE provider = 'orcid' AND provider_user_id = ?1").bind(orcid).first<{ user_id: string }>();
-  await write(env, { target: recordTarget(orcid), userId: owner?.user_id ?? "", by, event: "unverified", evidence: { orcid, verified_at: row.verified_at, verified_by: row.verified_by }, note }, () => [
-    env.DB.prepare("UPDATE orcid_records SET verified_at = NULL, verified_by = NULL WHERE orcid = ?1").bind(orcid),
-  ]);
-  return true;
-}
-
-/** Where an account's ORCID record stands, for its pages: null without an ORCID sign-in. */
-export interface OrcidStatus {
-  orcid: string;
-  checked: boolean; // read at least once
-  voucher: Voucher | null;
-  pending: RequestRow | null; // an open request to verify it
-  declined: RequestRow | null; // the last request, if declined
-}
-
-export async function orcidStatusOf(env: Env, u: User): Promise<OrcidStatus | null> {
-  const orcid = u.identities.find((i) => i.provider === "orcid")?.providerUserId;
-  if (!orcid) return null;
-  const row = await recordRow(env, orcid);
-  const pending = await openRequest(env, recordTarget(orcid), u.id);
-  const last = pending ? null : await lastRequest(env, recordTarget(orcid), u.id);
-  return { orcid, checked: !!row?.checked_at, voucher: voucherOf(row), pending, declined: last?.outcome === "declined" ? last : null };
-}
-
 async function openRequest(env: Env, target: string, userId: string): Promise<RequestRow | null> {
   return env.DB.prepare("SELECT * FROM author_requests WHERE target = ?1 AND user_id = ?2 AND decided_at IS NULL").bind(target, userId).first<RequestRow>();
 }
@@ -733,34 +657,13 @@ async function lastRequest(env: Env, target: string, userId: string): Promise<Re
 }
 
 export async function decide(env: Env, by: string, id: number, outcome: "approved" | "declined", note: string): Promise<boolean> {
-  const r = await env.DB.prepare("SELECT * FROM author_requests WHERE id = ?1 AND decided_at IS NULL").bind(id).first<RequestRow>();
+  const r = await env.DB.prepare("SELECT * FROM author_requests WHERE id = ?1 AND kind = 'paper' AND decided_at IS NULL").bind(id).first<RequestRow>();
   if (!r) return false;
   const req = await env.DB.prepare("SELECT evidence FROM author_log WHERE target = ?1 AND user_id = ?2 AND event = 'requested' ORDER BY id DESC LIMIT 1")
     .bind(r.target, r.user_id)
     .first<{ evidence: string | null }>();
   const evidence = { request: r.id, ...(req?.evidence ? JSON.parse(req.evidence) : {}) };
   const close = (at: string) => env.DB.prepare("UPDATE author_requests SET decided_at = ?2, decided_by = ?3, outcome = ?4 WHERE id = ?1 AND decided_at IS NULL").bind(id, at, by, outcome);
-  if (r.kind === "orcid") {
-    // "This ORCID record is mine": verified, the record's papers link like a publisher-backed one's.
-    const orcid = r.target.slice("orcid/".length);
-    if (outcome === "declined") {
-      await write(env, { target: r.target, userId: r.user_id, by, event: "declined", evidence, note }, (at) => [close(at)]);
-      return true;
-    }
-    await write(env, { target: r.target, userId: r.user_id, by, event: "verified", evidence, note }, (at) => [
-      close(at),
-      env.DB.prepare(
-        `INSERT INTO orcid_records (orcid, verified_at, verified_by) VALUES (?1, ?2, ?3)
-         ON CONFLICT (orcid) DO UPDATE SET verified_at = excluded.verified_at, verified_by = excluded.verified_by`,
-      ).bind(orcid, at, by),
-    ]);
-    // Link the record's papers now, if it's still this account's sign-in.
-    const owner = await env.DB.prepare("SELECT COALESCE(u.merged_into, u.id) AS uid FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = 'orcid' AND i.provider_user_id = ?1 AND u.suspended_at IS NULL")
-      .bind(orcid)
-      .first<{ uid: string }>();
-    if (owner) await syncOrcid(env, owner.uid, orcid).catch((e) => console.error("authorship sync failed", e instanceof Error ? e.stack : String(e)));
-    return true;
-  }
   if (outcome === "declined") {
     await write(env, { target: r.target, userId: r.user_id, by, event: "declined", position: r.position, evidence, note }, (at) => [close(at)]);
     return true;
@@ -791,7 +694,7 @@ async function notifyRequests(env: Env, origin: string): Promise<void> {
       .bind(LAST_EMAIL_KEY, now.toISOString(), last?.value ?? null)
       .run();
     if (!claim.meta.changes) return;
-    const n = (await env.DB.prepare("SELECT count(*) AS n FROM author_requests WHERE decided_at IS NULL").first<{ n: number }>())?.n ?? 0;
+    const n = (await env.DB.prepare("SELECT count(*) AS n FROM author_requests WHERE kind = 'paper' AND decided_at IS NULL").first<{ n: number }>())?.n ?? 0;
     if (!n) return;
     await env.MAILER.send({
       from: { name: `${env.SITE_NAME} authorship`, email: env.CONTACT_FROM },
@@ -804,6 +707,52 @@ async function notifyRequests(env: Env, origin: string): Promise<void> {
   }
 }
 
+/** Email the maintainer the papers linked through ORCID since the last such email, on records that
+ *  no publisher or university vouches for, each with where to remove it. Run every hour. Returns
+ *  how many. */
+export async function emailUnvouchedLinks(env: Env, origin: string): Promise<number> {
+  if (!env.MAILER || !env.CONTACT_TO || !env.CONTACT_FROM) return 0;
+  const last = (await env.DB.prepare("SELECT value FROM meta WHERE key = ?1").bind(LINKS_EMAILED_KEY).first<{ value: string }>())?.value ?? null;
+  const { results } = await env.DB.prepare(
+    `SELECT MAX(l.id) AS id, l.target, l.evidence, p.title FROM author_log l
+       JOIN paper_authors a ON a.target = l.target AND a.user_id = l.user_id AND a.removed_at IS NULL
+       JOIN papers p ON p.id = l.target
+      WHERE l.id > ?1 AND l.event = 'linked' AND l.via IN ('orcid-work', 'orcid-name') AND json_extract(l.evidence, '$.vouched_by') IS NULL
+      GROUP BY l.target, l.user_id ORDER BY 1 LIMIT 200`,
+  )
+    .bind(Number(last ?? 0))
+    .all<{ id: number; target: string; evidence: string; title: string }>();
+  if (!results.length) return 0;
+  // Claim them first, so overlapping runs send one email between them.
+  const claim = await env.DB.prepare("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE meta.value IS ?3")
+    .bind(LINKS_EMAILED_KEY, String(results[results.length - 1].id), last)
+    .run();
+  if (!claim.meta.changes) return 0;
+  const people = new Map<string, string[]>();
+  for (const x of results) {
+    const e = JSON.parse(x.evidence) as { orcid: string; orcid_name: string };
+    const who = `${e.orcid_name} (https://orcid.org/${e.orcid})`;
+    people.set(who, [...(people.get(who) ?? []), `  ${x.target} ${x.title}\n  ${origin}${REVIEW}?target=${encodeURIComponent(x.target)}`]);
+  }
+  const n = results.length;
+  try {
+    await env.MAILER.send({
+      from: { name: `${env.SITE_NAME} authorship`, email: env.CONTACT_FROM },
+      to: env.CONTACT_TO,
+      subject: `[${env.SITE_NAME}] ${n} paper${n === 1 ? "" : "s"} linked to ${people.size === 1 ? "an author" : `${people.size} authors`} through ORCID`,
+      text: [
+        "Linked by name. No publisher or university vouches for these ORCID records, so remove any link that looks wrong.",
+        ...[...people].map(([who, papers]) => `${who}\n${papers.join("\n")}`),
+      ].join("\n\n"),
+    });
+  } catch (e) {
+    // Give them back, so the next run tries again.
+    await env.DB.prepare("UPDATE meta SET value = ?2 WHERE key = ?1").bind(LINKS_EMAILED_KEY, last ?? "0").run();
+    throw e;
+  }
+  return n;
+}
+
 // ---------------------------------------------------------------------------------------------
 // pages
 
@@ -813,7 +762,7 @@ export const claimHref = (target: string, position: number | null = null) => `/$
 
 const VIA_TEXT: Record<Via, string> = {
   "orcid-work": "through ORCID",
-  "orcid-name": "by name, on a verified ORCID record",
+  "orcid-name": "by name, through ORCID",
   "manuscript-orcid": "through the uploader's ORCID iDs",
   maintainer: "approved by the maintainers",
 };
@@ -853,26 +802,18 @@ const NOTICES: Record<string, Notice> = {
   requested: { ok: "Sent to the maintainers." },
   withdrawn: { ok: "Request withdrawn." },
   removed: { ok: "Removed." },
-  "no-match": { err: "This paper isn't on your ORCID record. Add it (its visibility set to Everyone), then check again." },
-  "name": { err: "Your ORCID record lists this paper, but its name doesn't match an author's. Ask the maintainers instead." },
+  "no-match": { err: "The name on your ORCID record doesn't match an author's. Ask the maintainers instead." },
   blocked: { err: "A maintainer removed this link. Ask the maintainers." },
-  unvouched: { err: "Your ORCID record lists this paper, but it needs verifying first." },
   taken: { ok: "Another account is linked as this author. Sent to the maintainers." },
   "position-taken": { err: "Another account is linked as that author. Ask the maintainers." },
   orcid: { err: "ORCID didn't answer. Try again in a minute." },
-  rate: { err: "That's a lot of checks. Try again later." },
   "request-rate": { err: "That's a lot of requests for one day. Try again tomorrow." },
   pending: { err: "Your request is already with the maintainers." },
 };
 
-const VERIFY = "/authors/verify";
-const bibHtml = (t: Target) => html`<details class="mt-2"><summary class="settings-link">BibTeX to import into ORCID</summary><pre class="authors-bib">${t.bibtex}</pre></details>`;
+const VERIFY = "/authors/verify"; // gone; its links go to FIND
 
-/** Why a record nobody vouches for doesn't link on its own, in one line. */
-const unverifiedLine = (st: OrcidStatus) =>
-  st.pending
-    ? html`Your ORCID record is waiting for the maintainers to verify it. You can comment meanwhile; the Author badge appears once it's verified.`
-    : html`Your ORCID record needs verifying: no publisher or university has added any of our papers to it, so we can't tell it's yours.`;
+const orcidOf = (u: User) => u.identities.find((i) => i.provider === "orcid");
 
 async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: number | null = null): Promise<Response> {
   const u = a.user;
@@ -884,7 +825,7 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
   ).results[0];
   const pending = await openRequest(env, t.id, u.id);
   const last = pending ? null : await lastRequest(env, t.id, u.id);
-  const st = await orcidStatusOf(env, u);
+  const orcid = orcidOf(u);
   const action = claimHref(t.id);
   const authorSelect = (selected: number | null) =>
     html`<select class="form-select form-select-sm" name="position" required aria-label="Which author are you?">
@@ -911,17 +852,12 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
     html`<section class="acct-section">
   <h2 class="acct-h">Through ORCID</h2>
   <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">
-  ${!st
-    ? html`<span class="acct-sub">Sign in with ORCID: the papers on your ORCID record link to you.</span>
-    <a class="btn btn-sm btn-outline-dark mt-2" href="/account">Connect ORCID</a>`
-    : st.checked && !st.voucher
-      ? html`<span class="acct-sub">${unverifiedLine(st)}</span>
-    <a class="btn btn-sm btn-outline-dark mt-2" href="${VERIFY}">${st.pending ? "Verification pending" : "Verify my ORCID record"}</a>
-    <span class="acct-sub mt-2">Make sure this paper is on your <a href="https://orcid.org/${st.orcid}" rel="noopener">ORCID record</a> (visible to Everyone).</span>
-    ${bibHtml(t)}`
-      : html`<span class="acct-sub">Add this paper to your <a href="https://orcid.org/${st.orcid}" rel="noopener">ORCID record</a> (visible to Everyone), then check.</span>
-    ${bibHtml(t)}
-    <form method="post" action="${action}" class="mt-2"><input type="hidden" name="action" value="check"><button class="btn btn-sm btn-outline-dark">Check my ORCID record</button></form>`}
+  ${!orcid
+    ? html`<span class="acct-sub">If your name there matches, the paper links to you right away.</span>
+    <a class="btn btn-sm btn-outline-dark mt-2" href="${providerHref(env, "orcid", claimHref(t.id, as), true) ?? "/account"}">Connect ORCID</a>`
+    : html`<span class="acct-label">${orcid.name}</span>
+    <span class="acct-sub"><a href="https://orcid.org/${orcid.providerUserId}" rel="noopener">${orcid.providerUserId}</a></span>
+    <form method="post" action="${action}" class="mt-2"><input type="hidden" name="action" value="add"><button class="btn btn-sm btn-outline-dark">Claim this paper</button></form>`}
   </span></div></div>
 </section>`;
 
@@ -934,8 +870,7 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
     ? html`<span class="acct-label">Requested ${when(pending.created_at)} · pending</span>
     <span class="acct-sub">You can comment meanwhile; the Author badge appears once it's approved.</span>
     <form method="post" action="${action}" class="mt-2"><input type="hidden" name="action" value="withdraw"><button class="btn btn-sm btn-outline-dark">Withdraw</button></form>`
-    : html`${st && t.kind === "eprint" && html`<span class="acct-sub">For a paper that can't go on your ORCID record.</span>`}
-    ${last?.outcome === "declined" && html`<span class="acct-sub">Declined ${when(last.decided_at!)}.</span>`}
+    : html`${last?.outcome === "declined" && html`<span class="acct-sub">Declined ${when(last.decided_at!)}.</span>`}
     <form method="post" action="${action}" class="authors-ask mt-2">
       <input type="hidden" name="action" value="request">
       ${authorSelect(as)}
@@ -968,48 +903,15 @@ async function claimPost(env: Env, req: Request, url: URL, a: Actor, t: Target):
   const u = a.user;
   const posRaw = field("position");
   const position = /^\d{1,4}$/.test(posRaw) && Number(posRaw) < t.authors.length ? Number(posRaw) : null;
-  const since = (ms: number) => new Date(Date.now() - ms).toISOString();
 
   switch (field("action")) {
-    case "check": {
-      const orcid = u.identities.find((i) => i.provider === "orcid")?.providerUserId;
-      if (!orcid || t.kind !== "eprint") return back("no-match");
-      // Every check is logged (matched or not), and counts toward the hourly limit.
-      const n = (
-        await env.DB.prepare("SELECT count(*) AS n FROM author_log WHERE by = ?1 AND event IN ('checked', 'check_no_match') AND at > ?2")
-          .bind(u.id, since(3600_000))
-          .first<{ n: number }>()
-      )?.n ?? 0;
-      if (n >= CHECKS_HOURLY) return back("rate");
-      const s = await syncOrcid(env, u.id, orcid, t.id);
-      if (!s.record) return back("orcid");
-      const m = s.matches.get(t.id);
-      if (m) {
-        const blocked = s.blocked.includes(t.id);
-        const taken = s.taken.get(t.id);
-        const unvouched = !s.voucher;
-        const evidence = workEvidence(s.record, m.work, { rule: m.rule, blocked: blocked || undefined, taken_by: taken, unvouched: unvouched || undefined });
-        await write(env, { target: t.id, userId: u.id, by: u.id, event: "checked", via: "orcid-work", evidence }, () => []);
-        if (blocked) return back("blocked");
-        // Nobody vouches for the record: it needs verifying (the page says how). Someone else is
-        // linked as that author: the record's listing goes to the maintainers as a request.
-        if (unvouched) return back("unvouched");
-        if (taken !== undefined) return back(await makeRequest(env, url, u, t, m.position, "", { orcid_work: evidence }, "taken"));
-        return back("linked");
-      }
-      const miss = s.misses.get(t.id);
-      await write(
-        env,
-        {
-          target: t.id,
-          userId: u.id,
-          by: u.id,
-          event: "check_no_match",
-          evidence: miss ? workEvidence(s.record, miss.work, { reason: "name", paper_authors: t.authors }) : { orcid, orcid_name: recordName(s.record), works: s.record.works.length },
-        },
-        () => [],
-      );
-      return back(miss ? "name" : "no-match");
+    case "add": {
+      const orcid = orcidOf(u)?.providerUserId;
+      if (!orcid || t.kind !== "eprint") return back("");
+      const ctx = await nameContext(env, orcid);
+      if (typeof ctx === "string") return back(ctx);
+      const code = await addByName(env, url, u, t, ctx);
+      return back(code === "added" ? "linked" : code);
     }
     case "request":
       return back(await makeRequest(env, url, u, t, position, field("note").replace(/\r\n?/g, "\n").slice(0, MAX_NOTE)));
@@ -1043,98 +945,19 @@ async function claimPost(env: Env, req: Request, url: URL, a: Actor, t: Target):
   return back("");
 }
 
-// --- your ORCID record (/authors/verify)
-
-const VERIFY_NOTICES: Record<string, Notice> = {
-  checked: { ok: "Checked." },
-  requested: { ok: "Sent to the maintainers." },
-  withdrawn: { ok: "Request withdrawn." },
-  pending: { err: "Your request is already with the maintainers." },
-  orcid: { err: "ORCID didn't answer. Try again in a minute." },
-  rate: { err: "That's a lot of checks. Try again later." },
-  "request-rate": { err: "That's a lot of requests for one day. Try again tomorrow." },
-};
-
-async function verifyPage(env: Env, a: Actor, notice: Notice): Promise<Response> {
-  const st = await orcidStatusOf(env, a.user);
-  const v = st?.voucher;
-  const body = !st
-    ? html`<span class="acct-sub">Sign in with ORCID: the papers on your ORCID record link to you.</span>
-    <a class="btn btn-sm btn-outline-dark mt-2" href="/account">Connect ORCID</a>`
-    : html`<span class="acct-label"><a href="https://orcid.org/${st.orcid}" rel="noopener">${st.orcid}</a></span>
-    <span class="acct-sub">${
-      v && "paper" in v
-        ? html`Vouched for: ${v.source} added <a href="/${v.paper}">${v.paper}</a> to it. Your papers on it link to you.`
-        : v
-          ? html`Verified by the maintainers ${when(v.at)}. Your papers on it link to you.`
-          : st.checked
-            ? unverifiedLine(st)
-            : "Not checked yet."
-    }</span>
-    <form method="post" action="${VERIFY}" class="mt-2"><input type="hidden" name="action" value="check"><button class="btn btn-sm btn-outline-dark">Check my ORCID record</button></form>
-    ${st.checked && !v &&
-    (st.pending
-      ? html`<form method="post" action="${VERIFY}" class="mt-2"><input type="hidden" name="action" value="withdraw"><button class="btn btn-sm btn-outline-dark">Withdraw the request</button></form>`
-      : html`${st.declined && html`<span class="acct-sub mt-2">Declined ${when(st.declined.decided_at!)}.</span>`}
-    <form method="post" action="${VERIFY}" class="authors-ask mt-2">
-      <input type="hidden" name="action" value="request">
-      <textarea class="form-control form-control-sm" name="note" maxlength="${MAX_NOTE}" rows="3" placeholder="Anything that helps (optional)"></textarea>
-      <button class="btn btn-sm btn-outline-dark">Ask the maintainers to verify it</button>
-    </form>`)}`;
-  return page(env, {
-    title: "Your ORCID record",
-    ...NO_STORE,
-    width: "narrow",
-    body: html`<div class="authors-claim">
-  ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
-  ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
-  <h1 class="settings-title">Your ORCID record</h1>
-  <section class="acct-section">
-  <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">${body}</span></div></div>
-  </section>
-</div>`,
-  });
-}
-
 /** Re-read an account's ORCID record and link what it lists (rate-limited, logged). A notice code. */
 async function checkRecord(env: Env, userId: string, orcid: string): Promise<string> {
   const since = new Date(Date.now() - 3600_000).toISOString();
   const n = (
-    await env.DB.prepare("SELECT count(*) AS n FROM author_log WHERE by = ?1 AND event IN ('checked', 'check_no_match') AND at > ?2")
+    await env.DB.prepare("SELECT count(*) AS n FROM author_log WHERE by = ?1 AND event = 'checked' AND at > ?2")
       .bind(userId, since)
       .first<{ n: number }>()
   )?.n ?? 0;
   if (n >= CHECKS_HOURLY) return "rate";
   const s = await syncOrcid(env, userId, orcid);
-  if (!s.record) return "orcid";
-  await write(env, { target: recordTarget(orcid), userId, by: userId, event: "checked", evidence: { orcid, works: s.record.works.length, matched: s.matches.size, vouched_by: s.voucher } }, () => []);
+  if (!s) return "orcid";
+  await write(env, { target: recordTarget(orcid), userId, by: userId, event: "checked", evidence: { orcid, works: s.works, matched: s.matched, vouched_by: s.voucher } }, () => []);
   return "checked";
-}
-
-async function verifyPost(env: Env, req: Request, url: URL, a: Actor): Promise<Response> {
-  const form = await req.formData().catch(() => new FormData());
-  const field = (k: string) => String(form.get(k) ?? "").trim();
-  const back = (code: string) => redirect303(`${VERIFY}?n=${code}`);
-  const u = a.user;
-  const orcid = u.identities.find((i) => i.provider === "orcid")?.providerUserId;
-  if (!orcid) return back("");
-  const target = recordTarget(orcid);
-  switch (field("action")) {
-    case "check":
-      return back(await checkRecord(env, u.id, orcid));
-    case "request":
-      return back(await requestVerification(env, url, u, orcid, field("note").replace(/\r\n?/g, "\n").slice(0, MAX_NOTE)));
-    case "withdraw": {
-      const r = await openRequest(env, target, u.id);
-      if (r) {
-        await write(env, { target, userId: u.id, by: u.id, event: "withdrawn" }, (at) => [
-          env.DB.prepare("UPDATE author_requests SET decided_at = ?2, decided_by = ?3, outcome = 'withdrawn' WHERE id = ?1 AND decided_at IS NULL").bind(r.id, at, u.id),
-        ]);
-      }
-      return back("withdrawn");
-    }
-  }
-  return back("");
 }
 
 // --- link more papers (/authors/find)
@@ -1153,7 +976,6 @@ const FIND_NOTICES: Record<string, Notice> = {
   taken: { ok: "Another account is linked as this author. Sent to the maintainers." },
   pending: { err: "Your request is already with the maintainers." },
   "no-match": { err: "Your ORCID record's name doesn't match an author of that paper." },
-  unvouched: { err: "Your ORCID record needs verifying first." },
   blocked: { err: "A maintainer removed this link. Ask the maintainers." },
   orcid: { err: "ORCID didn't answer. Try again in a minute." },
   rate: { err: "That's a lot of checks. Try again later." },
@@ -1223,8 +1045,8 @@ async function findPapers(env: Env, q: string): Promise<PaperLite[]> {
 async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<Response> {
   const u = a.user;
   const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
-  const st = await orcidStatusOf(env, u);
-  const names = st?.voucher ? await readOrcidNames(env, st.orcid) : null;
+  const orcid = orcidOf(u)?.providerUserId;
+  const names = orcid ? await readOrcidNames(env, orcid) : null;
   const sugg = names ? await suggestions(env, u.id, names) : [];
   const found = q ? await findPapers(env, q) : [];
   const mine = await claimedBy(env, u.id);
@@ -1248,16 +1070,14 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
   </div>`;
   };
 
-  const suggested = !st
+  const suggested = !orcid
     ? html`<div class="acct-row acct-row-top"><span class="acct-main"><span class="acct-sub">Sign in with ORCID to see papers that list your name.</span>
-    <a class="btn btn-sm btn-outline-dark mt-2" href="/account">Connect ORCID</a></span></div>`
-    : !st.voucher
-      ? html`<a class="acct-row acct-link" href="${VERIFY}"><span class="acct-main"><span class="acct-label">Verify your ORCID record</span><span class="acct-sub">to see papers that list your name</span></span></a>`
-      : !names
-        ? html`<div class="acct-row"><span class="acct-sub">ORCID didn't answer. Try again in a minute.</span></div>`
-        : !sugg.length
-          ? html`<div class="acct-row"><span class="acct-sub">No other papers list ${recordName(names)}.</span></div>`
-          : sugg.map(({ p }) => row(p));
+    <a class="btn btn-sm btn-outline-dark mt-2" href="${providerHref(env, "orcid", FIND, true) ?? "/account"}">Connect ORCID</a></span></div>`
+    : !names
+      ? html`<div class="acct-row"><span class="acct-sub">ORCID didn't answer. Try again in a minute.</span></div>`
+      : !sugg.length
+        ? html`<div class="acct-row"><span class="acct-sub">No other papers list ${recordName(names)}.</span></div>`
+        : sugg.map(({ p }) => row(p));
 
   return page(env, {
     title: "Your papers",
@@ -1286,11 +1106,11 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
     html`<form method="post" action="${FIND}"><input type="hidden" name="action" value="add-all"><button class="btn btn-sm btn-outline-dark">Add all ${sugg.length}</button></form>`}</div>
   <div class="acct-card">${suggested}</div>
   </section>
-  ${st &&
+  ${orcid &&
   html`<section class="acct-section">
   <h2 class="acct-h">From your ORCID record</h2>
   <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">
-    <span class="acct-sub">Add papers to your <a href="https://orcid.org/${st.orcid}" rel="noopener">ORCID record</a> (visible to Everyone), then check.</span>
+    <span class="acct-sub">Add papers to your <a href="https://orcid.org/${orcid}" rel="noopener">ORCID record</a> (visible to Everyone), then check.</span>
     <form method="post" action="${FIND}" class="mt-2"><input type="hidden" name="action" value="check"><button class="btn btn-sm btn-outline-dark">Check my ORCID record</button></form>
   </span></div></div>
   </section>`}
@@ -1298,17 +1118,21 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
   });
 }
 
-/** What adding by name needs: a vouched-for record, and its names as ORCID has them now. */
-async function nameContext(env: Env, orcid: string): Promise<{ orcid: string; names: Names; voucher: Voucher } | string> {
-  const voucher = voucherOf(await recordRow(env, orcid));
-  if (!voucher) return "unvouched";
+interface NameContext {
+  orcid: string;
+  names: Names;
+  voucher: Voucher | null;
+}
+
+/** What adding by name needs: the record's names as ORCID has them now (else a notice code). */
+async function nameContext(env: Env, orcid: string): Promise<NameContext | string> {
   const names = await readOrcidNames(env, orcid);
-  return names ? { orcid, names, voucher } : "orcid";
+  return names ? { orcid, names, voucher: voucherOf(await recordRow(env, orcid)) } : "orcid";
 }
 
 /** Link one paper whose author list has the record's name (a slot someone else holds goes to the
  *  maintainers instead). A notice code. */
-async function addByName(env: Env, url: URL, u: User, t: Target, c: { orcid: string; names: Names; voucher: Voucher }): Promise<string> {
+async function addByName(env: Env, url: URL, u: User, t: Target, c: NameContext): Promise<string> {
   const positions = matchingPositions(t.authors, c.names);
   if (!positions.length) return "no-match";
   const position = positions.length === 1 ? positions[0] : null;
@@ -1332,7 +1156,7 @@ async function findPost(env: Env, req: Request, url: URL, a: Actor): Promise<Res
     for (const x of ids) await unlink(env, id, x, u.id, "removed_self");
     return back("removed");
   }
-  const orcid = u.identities.find((i) => i.provider === "orcid")?.providerUserId;
+  const orcid = orcidOf(u)?.providerUserId;
   if (!orcid) return back("");
   switch (field("action")) {
     case "check": {
@@ -1390,17 +1214,11 @@ async function reviewPage(env: Env, url: URL): Promise<Response> {
     return s ? `${REVIEW}?${s}` : REVIEW;
   };
 
-  const [openN, verifiedN] = await env.DB.batch([
-    env.DB.prepare("SELECT count(*) AS n FROM author_requests WHERE decided_at IS NULL"),
-    env.DB.prepare("SELECT count(*) AS n FROM orcid_records WHERE verified_at IS NOT NULL"),
-  ]);
-  const nOpen = (openN.results[0] as { n: number } | undefined)?.n ?? 0;
-  const nVerified = (verifiedN.results[0] as { n: number } | undefined)?.n ?? 0;
+  const nOpen = (await env.DB.prepare("SELECT count(*) AS n FROM author_requests WHERE kind = 'paper' AND decided_at IS NULL").first<{ n: number }>())?.n ?? 0;
 
   // The current view's page of rows, and everyone it names.
   let open: RequestRow[] = [];
   let log: LogFull[] = [];
-  let verified: { orcid: string; verified_at: string; verified_by: string }[] = [];
   let links: AuthorLink[] = [];
   let total = 0;
   let per = EVENTS_PAGE;
@@ -1413,22 +1231,15 @@ async function reviewPage(env: Env, url: URL): Promise<Response> {
   } else if (view === "requests") {
     per = REQUESTS_PAGE;
     total = nOpen;
-    open = (await env.DB.prepare("SELECT * FROM author_requests WHERE decided_at IS NULL ORDER BY created_at, id LIMIT ?1 OFFSET ?2").bind(per, (pg - 1) * per).all<RequestRow>()).results;
+    open = (await env.DB.prepare("SELECT * FROM author_requests WHERE kind = 'paper' AND decided_at IS NULL ORDER BY created_at, id LIMIT ?1 OFFSET ?2").bind(per, (pg - 1) * per).all<RequestRow>()).results;
   } else if (view === "events") {
     total = (await env.DB.prepare("SELECT count(*) AS n FROM author_log").first<{ n: number }>())?.n ?? 0;
     log = (await env.DB.prepare("SELECT * FROM author_log ORDER BY id DESC LIMIT ?1 OFFSET ?2").bind(per, (pg - 1) * per).all<LogFull>()).results;
-  } else {
-    total = nVerified;
-    verified = (
-      await env.DB.prepare("SELECT orcid, verified_at, verified_by FROM orcid_records WHERE verified_at IS NOT NULL ORDER BY verified_at DESC, orcid LIMIT ?1 OFFSET ?2")
-        .bind(per, (pg - 1) * per)
-        .all<{ orcid: string; verified_at: string; verified_by: string }>()
-    ).results;
   }
   const pages = Math.max(1, Math.ceil(total / per));
   const targets = new Map<string, Target | null>();
   for (const t of [...open.map((r) => r.target), ...log.map((e) => e.target)]) if (!targets.has(t)) targets.set(t, t.startsWith("orcid/") ? null : await loadTarget(env, t));
-  const people = await publicUsers(env, [...verified.map((v) => v.verified_by), ...open.map((r) => r.user_id), ...log.flatMap((e) => [e.user_id, e.by ?? ""]), ...links.map((l) => l.userId)].filter(Boolean));
+  const people = await publicUsers(env, [...open.map((r) => r.user_id), ...log.flatMap((e) => [e.user_id, e.by ?? ""]), ...links.map((l) => l.userId)].filter(Boolean));
   const name = (id: string | null) => (id ? html`<a href="/review/users/${id}">${people.get(id)?.displayName ?? id}</a>` : html`the site`);
   const orcidLink = (orcid: string) => html`<a href="https://orcid.org/${orcid}" rel="noopener">${orcid}</a>`;
 
@@ -1450,28 +1261,13 @@ async function reviewPage(env: Env, url: URL): Promise<Response> {
     const tail = html`${r.note && html`<blockquote class="report-quote">${r.note}</blockquote>`}
   ${ev && html`<details><summary class="small">Evidence when they asked</summary><pre class="small authors-evidence">${JSON.stringify(JSON.parse(ev), null, 1)}</pre></details>`}
   ${h.length > 0 && html`<ul class="small authors-history">${h.map((x) => html`<li>${when(x.at)} ${x.event}${x.note && html`: ${x.note}`}</li>`)}</ul>`}
-  <div class="mod-actions">${actForm({ id: String(r.id) }, [["approve", r.kind === "orcid" ? "Verify" : "Approve"], ["decline", "Decline"]])}</div>`;
-    if (r.kind === "orcid") {
-      const e = (ev ? JSON.parse(ev) : {}) as { orcid_name?: string; works?: number; papers?: { paper: string; title: string; added_by: string }[] };
-      const orcid = r.target.slice("orcid/".length);
-      return row(
-        html`<span class="result-title">ORCID record ${orcidLink(orcid)}${e.orcid_name && html` · ${e.orcid_name}`}</span>
-  <div>${name(r.user_id)} says it's theirs</div>
-  ${await accountFacts(env, r, null)}
-  <p class="small mb-0">${e.works ?? "?"} works on the record; ${e.papers?.length ?? 0} of our papers would link:</p>
-  <ul class="small">${(e.papers ?? []).map((p) => html`<li><a href="/${p.paper}">${p.paper}</a> ${p.title} · added by ${p.added_by === "self" ? "them" : p.added_by}</li>`)}</ul>
-  ${tail}`,
-        "",
-        when(r.created_at),
-      );
-    }
+  <div class="mod-actions">${actForm({ id: String(r.id) }, [["approve", "Approve"], ["decline", "Decline"]])}</div>`;
     const t = targets.get(r.target);
     return row(
       html`<a class="result-title tex" href="/${r.target}">${t?.title || r.target}</a>
   ${t && html`<div class="row-sub">${t.authors.join(", ")}</div>`}
   <div>${name(r.user_id)} says they're <strong>${t ? authorName(t, r.position) : "?"}</strong></div>
   ${await accountFacts(env, r, t)}
-  ${orcidLine(ev)}
   ${tail}`,
       "",
       html`<a class="paperlink" href="${link({ target: r.target })}">${r.target}</a> · ${when(r.created_at)}`,
@@ -1513,11 +1309,7 @@ async function reviewPage(env: Env, url: URL): Promise<Response> {
     body = html`${log.length ? rows(log.map((e) => logRow(e, true))) : html`<p class="mt-3 text-muted">${pg === 1 ? "Nothing yet." : "No more."}</p>`}${pagerFor({ show: "events" })}`;
   } else {
     const orcids = (await env.DB.prepare(`SELECT COUNT(*) AS n, COUNT(*) - COUNT(o.checked_at) AS unread ${ORCID_ACCOUNTS}`).first<{ n: number; unread: number }>()) ?? { n: 0, unread: 0 };
-    body = html`<div class="find-head mt-3"><span class="text-muted small">${orcids.n} accounts with ORCID, ${orcids.unread} records never read</span><form method="post" action="${REVIEW}/act" class="mod-act"><input type="hidden" name="back" value="${back}"><button class="btn btn-sm btn-outline-dark" name="action" value="resync">Re-read ORCID records</button></form></div>
-${verified.length
-  ? rows(verified.map((v) => row(orcidLink(v.orcid), html`verified by ${name(v.verified_by)}`, html`${when(v.verified_at)} ·${behind("Unverify", { orcid: v.orcid }, "unverify")}`)))
-  : html`<p class="mt-3 text-muted">${pg === 1 ? "None verified." : "No more."}</p>`}
-${pagerFor({ show: "orcid" })}`;
+    body = html`<div class="find-head mt-3"><span class="text-muted small">${orcids.n} accounts with ORCID, ${orcids.unread} records never read</span><form method="post" action="${REVIEW}/act" class="mod-act"><input type="hidden" name="back" value="${back}"><button class="btn btn-sm btn-outline-dark" name="action" value="resync">Re-read ORCID records</button></form></div>`;
   }
 
   return page(env, {
@@ -1533,19 +1325,10 @@ ${done && html`<p class="upload-notice upload-notice-ok" role="status">Done: ${d
 ${pills("Authorship", [
   { href: link({ show: "requests" }), label: "Requests", count: nOpen, current: !lookup && view === "requests" },
   { href: link({ show: "events" }), label: "Events", current: !lookup && view === "events" },
-  { href: link({ show: "orcid" }), label: "Verified ORCID records", count: nVerified, current: !lookup && view === "orcid" },
+  { href: link({ show: "orcid" }), label: "ORCID records", current: !lookup && view === "orcid" },
 ])}
 ${body}</div>`,
   });
-}
-
-/** A request that came from an ORCID check: what the record says, in a line. */
-function orcidLine(evidence: string | null | undefined): Html | null {
-  const w = evidence ? (JSON.parse(evidence) as { orcid_work?: Record<string, unknown> }).orcid_work : undefined;
-  if (!w) return null;
-  const s = (k: string) => String(w[k] ?? "");
-  return html`<p class="small">From an ORCID check: <a href="https://orcid.org/${s("orcid")}" rel="noopener">${s("orcid")}</a> (${s("orcid_name")}) lists "${s("title")}",
-  added by ${w.added_by === "self" ? "them" : s("added_by")}${w.unvouched ? html` · <strong>no publisher or university vouches for this record</strong>` : ""}${w.taken_by ? html` · <strong>someone else is linked as this author</strong>` : ""}</p>`;
 }
 
 /** Everything a maintainer needs to check who's asking: the account, every sign-in and its email,
@@ -1621,7 +1404,6 @@ async function reviewAct(env: Env, req: Request, a: Actor): Promise<Response> {
   const id = Number(field("id"));
   if (field("action") === "approve" && id) result = (await decide(env, a.user.id, id, "approved", note)) ? "approved" : result;
   if (field("action") === "decline" && id) result = (await decide(env, a.user.id, id, "declined", note)) ? "declined" : result;
-  if (field("action") === "unverify" && /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(field("orcid"))) result = (await unverify(env, a.user.id, field("orcid"), note)) ? "unverified" : result;
   if (field("action") === "resync") result = `read ${await resyncOrcids(env)} ORCID records`;
   if (field("action") === "remove") {
     const t = normTarget(field("target"));
@@ -1663,7 +1445,8 @@ export async function handleAuthors(req: Request, env: Env, url: URL): Promise<R
     return reviewPage(env, url);
   }
 
-  if (path === VERIFY || path === FIND) {
+  if (path === VERIFY) return redirect303(FIND);
+  if (path === FIND) {
     const a = await requireUser(env, req);
     if (isAuthFailure(a)) {
       if (a.code === "signin") return redirect303(`/account?next=${encodeURIComponent(path)}`);
@@ -1671,12 +1454,8 @@ export async function handleAuthors(req: Request, env: Env, url: URL): Promise<R
     }
     if (a.user.suspended) return messagePage(env, 403, "Account suspended", html`<p>Your account is suspended.</p>`, NO_STORE);
     if (a.user.botBio !== null) return messagePage(env, 403, "Bots can't be authors", html`<p>Bot accounts can't claim authorship.</p>`, NO_STORE);
-    if (path === FIND) {
-      if (isPost) return findPost(env, req, url, a);
-      return findPage(env, a, url, FIND_NOTICES[url.searchParams.get("n") ?? ""] ?? {});
-    }
-    if (isPost) return verifyPost(env, req, url, a);
-    return verifyPage(env, a, VERIFY_NOTICES[url.searchParams.get("n") ?? ""] ?? {});
+    if (isPost) return findPost(env, req, url, a);
+    return findPage(env, a, url, FIND_NOTICES[url.searchParams.get("n") ?? ""] ?? {});
   }
 
   const m = PATH_RE.exec(path)!;

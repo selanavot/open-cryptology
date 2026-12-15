@@ -47,7 +47,7 @@ import {
 } from "./auth";
 import { AVATAR_MAX } from "./bots";
 import { loginButtons, PROVIDER_ICON, PROVIDERS, providerHref } from "./login";
-import { CLAIM_LOGIN, CLAIM_NOTE, FIND, orcidStatusOf, papersOf, pendingRequestsOf } from "./authors";
+import { CLAIM_LOGIN, CLAIM_NOTE, FIND, papersOf, pendingRequestsOf } from "./authors";
 
 export const isAccountPath = (path: string): boolean => path === "/account" || path === "/account/merge";
 
@@ -218,8 +218,6 @@ async function accountPage(env: Env, a: Actor, notice: Notice, status = 200): Pr
   const emails = await accountEmails(env, u.id);
   const papers = await papersOf(env, u.id);
   const requests = await pendingRequestsOf(env, u.id);
-  const orcidSt = await orcidStatusOf(env, u);
-  const unverified = !!orcidSt && orcidSt.checked && !orcidSt.voucher;
   const missing = PROVIDERS.filter((p) => !u.identities.some((i) => i.provider === p));
   const order = (i: Identity) => PROVIDERS.indexOf(i.provider);
   return settingsPage(
@@ -268,7 +266,6 @@ ${u.botBio === null &&
 html`<section class="acct-section">
   <h2 class="acct-h">Your papers</h2>
   <div class="acct-card">
-    ${unverified && html`<a class="acct-row acct-link" href="/authors/verify"><span class="acct-main"><span class="acct-label">Your ORCID record needs verifying</span><span class="acct-sub">${orcidSt!.pending ? "requested, pending" : "until then, its papers don't link to you"}</span></span>${chevron}</a>`}
     ${papers.map((p) =>
       p.position === null
         ? html`<div class="acct-row find-row"><span class="acct-main"><a class="acct-label tex" href="/${p.target}">${p.title}</a><span class="acct-sub">${p.target}</span></span><a class="btn btn-sm btn-outline-dark" href="/${p.target}/authors/claim">Which author?</a></div>`

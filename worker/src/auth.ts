@@ -537,7 +537,9 @@ async function identityDone(env: Env, req: Request, v: Verified, mode: "login" |
     if (writes.length) await env.DB.batch(writes);
     if (v.provider === "orcid" && !me.user.suspended) await afterOrcidSignIn(env, me.user.id, v.providerUserId, ctx);
     const u = await loadUser(env, me.user.id);
-    return redirect303("/account?saved=linked", [...extraCookies, ...(u ? [loginCookie(u)] : [])]);
+    // Back to where they connected it: the settings page, or the paper they are claiming.
+    const to = safeNext(next);
+    return redirect303(to === "/account" ? "/account?saved=linked" : to, [...extraCookies, ...(u ? [loginCookie(u)] : [])]);
   }
   const user = await loadUser(env, await signInWith(env, v));
   if (!user) return authMessage(env, 500, "Log-in failed", "Please try again.", "/account", extraCookies);
@@ -548,7 +550,7 @@ async function identityDone(env: Env, req: Request, v: Verified, mode: "login" |
   return redirect303(safeNext(next), [...extraCookies, ...(await startSession(env, user, sessionToken))]);
 }
 
-/** Adding a sign-in to an account takes a deliberate click on /account: link=1 and a same-origin
+/** Adding a sign-in to an account takes a deliberate click on a page of ours: link=1 and a same-origin
  *  navigation (Sec-Fetch-Site). Otherwise another site could send a signed-in browser to
  *  /auth/<provider> and, where the provider skips its consent screen, attach the person's
  *  account without them noticing. Signed in without that: "signed-in" (we just go to /account). */
