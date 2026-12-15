@@ -847,13 +847,13 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .scan-run::before { content: ""; border-left: .5em solid currentColor; border-top: .32em solid transparent; border-bottom: .32em solid transparent; }
 .scan-run:hover { border-color: #2f7a3e; background: #2f7a3e; color: #fff; }
 .scan-run:disabled { border-color: var(--line); background: var(--sand); color: #9a9890; cursor: default; }
-.scan-progress { grid-column: 3 / -1; display: flex; align-items: center; gap: .65rem; margin-top: .35rem; color: var(--muted); font-size: .85rem; }
-/* a run's bar has no end to show (a bot reports steps, not a share done): a band that slides */
-.scan-bar { flex: none; position: relative; width: 9rem; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
-.scan-bar i { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: 2px; background: var(--nav); animation: scan-slide 1.4s ease-in-out infinite alternate; }
-@keyframes scan-slide { to { left: 60%; } }
-@media (prefers-reduced-motion: reduce) { .scan[data-state="running"] .scan-icon, .scan-bar i { animation: none; } }
-.scan-refused { justify-content: flex-end; margin-top: .2rem; color: #a12a1c; }
+/* what a running bot is doing now: always one line, so the page under the box never moves */
+.scan-step { grid-column: 3 / -1; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: scan-step .35s ease-out; }
+.scan > .scan-step { color: var(--muted); font-size: .875rem; } /* under what an older copy's read left */
+@keyframes scan-step { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .scan[data-state="running"] .scan-icon, .scan-step { animation: none; } }
+.scan-note { grid-column: 3 / -1; margin-top: .35rem; color: var(--muted); font-size: .85rem; }
+.scan-refused { margin-top: .2rem; color: #a12a1c; text-align: right; }
 /* a count in a row opens the comments it counts (app.js): a drawer under the row, on sand, with
    each comment as its own white card headed by the paper it is on */
 .scan-toggle { white-space: nowrap; }
@@ -881,17 +881,16 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
   .scan-meta { grid-column: 3; grid-row: 1; }
   .scan-run-form { grid-column: 4; grid-row: 1; }
   .scan-line { grid-column: 2 / -1; grid-row: 2; }
-  .scan-got { grid-column: 2 / -1; grid-row: 3; margin-top: 0; }
-  .scan-progress { grid-column: 2 / -1; grid-row: auto; }
+  .scan-step, .scan-note { grid-column: 2 / -1; }
+  .scan-got { grid-column: 2 / -1; margin-top: 0; }
   .scan-comments { grid-row: auto; }
-  .scan-refused { justify-content: flex-start; margin-top: 0; }
+  .scan-refused { margin-top: 0; text-align: left; }
 }
 @container (max-width: 26rem) {
   .scan, .scans.has-run .scan { grid-template-columns: 1rem minmax(0, 1fr) auto; }
   .scan-run-form { grid-column: 3; }
   .scan-meta { grid-column: 2 / -1; grid-row: 4; }
-  .scan-progress { flex-wrap: wrap; gap: .3rem .65rem; }
-  .scan-bar { width: 100%; }
+  .scan[data-state="running"] .scan-meta { grid-column: 3; grid-row: 1; } /* where Run now was */
 }
 /* phones: after the PDF row, above the abstract */
 @media (max-width: 767.98px) { .bot-scans { order: 1; } }
