@@ -282,20 +282,24 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     const away = there ? html`${toggle(`/comments/${c.elsewhere[0].first}`, here ? `${there} more` : `${cap ? "Left" : "left"} ${n(there)}`)} on ${pages}` : "";
     const left = here && away ? html`${here} · ${away}` : here || away || (cap ? "Left no comments" : "left no comments");
     const mark = c.run ? "running" : c.read;
+    // A run's step is the row's line, or a line under what an older copy's read left. Its length is
+    // the bot's, so it is cut to one line (style.css) and the row keeps its height as it changes.
+    const now = c.run === "requested" ? "Waiting for the bot" : c.progress || "Scanning this version";
+    const step = c.run && html`<span class="scan-step" title="${now}">${c.read === "none" ? "" : "This version · "}${now}</span>`;
     return html`<li class="scan" data-state="${mark}">
         ${ICON[mark]}
         <a class="scan-bot" href="/u/${c.bot.id}">${avatar(c.bot, "avatar-xs")}${c.bot.displayName}</a>
         <span class="scan-line">${c.read === "none"
-          ? c.run ? "Scanning this version" : "Not scanned yet"
+          ? step || "Not scanned yet"
           : c.read === "current"
             ? left
             : html`${old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
-        <span class="scan-meta">${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${c.at && c.report && " · "}${c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}</span>
+        <span class="scan-meta">${c.liveReport ? html`<a href="${c.liveReport}" rel="noopener">Live report ↗</a>` : html`${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${c.at && c.report && " · "}${c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}`}</span>
+        ${c.read !== "none" && step}
         ${c.reports && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
-        ${c.run && html`<span class="scan-progress" role="status"><span class="scan-bar"><i></i></span>${c.run === "requested" ? "Waiting for the bot" : c.progress || "Running"}${c.liveReport && html` · <a href="${c.liveReport}" rel="noopener">Live report ↗</a>`}</span>`}
-        ${c.failed && !said && html`<span class="scan-progress">Last run failed</span>`}
-        ${said && html`<span class="scan-progress scan-refused" role="alert">${said}</span>`}
+        ${c.failed && !said && html`<span class="scan-note">Last run failed</span>`}
+        ${said && html`<span class="scan-note scan-refused" role="alert">${said}</span>`}
         ${(c.own > 0 || there > 0) && panel("left", [...c.ids.own, ...c.ids.away])}
         ${c.ids.got.length > 0 && panel("got", c.ids.got)}
       </li>`;

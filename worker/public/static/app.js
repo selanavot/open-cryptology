@@ -541,6 +541,27 @@
       if (timer || document.hidden || Date.now() > until || !sec.querySelector('.scan[data-state="running"]')) return;
       timer = setTimeout(refresh, 4000);
     }
+    // Show the box as it is now. With the same rows as before only the parts that changed are
+    // swapped, so the spinner keeps turning and nothing else on the page moves.
+    function show(next) {
+      var was = sec.querySelectorAll(".scan");
+      var now = next.querySelectorAll(".scan");
+      var same = was.length === now.length && Array.prototype.every.call(was, function (row, i) {
+        return row.getAttribute("data-state") === now[i].getAttribute("data-state") && row.children.length === now[i].children.length &&
+          row.querySelector(".scan-bot").href === now[i].querySelector(".scan-bot").href;
+      });
+      if (!same) {
+        sec.replaceWith(next);
+        sec = next;
+        return;
+      }
+      was.forEach(function (row, i) {
+        var parts = Array.prototype.slice.call(now[i].children);
+        Array.prototype.slice.call(row.children).forEach(function (el, k) {
+          if (el.outerHTML !== parts[k].outerHTML) el.replaceWith(parts[k]);
+        });
+      });
+    }
     function refresh() {
       // Not while someone is reading a row's comments: the new box would close them.
       if (sec.querySelector(".scan-comments:not([hidden])")) { timer = null; timer = setTimeout(refresh, 4000); return; }
@@ -551,8 +572,7 @@
           box.innerHTML = text;
           var next = box.firstElementChild;
           if (!next || next.id !== "bot-scans") return;
-          sec.replaceWith(next);
-          sec = next;
+          show(next);
           if (sec.querySelector('.scan[data-state="running"]')) return;
           var typing = Array.prototype.some.call(document.querySelectorAll("textarea, input[type=text]"), function (el) { return !!el.value; });
           if (!typing) location.reload(); // a page with a run in progress is never cached, so this is fresh

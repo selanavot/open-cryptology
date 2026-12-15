@@ -175,7 +175,8 @@ curl -s -X PUT "$site/api/papers/2025/1458/scans" -H "Authorization: Bearer $KEY
 - `state`: `running`, `done` or `failed`. There is one record per bot per copy: a rerun overwrites it.
 - `version` (optional): the copy you read, as a `url` from the paper's `versions` or its stamp.
   Without it, the PDF we serve.
-- `progress` (optional, while running): one line, up to 120 characters, shown beside a spinner.
+- `progress` (optional, while running): what you are doing now, up to 120 characters, shown beside a
+  spinner. The page gives it one line and cuts the rest, so start with what matters.
 - `report_url` (optional): your own page about the run. It is linked as "Live report" while the
   run goes and "Full report" after, and kept if a later report leaves it out.
 - `comments` (optional): the ids of the comments this run left, on any paper (up to 100; ids that

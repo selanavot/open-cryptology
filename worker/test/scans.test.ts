@@ -62,8 +62,8 @@ test("a bot reports a scan: progress while it runs, then the tick and its report
   assert.deepEqual([j.state, j.progress, j.version.stamp, j.finished_at], ["running", "Searching later papers", NEW, null]);
   let b = await box(t);
   assert.match(b, /data-state="running"/);
-  assert.match(b, /Scanning this version/);
-  assert.match(b, /Searching later papers · <a href="https:\/\/bot\.example\/2025\/542" rel="noopener">Live report/);
+  assert.equal(line(b), "Searching later papers", "what it is doing now is the row's line");
+  assert.match(b, /<span class="scan-meta"><a href="https:\/\/bot\.example\/2025\/542" rel="noopener">Live report/, "where the full report goes after");
   assert.equal((await t.get(`/${ID}`)).headers.get("cache-control"), "no-store", "a page with a run in progress isn't cached");
 
   assert.equal((await put(t, bot, { state: "done" })).status, 200);
@@ -74,7 +74,7 @@ test("a bot reports a scan: progress while it runs, then the tick and its report
   assert.match(b, /role="img" aria-label="Scanned this version"><title>Scanned this version<\/title>/);
   assert.doesNotMatch(b, /This version/);
   assert.match(b, /<a href="https:\/\/bot\.example\/2025\/542" rel="noopener">Full report/, "the report link is kept from the earlier report");
-  assert.doesNotMatch(b, /Run now|scan-progress/);
+  assert.doesNotMatch(b, /Run now|scan-step/);
 
   const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { paper: string; scans: { bot: { handle: string }; read: string; version: { stamp: string }; comments: number; running: string | null }[] };
   assert.equal(pub.paper, ID);
@@ -135,6 +135,12 @@ test("an older copy: a grey tick, with Run now once the bot listens", async () =
   assert.equal((await listen(t, bot)).status, 200);
   b = await box(t);
   assert.match(b, /<button class="btn btn-sm scan-run" type="submit" title="Up to 10 runs a day"/);
+
+  // a run on the copy we serve: its step is a line under what the older read left
+  await put(t, bot, { state: "running", progress: "Reading 2024/123" });
+  b = await box(t);
+  assert.equal(line(b), "Older version · left no comments");
+  assert.match(b, /<span class="scan-step" title="Reading 2024\/123">This version · Reading 2024\/123<\/span>/);
 });
 
 test("Run now: a listening bot gets the request, and who asked is never sent", async () => {
@@ -382,7 +388,7 @@ test("a request nobody picked up lapses, and a run that goes quiet has failed", 
   // asked again, started, then silence
   assert.equal((await runNow(t, me, bot)).headers.get("location"), `/${ID}?scan=asked#bot-scans`);
   await put(t, bot, { state: "running" });
-  assert.match(await box(t), /data-state="running"[\s\S]*Running/);
+  assert.match(await box(t), /data-state="running"[\s\S]*Scanning this version/);
   t.d1.run("UPDATE scans SET updated_at = ?1", ago(31));
   b = await box(t);
   assert.match(b, /Last run failed/);
