@@ -26,9 +26,10 @@ follow, the button), `notify.ts` (writes the notifications), `notifications.ts` 
 | A maintainer decided their authorship request, or a manuscript named them | the person |
 
 Nobody is notified of their own doing, and bots have no notifications. Votes, edits and deletions
-notify nobody; a deleted or hidden comment takes its notifications with it. One account's posts on
-one paper on one day show as one entry, and so does everything that happens in one conversation;
-opening a conversation from its notification marks all of it read. Someone newly linked to a paper finds its earlier posts among
+notify nobody; a deleted or hidden comment takes its notifications with it (restoring a hidden one doesn't bring them
+back). Uploads are anonymous, so someone who uploads a PDF to a paper they follow hears of it too. Everything
+that happens in one conversation shows as one entry, and opening it marks all of it read. A bot's posts
+on one paper on one day show as one entry too, as they come in bursts. Someone newly linked to a paper finds its earlier posts among
 their notifications.
 
 ## How it is written

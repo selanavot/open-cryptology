@@ -25,8 +25,8 @@ interface Note {
 const PAGE = 100; // events read at a time
 const PAGES = 20; // and how many times in one run
 
-/** What shows as one notification: one account's posts on one paper on one day, and everything that
- *  happens in one conversation. */
+/** What shows as one notification: everything that happens in one conversation, its first post
+ *  included; but a bot's posts on one paper on one day go together, as they come in bursts. */
 const postGroup = (target: string, actor: string, at: string) => `p:${target}:${actor}:${at.slice(0, 10)}`;
 const threadGroup = (post: number) => `t:${post}`;
 
@@ -35,7 +35,11 @@ const COLS = "(user_id, key, grp, kind, target, post, comment, actor, data, at)"
 function insertNotes(env: Env, notes: Note[]): D1PreparedStatement {
   const rows = notes.map((n) => [n.user, n.key, n.grp ?? n.key, n.kind, n.target, n.post ?? null, n.comment ?? null, n.actor ?? null, n.data ? JSON.stringify(n.data) : null, n.at]);
   const cols = Array.from({ length: 10 }, (_, i) => `json_extract(value, '$[${i}]')`).join(", ");
-  return env.DB.prepare(`INSERT OR IGNORE INTO notifications ${COLS} SELECT ${cols} FROM json_each(?1)`).bind(JSON.stringify(rows));
+  // Not for a comment deleted since it was read, by a run that has already handled the deletion.
+  return env.DB.prepare(
+    `INSERT OR IGNORE INTO notifications ${COLS} SELECT ${cols} FROM json_each(?1)
+      WHERE json_extract(value, '$[6]') IS NULL OR EXISTS (SELECT 1 FROM comments WHERE id = json_extract(value, '$[6]') AND state = 'visible')`,
+  ).bind(JSON.stringify(rows));
 }
 
 const moveCursor = (env: Env, key: string, to: number) =>
@@ -76,6 +80,7 @@ interface CommentRow {
   body: string;
   reply_to: number | null;
   owner: string;
+  bot: number; // the owner is one
   root: number;
   root_owner: string;
   parent_owner: string | null;
@@ -90,7 +95,7 @@ async function loadComments(env: Env, ids: number[]): Promise<Map<number, Commen
     `WITH RECURSIVE up(id, root, next) AS (
        SELECT id, id, reply_to FROM comments WHERE id IN (SELECT value FROM json_each(?1))
        UNION ALL SELECT up.id, p.id, p.reply_to FROM up JOIN comments p ON p.id = up.next)
-     SELECT c.id, c.target, c.state, c.body, c.reply_to, up.root, ${owner("c.id")} AS owner, ${owner("up.root")} AS root_owner, ${owner("c.reply_to")} AS parent_owner
+     SELECT c.id, c.target, c.state, c.body, c.reply_to, up.root, ${owner("c.id")} AS owner, (SELECT bot_bio IS NOT NULL FROM users WHERE id = c.user_id) AS bot, ${owner("up.root")} AS root_owner, ${owner("c.reply_to")} AS parent_owner
        FROM up JOIN comments c ON c.id = up.id WHERE up.next IS NULL`,
   )
     .bind(JSON.stringify(ids))
@@ -163,7 +168,7 @@ async function fromEvents(env: Env, cursor: number): Promise<number> {
       const c = comments.get(about(e)!);
       if (!c || c.state !== "visible") continue;
       const state = e.type === "issue.state";
-      const mentioned = new Set(state ? [] : mentionHandles(c.body));
+      const mentioned = new Set(mentionHandles(c.body));
       const base = { key: `c:${c.id}`, grp: threadGroup(c.root), target, post: c.root, comment: c.id, actor: c.owner, at: e.at };
       for (const user of new Set([...f.people(target), ...mentioned, ...(c.parent_owner ? [c.parent_owner] : [])])) {
         const here = f.choice(user, target, c.root);
@@ -172,7 +177,7 @@ async function fromEvents(env: Env, cursor: number): Promise<number> {
         if (mentioned.has(user)) notes.push({ ...base, user, kind: "mention" });
         else if (!follows && !answered) continue;
         else if (state) notes.push({ ...base, user, kind: "state", data: { state: d.state, yours: user === c.root_owner } });
-        else if (c.reply_to === null) notes.push({ ...base, user, kind: "post", grp: postGroup(target, c.owner, e.at) });
+        else if (c.reply_to === null) notes.push({ ...base, user, kind: "post", ...(c.bot ? { grp: postGroup(target, c.owner, e.at) } : {}) });
         else notes.push({ ...base, user, kind: answered ? "reply_you" : "reply" });
       }
     } else if (e.type === "paper.version" || e.type === "manuscript.version" || e.type === "paper.withdrawn") {
@@ -218,24 +223,25 @@ async function fromAuthorLog(env: Env, cursor: number): Promise<number> {
   const rows = (
     await env.DB.prepare(
       `SELECT l.id, l.at, l.target, l.event, l.via, COALESCE(u.merged_into, u.id) AS user,
+              l.id > (SELECT CAST(COALESCE((SELECT value FROM meta WHERE key = 'notify_decisions_after'), '0') AS INTEGER)) AS tell,
               (SELECT COALESCE(o.merged_into, o.id) FROM manuscripts m JOIN users o ON o.id = m.uploader_id WHERE m.id = l.target) AS uploader
          FROM author_log l JOIN users u ON u.id = l.user_id WHERE l.id > ?1 ORDER BY l.id LIMIT ?2`,
     )
       .bind(cursor, PAGE)
-      .all<{ id: number; at: string; target: string; event: string; via: string | null; user: string; uploader: string | null }>()
+      .all<{ id: number; at: string; target: string; event: string; via: string | null; user: string; tell: number; uploader: string | null }>()
   ).results;
   if (!rows.length) return Infinity;
   const notes: Note[] = [];
   const posts: D1PreparedStatement[] = [];
   for (const l of rows) {
     const linked = l.event === "linked" || l.event === "approved";
-    if (l.event === "approved" || l.event === "declined" || (l.event === "linked" && l.via === "manuscript-orcid" && l.user !== l.uploader))
+    if (l.tell && (l.event === "approved" || l.event === "declined" || (l.event === "linked" && l.via === "manuscript-orcid" && l.user !== l.uploader)))
       notes.push({ user: l.user, key: `a:${l.id}`, kind: "author", target: l.target, at: l.at, data: { linked } });
     if (linked)
       posts.push(
         env.DB.prepare(
           `INSERT OR IGNORE INTO notifications ${COLS}
-           SELECT ?1, 'c:' || c.id, 'p:' || c.target || ':' || o.id || ':' || substr(c.created_at, 1, 10), 'post', c.target, c.id, c.id, o.id, NULL, c.created_at
+           SELECT ?1, 'c:' || c.id, CASE WHEN o.bot_bio IS NULL THEN 't:' || c.id ELSE 'p:' || c.target || ':' || o.id || ':' || substr(c.created_at, 1, 10) END, 'post', c.target, c.id, c.id, o.id, NULL, c.created_at
              FROM comments c JOIN users u ON u.id = c.user_id JOIN users o ON o.id = COALESCE(u.merged_into, u.id)
             WHERE c.target = ?2 AND c.reply_to IS NULL AND c.state = 'visible' AND o.id != ?1 AND c.target IN (${OWN_SQL(1)})
               AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.user_id = ?1 AND f.target = c.target AND f.state = 0 AND f.post IN (0, c.id))`,
@@ -247,12 +253,15 @@ async function fromAuthorLog(env: Env, cursor: number): Promise<number> {
   return to;
 }
 
-/** For scans.ts, after a bot reports on its run: tell whoever asked for it that it ended. Once per request. */
+/** For scans.ts, after a bot reports on its run: tell whoever asked for it that it ended. Once per
+ *  request, and again only if it had failed and is now done. */
 export const scanEnded = (env: Env, botId: string, target: string, version: string): D1PreparedStatement =>
   env.DB.prepare(
-    `INSERT OR IGNORE INTO notifications ${COLS}
-     SELECT u.id, 's:' || s.id || ':' || s.requested_at || ':' || s.state, 's:' || s.id || ':' || s.requested_at || ':' || s.state, 'scan', s.target, NULL, NULL, s.bot_id,
+    `INSERT INTO notifications ${COLS}
+     SELECT u.id, 's:' || s.id || ':' || s.requested_at, 's:' || s.id || ':' || s.requested_at, 'scan', s.target, NULL, NULL, s.bot_id,
             json_object('state', s.state), s.updated_at
        FROM scans s JOIN users u ON u.id = s.requested_by AND u.deleted_at IS NULL
-      WHERE s.bot_id = ?1 AND s.target = ?2 AND s.version = ?3 AND s.state IN ('done', 'failed')`,
+      WHERE s.bot_id = ?1 AND s.target = ?2 AND s.version = ?3 AND s.state IN ('done', 'failed')
+     ON CONFLICT (user_id, key) DO UPDATE SET data = excluded.data, at = excluded.at, read_at = NULL
+      WHERE json_extract(notifications.data, '$.state') = 'failed' AND json_extract(excluded.data, '$.state') = 'done'`,
   ).bind(botId, target, version);

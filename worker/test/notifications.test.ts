@@ -52,8 +52,8 @@ test("a paper's followers hear of new posts and replies; nobody else, nor the wr
   assert.deepEqual(kinds(t, bob), ["post", "reply"]);
   assert.deepEqual(kinds(t, eve), []);
   assert.deepEqual(kinds(t, ada), []);
-  assert.equal((await state(t, bob)).unread, 2);
-  assert.deepEqual(await lines(t, bob), [`About Lemma 3 | Eve replied · Paper ${ID}`, `About Lemma 3 | Eve posted a comment · Paper ${ID}`]);
+  assert.equal((await state(t, bob)).unread, 1, "one conversation");
+  assert.deepEqual(await lines(t, bob), [`About Lemma 3 | Eve replied · 1 more new · Paper ${ID}`]);
 });
 
 test("an author follows their paper without asking, until they unfollow it", async () => {
@@ -138,7 +138,7 @@ test("an Issue closed: its poster hears it is theirs, followers that it is this 
   await t.form(`/comments/${issue}/status`, { state: "closed" }, ada);
   await t.settle();
   assert.deepEqual(await lines(t, eve), [`Bug | Ada closed your Issue · Paper ${ID}`]);
-  assert.deepEqual(await lines(t, bob), [`Bug | Ada closed this Issue · Paper ${ID}`, `Bug | Eve posted an Issue · Paper ${ID}`]);
+  assert.deepEqual(await lines(t, bob), [`Bug | Ada closed this Issue · 1 more new · Paper ${ID}`]);
 });
 
 test("a conversation is one entry, led by what matters most; opening it reads all of it", async () => {
@@ -150,11 +150,10 @@ test("a conversation is one entry, led by what matters most; opening it reads al
   const mention = await replies(t, bob, post, `@${ada.id} what do you think?`);
   await replies(t, eve, post);
   assert.deepEqual(await lines(t, ada), [
-    `About Q | Bob mentioned you · 2 more new · Paper ${ID}`,
+    `About Q | Bob mentioned you · 3 more new · Paper ${ID}`,
     `About Other | Eve posted a comment · Paper ${ID}`,
-    `About Q | Bob posted a comment · Paper ${ID}`,
   ]);
-  assert.equal((await state(t, ada)).unread, 3);
+  assert.equal((await state(t, ada)).unread, 2);
   const [{ id }] = t.d1.rows<{ id: number }>("SELECT id FROM notifications WHERE comment = ?1", mention);
   assert.equal((await t.get(`/notifications/${id}`, ada)).headers.get("location"), `/comments/${mention}`);
   assert.equal((await state(t, ada)).unread, 1, "the post that started it is read too; the other paper's post isn't");
@@ -231,10 +230,63 @@ test("a scan someone asked for: told once when it ends", async () => {
   t.d1.run("INSERT INTO versions (paper_id, stamp, r2_key, sha256, size, source, captured_at, added_at) VALUES (?1, ?2, 'k', 'h', 1, 'upload', ?3, ?3)", ID, stamp, at);
   t.d1.run("UPDATE papers SET pdf_key = 'k', pdf_sha256 = 'h' WHERE id = ?1", ID);
   t.d1.run("INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at) VALUES (?1, ?2, ?3, 'requested', ?4, ?5, ?5)", bot.id, ID, stamp, ada.id, at);
-  for (const state of ["running", "done", "done"]) assert.equal((await t.postJson(`/api/papers/${ID}/scans`, { state }, bot, "PUT")).status, 200);
+  for (const state of ["running", "failed", "done", "failed", "done"]) assert.equal((await t.postJson(`/api/papers/${ID}/scans`, { state }, bot, "PUT")).status, 200);
   const l = await lines(t, ada);
   assert.equal(l.length, 1);
   assert.match(l[0], /finished your scan$/);
+});
+
+test("old decisions on authorship aren't told; new ones are", async () => {
+  const { t, ada } = await setup();
+  const log = (event: string) =>
+    t.d1.run("INSERT INTO author_log (at, target, user_id, event, via) VALUES (?1, ?2, ?3, ?4, 'maintainer')", new Date().toISOString(), ID, ada.id, event);
+  log("declined");
+  t.d1.run("UPDATE meta SET value = '1' WHERE key = 'notify_decisions_after'"); // as the schema sets it on a live database
+  log("declined");
+  await follow(t, ada, { target: OTHER });
+  await t.settle();
+  assert.deepEqual(await lines(t, ada), [`Paper ${ID} | Your authorship request was declined`]);
+});
+
+test("a mention in the note that closes an Issue reaches the person", async () => {
+  const { t, ada, bob } = await setup();
+  const issue = idFrom(await t.form(`/${ID}/comments`, { title: "Bug", body: "x", kind: "issue", severity: "low" }, ada));
+  await t.form(`/comments/${issue}/status`, { state: "closed", body: `@${bob.id} fixed` }, ada);
+  await t.settle();
+  assert.deepEqual(kinds(t, bob), ["mention"]);
+});
+
+test("a group read once, then added to, is about what is new, in the list and when opened", async () => {
+  const { t, ada } = await setup();
+  const bot = await t.bot("Future");
+  const says = async (title: string) => {
+    const r = (await (await t.postJson(`/api/papers/${ID}/comments`, { title, body: "x" }, bot)).json()) as { id: number };
+    await t.settle();
+    return r.id;
+  };
+  await follow(t, ada);
+  await says("first");
+  await send(t, "/notifications/read", { all: "1" }, ada);
+  const second = await says("second");
+  for (const q of ["", "?show=unread"]) {
+    const l = await lines(t, ada, q);
+    assert.equal(l.length, 1);
+    assert.match(l[0], /^second \| Future \S+ Bot posted a comment · Paper/);
+  }
+  const [{ id }] = t.d1.rows<{ id: number }>("SELECT id FROM notifications WHERE comment = ?1", second);
+  assert.equal((await t.get(`/notifications/${id}`, ada)).headers.get("location"), `/comments/${second}`);
+  assert.match((await lines(t, ada))[0], /^Paper 2025\/542 \| .* posted 2 comments$/);
+});
+
+test("a removed manuscript leaves its authors' Following", async () => {
+  const { t, ada } = await setup();
+  const ms = "2026-12-01/1";
+  t.d1.run("INSERT INTO manuscripts (id, day, num, uploader_id, created_at) VALUES (?1, '2026-12-01', 1, 'someone', 'x')", ms);
+  author(t, ada, ms);
+  assert.equal((await state(t, ada, ms)).following, true);
+  t.d1.run("UPDATE manuscripts SET removed_at = 'x' WHERE id = ?1", ms);
+  assert.equal((await state(t, ada, ms)).following, false);
+  assert.doesNotMatch(await t.text("/notifications?show=following", ada), /2026-12-01/);
 });
 
 test("the tabs, and what a person follows", async () => {

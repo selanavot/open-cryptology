@@ -668,6 +668,9 @@ CREATE INDEX IF NOT EXISTS notifications_at ON notifications(user_id, at);
 CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(user_id, grp) WHERE read_at IS NULL;
 CREATE INDEX IF NOT EXISTS notifications_comment ON notifications(comment) WHERE comment IS NOT NULL;
 -- How far notify.ts has read the event stream (from now on) and the authorship log (from its start,
--- so people who are already authors find what is on their papers).
+-- so people who are already authors find what is on their papers; decisions are told from now on).
 INSERT OR IGNORE INTO meta (key, value) SELECT 'notify_event', CAST(COALESCE(MAX(id), 0) AS TEXT) FROM events;
 INSERT OR IGNORE INTO meta (key, value) VALUES ('notify_author', '0');
+INSERT OR IGNORE INTO meta (key, value) SELECT 'notify_decisions_after', CAST(COALESCE(MAX(id), 0) AS TEXT) FROM author_log;
+-- An account and the ones merged into it, looked up on every signed-in page view.
+CREATE INDEX IF NOT EXISTS users_merged ON users(merged_into) WHERE merged_into IS NOT NULL;

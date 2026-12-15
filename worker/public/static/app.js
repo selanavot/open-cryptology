@@ -661,6 +661,7 @@
     }
     function show(d) {
       bell.querySelector(".bell-count").textContent = d.unread ? (d.unread > 99 ? "99+" : d.unread) : "";
+      bell.querySelector("summary").setAttribute("aria-label", "Notifications" + (d.unread ? ", " + d.unread + " unread" : ""));
       if (!target || !d.posts) return;
       document.querySelectorAll("form.follow-form").forEach(function (f) {
         var post = f.elements.post && f.elements.post.value;
@@ -682,25 +683,33 @@
       var p = bell.querySelector(".nt-panel");
       return fetch("/notifications/panel", { credentials: "same-origin" }).then(function (r) {
         if (!r.ok) return location.assign("/notifications");
-        return r.text().then(function (t) { p.innerHTML = t; times(p); tex(p); });
+        return r.text().then(function (t) {
+          var inside = p.contains(document.activeElement);
+          p.innerHTML = t;
+          times(p);
+          tex(p);
+          if (inside) p.querySelector(".nt-foot").focus({ preventScroll: true });
+        });
       });
     }
     // The list as it is now, after something on it changed.
     function refresh() {
       var list = document.getElementById("notifications");
-      if (bell.open) loadPanel();
-      if (!list) return;
-      fetch(location.href, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (t) {
+      var panel = bell.open ? loadPanel() : null;
+      if (!list) return Promise.resolve(panel);
+      return fetch(location.href, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (t) {
         var next = new DOMParser().parseFromString(t, "text/html").getElementById("notifications");
         if (!next) return;
         // Keep the keyboard where it was: the same button, or what is left in its row.
-        var at = list.contains(document.activeElement) && document.activeElement.closest("li");
+        var inside = list.contains(document.activeElement);
+        var at = inside && document.activeElement.closest("li");
         var i = at ? Array.prototype.indexOf.call(list.querySelectorAll("li"), at) : -1;
         list.replaceWith(next);
         times(next);
         tex(next);
         var row = i >= 0 && (next.querySelectorAll("li")[i] || next.querySelector("li:last-child"));
         var el = row && (row.querySelector(".follow-form button") || row.querySelector("a"));
+        if (!el && inside) { el = next.querySelector("h1"); el.tabIndex = -1; }
         if (el) el.focus({ preventScroll: true });
       }).catch(ignore);
     }
@@ -711,10 +720,11 @@
           if (d.error === "signin") { location.assign("/account?next=" + encodeURIComponent(location.pathname + location.search)); throw new Error("signin"); }
           if (d.error) throw new Error(d.error);
           show(d);
-          if (path !== "/notifications/follow" || !repaint(fields, d)) refresh();
-          return d;
+          if (path === "/notifications/follow" && repaint(fields, d)) return d;
+          return refresh().then(function () { return d; });
         });
     }
+    function failed(e) { if (e.message !== "signin") toast("Couldn’t do that. Try again."); }
     // On the Following tab a row stays when it is unfollowed, so it can be followed again and the
     // rows under it don't move. Elsewhere on the page the list is drawn again.
     function repaint(fields, d) {
@@ -728,7 +738,7 @@
     function follow(f) { // f: {target, post, on, what}
       return post("/notifications/follow", { target: f.target, post: f.post, on: f.on }).then(function (d) {
         toast((f.on === "1" ? "Following " : "Unfollowed ") + f.what, function () {
-          post("/notifications/follow", { target: f.target, post: f.post, on: d.was === null ? "" : d.was });
+          post("/notifications/follow", { target: f.target, post: f.post, on: d.was === null ? "" : d.was }).catch(failed);
         });
       }, function (e) {
         if (e.message === "signin" && f.on === "1") remember(f); // the log-in had expired
@@ -736,6 +746,10 @@
       });
     }
 
+    // The second click of a double click would undo the first.
+    document.addEventListener("click", function (e) {
+      if (e.detail > 1 && e.target.closest && e.target.closest(".follow-form button, .read-form button")) e.preventDefault();
+    });
     document.addEventListener("submit", function (e) {
       var form = e.target;
       if (!form.matches || !form.matches(".follow-form, .read-form")) return;
@@ -746,8 +760,8 @@
       if (form.matches(".read-form")) {
         var all = !!form.elements.all;
         post("/notifications/read", all ? { all: "1" } : { id: form.elements.id.value }).then(function (d) {
-          if (all) toast("All marked as read", function () { post("/notifications/unread", { at: d.at }); });
-        }).catch(ignore).then(done);
+          if (all) toast("All marked as read", function () { post("/notifications/unread", { at: d.at }).catch(failed); });
+        }).catch(failed).then(done);
         return;
       }
       var b = form.querySelector("button");
@@ -757,7 +771,7 @@
         on: b.value,
         what: b.getAttribute("data-tip").replace(/^\w+ /, ""),
       };
-      if (signedIn) { follow(f).catch(ignore).then(done); return; }
+      if (signedIn) { follow(f).catch(failed).then(done); return; }
       done();
       var next = f.post ? "/comments/" + f.post : "/" + f.target;
       remember(f);
@@ -797,12 +811,12 @@
         var top = posted;
         while (top.parentElement.closest(".cm")) top = top.parentElement.closest(".cm");
         var id = top.id.replace("comment-", "");
-        toast("Following this conversation", function () { post("/notifications/follow", { target: target, post: id, on: "0" }); });
+        toast("Following this conversation", function () { post("/notifications/follow", { target: target, post: id, on: "0" }).catch(failed); });
       }
       // Follow, pressed before logging in.
       var f = null;
       try { f = JSON.parse(sessionStorage.getItem(PENDING)); sessionStorage.removeItem(PENDING); } catch (x) { /* none */ }
-      if (f && f.target === target && Date.now() - f.at < 15 * 60000) follow(f).catch(function () { /* the button is still there */ });
+      if (f && f.target === target && Date.now() - f.at < 15 * 60000) follow(f).catch(failed);
     });
     document.addEventListener("visibilitychange", function () { if (!document.hidden && Date.now() - asked > 60000) load(); });
     // Back to a page the browser kept as it was: what was unread then may not be now.

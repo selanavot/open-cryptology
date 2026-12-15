@@ -39,9 +39,9 @@ interface Entry {
   actor: string | null;
   data: string | null;
   latest: string;
-  n: number; // how many it stands for
-  issues: number; // of them, how many are Issues
-  unread: number; // and how many are unread
+  n: number; // how many it stands for: the unread ones, or all of them once read
+  issues: number; // of those, how many are Issues
+  unread: number;
   paper_title: string | null;
   post_title: string | null;
 }
@@ -66,8 +66,8 @@ async function entries(env: Env, userId: string, show: Exclude<Show, "following"
   const r = await env.DB.prepare(
     `SELECT g.*, ${OF("title", "g.target")} AS paper_title, (SELECT title FROM comments WHERE id = g.post AND state = 'visible') AS post_title
        FROM (SELECT n.id, n.kind, n.target, n.post, n.comment, n.actor, n.data,
-                    MAX(n.at) OVER (PARTITION BY n.grp) AS latest, COUNT(*) OVER (PARTITION BY n.grp) AS n, SUM(n.read_at IS NULL) OVER (PARTITION BY n.grp) AS unread,
-                    SUM(COALESCE(c.kind = 'issue', 0)) OVER (PARTITION BY n.grp) AS issues,
+                    MAX(n.at) OVER (PARTITION BY n.grp) AS latest, SUM(n.read_at IS NULL) OVER (PARTITION BY n.grp) AS unread,
+                    COUNT(*) OVER (PARTITION BY n.grp, n.read_at IS NULL) AS n, SUM(COALESCE(c.kind = 'issue', 0)) OVER (PARTITION BY n.grp, n.read_at IS NULL) AS issues,
                     ROW_NUMBER() OVER (PARTITION BY n.grp ORDER BY n.read_at IS NOT NULL, n.read_at IS NULL AND n.kind = 'mention' DESC, n.read_at IS NULL AND n.kind = 'reply_you' DESC, n.at DESC, n.id DESC) AS place
                FROM notifications n LEFT JOIN comments c ON c.id = n.comment WHERE n.user_id = ?1 ${WHERE[show]}) g
       WHERE g.place = 1 ORDER BY g.latest DESC, g.id DESC LIMIT ?2 OFFSET ?3`,
@@ -329,7 +329,7 @@ export async function handleNotifications(req: Request, env: Env, url: URL): Pro
   if (!isPost) {
     const id = Number(part);
     const e = await env.DB.prepare(
-      "SELECT n.kind, n.target, n.post, n.comment, n.data, (SELECT COUNT(*) FROM notifications g WHERE g.user_id = n.user_id AND g.grp = n.grp) AS n FROM notifications n WHERE n.id = ?1 AND n.user_id = ?2",
+      "SELECT n.kind, n.target, n.post, n.comment, n.data, (SELECT COALESCE(NULLIF(SUM(g.read_at IS NULL), 0), COUNT(*)) FROM notifications g WHERE g.user_id = n.user_id AND g.grp = n.grp) AS n FROM notifications n WHERE n.id = ?1 AND n.user_id = ?2",
     )
       .bind(id, u.id)
       .first<Pick<Entry, "kind" | "target" | "post" | "comment" | "data" | "n">>();

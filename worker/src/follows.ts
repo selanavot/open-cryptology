@@ -14,7 +14,7 @@ const ids = (n: number) => `(SELECT id FROM users WHERE id = ?${n} OR merged_int
 
 /** SQL for the papers and manuscripts that are an account's own (its id is `?n`): column target. */
 export const OWN_SQL = (n: number): string =>
-  `SELECT target FROM paper_authors WHERE removed_at IS NULL AND user_id IN ${ids(n)}
+  `SELECT target FROM paper_authors WHERE removed_at IS NULL AND user_id IN ${ids(n)} AND target NOT IN (SELECT id FROM manuscripts WHERE removed_at IS NOT NULL)
    UNION SELECT id FROM manuscripts WHERE removed_at IS NULL AND uploader_id IN ${ids(n)}`;
 
 export interface FollowState {
