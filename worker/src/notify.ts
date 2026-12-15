@@ -1,0 +1,256 @@
+// Writes notifications (table notifications, db/schema.sql) from what happened: the public event
+// stream (events.ts) and the authorship log (authors.ts). One reader, fanOut(), picks up where it
+// left off (meta notify_event, notify_author); index.ts runs it after every request that changed
+// something, and every hour for what the metadata harvest adds. Each row's key names what happened, so
+// runs that overlap write nothing twice. Who hears of what: docs/NOTIFICATIONS.md.
+import { mentionHandles } from "./comments";
+import type { Env } from "./db";
+import { OWN_SQL } from "./follows";
+
+export type NotificationKind = "post" | "reply" | "reply_you" | "mention" | "state" | "version" | "withdrawn" | "scan" | "author";
+
+interface Note {
+  user: string;
+  key: string;
+  grp?: string; // default: the key, so a row of its own
+  kind: NotificationKind;
+  target: string;
+  post?: number;
+  comment?: number;
+  actor?: string | null;
+  data?: Record<string, unknown>;
+  at: string;
+}
+
+const PAGE = 100; // events read at a time
+const PAGES = 20; // and how many times in one run
+
+/** Posts by one account on one paper on one day show as one notification. */
+const postGroup = (target: string, actor: string, at: string) => `p:${target}:${actor}:${at.slice(0, 10)}`;
+
+const COLS = "(user_id, key, grp, kind, target, post, comment, actor, data, at)";
+
+function insertNotes(env: Env, notes: Note[]): D1PreparedStatement {
+  const rows = notes.map((n) => [n.user, n.key, n.grp ?? n.key, n.kind, n.target, n.post ?? null, n.comment ?? null, n.actor ?? null, n.data ? JSON.stringify(n.data) : null, n.at]);
+  const cols = Array.from({ length: 10 }, (_, i) => `json_extract(value, '$[${i}]')`).join(", ");
+  return env.DB.prepare(`INSERT OR IGNORE INTO notifications ${COLS} SELECT ${cols} FROM json_each(?1)`).bind(JSON.stringify(rows));
+}
+
+const moveCursor = (env: Env, key: string, to: number) =>
+  env.DB.prepare(
+    "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE CAST(meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)",
+  ).bind(key, String(to));
+
+/** Turn everything new into notifications. */
+export async function fanOut(env: Env): Promise<void> {
+  const at = await env.DB.prepare(
+    `SELECT (SELECT value FROM meta WHERE key = 'notify_event') AS event, (SELECT value FROM meta WHERE key = 'notify_author') AS author,
+            (SELECT MAX(id) FROM events) AS last_event, (SELECT MAX(id) FROM author_log) AS last_author`,
+  ).first<{ event: string | null; author: string | null; last_event: number | null; last_author: number | null }>();
+  if (!at) return;
+  const last = { event: at.last_event ?? 0, author: at.last_author ?? 0 };
+  // No cursor: start from here rather than from the beginning.
+  let event = Number(at.event ?? last.event);
+  let author = Number(at.author ?? last.author);
+  for (let i = 0; i < PAGES && event < last.event; i++) event = await fromEvents(env, event);
+  for (let i = 0; i < PAGES && author < last.author; i++) author = await fromAuthorLog(env, author);
+}
+
+// ---------------------------------------------------------------------------------------------
+// the event stream
+
+interface EventRow {
+  id: number;
+  at: string;
+  type: string;
+  target: string | null;
+  comment: number | null;
+  data: string | null;
+}
+interface CommentRow {
+  id: number;
+  target: string;
+  state: string;
+  body: string;
+  reply_to: number | null;
+  owner: string;
+  root: number;
+  root_owner: string;
+  parent_owner: string | null;
+}
+
+/** Comments by id, each with who wrote it, its conversation's first post and whom it answers
+ *  (accounts after merges). */
+async function loadComments(env: Env, ids: number[]): Promise<Map<number, CommentRow>> {
+  if (!ids.length) return new Map();
+  const owner = (id: string) => `(SELECT COALESCE(u.merged_into, u.id) FROM comments x JOIN users u ON u.id = x.user_id WHERE x.id = ${id})`;
+  const r = await env.DB.prepare(
+    `WITH RECURSIVE up(id, root, next) AS (
+       SELECT id, id, reply_to FROM comments WHERE id IN (SELECT value FROM json_each(?1))
+       UNION ALL SELECT up.id, p.id, p.reply_to FROM up JOIN comments p ON p.id = up.next)
+     SELECT c.id, c.target, c.state, c.body, c.reply_to, up.root, ${owner("c.id")} AS owner, ${owner("up.root")} AS root_owner, ${owner("c.reply_to")} AS parent_owner
+       FROM up JOIN comments c ON c.id = up.id WHERE up.next IS NULL`,
+  )
+    .bind(JSON.stringify(ids))
+    .all<CommentRow>();
+  return new Map(r.results.map((c) => [c.id, c]));
+}
+
+/** Who follows `targets`, and whose they are. */
+async function loadFollowers(env: Env, targets: string[]) {
+  const list = JSON.stringify(targets);
+  const [rows, own] = await env.DB.batch([
+    env.DB.prepare("SELECT user_id, target, post, state FROM follows WHERE target IN (SELECT value FROM json_each(?1))").bind(list),
+    env.DB.prepare(
+      `SELECT a.target, COALESCE(u.merged_into, u.id) AS user_id FROM paper_authors a JOIN users u ON u.id = a.user_id
+        WHERE a.removed_at IS NULL AND a.target IN (SELECT value FROM json_each(?1))
+       UNION SELECT m.id, COALESCE(u.merged_into, u.id) FROM manuscripts m JOIN users u ON u.id = m.uploader_id
+        WHERE m.removed_at IS NULL AND m.id IN (SELECT value FROM json_each(?1))`,
+    ).bind(list),
+  ]);
+  const choice = new Map<string, boolean>(); // "user target post" -> follows?
+  const people = new Map<string, Set<string>>(); // target -> everyone with a row there, and its authors
+  const authors = new Set<string>(); // "user target"
+  const add = (target: string, user: string) => people.set(target, (people.get(target) ?? new Set()).add(user));
+  for (const r of rows.results as { user_id: string; target: string; post: number; state: number }[]) {
+    choice.set(`${r.user_id} ${r.target} ${r.post}`, !!r.state);
+    add(r.target, r.user_id);
+  }
+  for (const r of own.results as { user_id: string; target: string }[]) {
+    authors.add(`${r.user_id} ${r.target}`);
+    add(r.target, r.user_id);
+  }
+  return {
+    people: (target: string) => [...(people.get(target) ?? [])],
+    isAuthor: (user: string, target: string) => authors.has(`${user} ${target}`),
+    /** The person's own choice for a paper (post 0) or conversation, if they made one. */
+    choice: (user: string, target: string, post: number) => choice.get(`${user} ${target} ${post}`),
+  };
+}
+
+/** One page of events after `cursor`; returns the new cursor. */
+async function fromEvents(env: Env, cursor: number): Promise<number> {
+  const events = (await env.DB.prepare("SELECT id, at, type, target, comment, data FROM events WHERE id > ?1 ORDER BY id LIMIT ?2").bind(cursor, PAGE).all<EventRow>()).results;
+  if (!events.length) return Infinity;
+  const data = new Map(events.map((e) => [e.id, (e.data ? JSON.parse(e.data) : {}) as Record<string, unknown>]));
+  // The comment an event is about; for an Issue's new state, the line it left in the conversation.
+  const about = (e: EventRow) => (e.type === "comment.new" ? e.comment : e.type === "issue.state" ? Number(data.get(e.id)!.reply) : null);
+  const comments = await loadComments(env, events.flatMap((e) => about(e) ?? []));
+  const f = await loadFollowers(env, [...new Set(events.flatMap((e) => e.target ?? []))]);
+  const versions = events.filter((e) => e.type === "paper.version").map((e) => e.target!);
+  const first = new Map(
+    versions.length
+      ? (
+          await env.DB.prepare("SELECT paper_id, MIN(stamp) AS stamp FROM versions WHERE paper_id IN (SELECT value FROM json_each(?1)) GROUP BY paper_id")
+            .bind(JSON.stringify(versions))
+            .all<{ paper_id: string; stamp: string }>()
+        ).results.map((v) => [v.paper_id, v.stamp])
+      : [],
+  );
+
+  const notes: Note[] = [];
+  const gone: number[] = []; // comments no longer shown
+  const removed: string[] = []; // manuscripts no longer there
+  for (const e of events) {
+    const target = e.target;
+    if (!target) continue;
+    const d = data.get(e.id)!;
+    if (e.type === "comment.deleted" && e.comment) gone.push(e.comment);
+    else if (e.type === "manuscript.removed") removed.push(target);
+    else if (e.type === "comment.new" || e.type === "issue.state") {
+      const c = comments.get(about(e)!);
+      if (!c || c.state !== "visible") continue;
+      const state = e.type === "issue.state";
+      const mentioned = new Set(state ? [] : mentionHandles(c.body));
+      const base = { key: `c:${c.id}`, target, post: c.root, comment: c.id, actor: c.owner, at: e.at };
+      for (const user of new Set([...f.people(target), ...mentioned, ...(c.parent_owner ? [c.parent_owner] : [])])) {
+        const here = f.choice(user, target, c.root);
+        const follows = here ?? f.choice(user, target, 0) ?? f.isAuthor(user, target);
+        const answered = user === c.parent_owner && here !== false;
+        if (mentioned.has(user)) notes.push({ ...base, user, kind: "mention" });
+        else if (!follows && !answered) continue;
+        else if (state) notes.push({ ...base, user, kind: "state", data: { state: d.state, yours: user === c.root_owner } });
+        else if (c.reply_to === null) notes.push({ ...base, user, kind: "post", grp: postGroup(target, c.owner, e.at) });
+        else notes.push({ ...base, user, kind: answered ? "reply_you" : "reply" });
+      }
+    } else if (e.type === "paper.version" || e.type === "manuscript.version" || e.type === "paper.withdrawn") {
+      // News to readers, not to the authors, whose doing it is.
+      const kind = e.type === "paper.withdrawn" ? "withdrawn" : "version";
+      for (const user of f.people(target))
+        if (f.choice(user, target, 0) && !f.isAuthor(user, target))
+          notes.push({ user, key: `e:${e.id}`, kind, target, at: e.at, ...(kind === "version" ? { data: { first: first.get(target) === d.version } } : {}) });
+    }
+  }
+
+  const to = events[events.length - 1].id;
+  await env.DB.batch([
+    ...(notes.length ? [insertNotes(env, await toPeople(env, notes))] : []),
+    ...(gone.length ? [env.DB.prepare("DELETE FROM notifications WHERE comment IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(gone))] : []),
+    ...(removed.length ? ["notifications", "follows"].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE target IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(removed))) : []),
+    moveCursor(env, "notify_event", to),
+  ]);
+  return to;
+}
+
+/** The notes that go to a person with a live account (after merges), none about their own doing. */
+async function toPeople(env: Env, notes: Note[]): Promise<Note[]> {
+  const r = await env.DB.prepare(
+    `SELECT u.id AS asked, e.id FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
+      WHERE e.deleted_at IS NULL AND e.bot_bio IS NULL AND u.id IN (SELECT value FROM json_each(?1))`,
+  )
+    .bind(JSON.stringify([...new Set(notes.map((n) => n.user))]))
+    .all<{ asked: string; id: string }>();
+  const live = new Map(r.results.map((x) => [x.asked, x.id]));
+  return notes.flatMap((n) => {
+    const user = live.get(n.user);
+    return user && user !== n.actor ? [{ ...n, user }] : [];
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// the authorship log
+
+/** One page of the log after `cursor`: a new author finds what is already posted on the paper, and
+ *  hears of a maintainer's decision, or of being named on a manuscript. Returns the new cursor. */
+async function fromAuthorLog(env: Env, cursor: number): Promise<number> {
+  const rows = (
+    await env.DB.prepare(
+      `SELECT l.id, l.at, l.target, l.event, l.via, COALESCE(u.merged_into, u.id) AS user,
+              (SELECT COALESCE(o.merged_into, o.id) FROM manuscripts m JOIN users o ON o.id = m.uploader_id WHERE m.id = l.target) AS uploader
+         FROM author_log l JOIN users u ON u.id = l.user_id WHERE l.id > ?1 ORDER BY l.id LIMIT ?2`,
+    )
+      .bind(cursor, PAGE)
+      .all<{ id: number; at: string; target: string; event: string; via: string | null; user: string; uploader: string | null }>()
+  ).results;
+  if (!rows.length) return Infinity;
+  const notes: Note[] = [];
+  const posts: D1PreparedStatement[] = [];
+  for (const l of rows) {
+    const linked = l.event === "linked" || l.event === "approved";
+    if (l.event === "approved" || l.event === "declined" || (l.event === "linked" && l.via === "manuscript-orcid" && l.user !== l.uploader))
+      notes.push({ user: l.user, key: `a:${l.id}`, kind: "author", target: l.target, at: l.at, data: { linked } });
+    if (linked)
+      posts.push(
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO notifications ${COLS}
+           SELECT ?1, 'c:' || c.id, 'p:' || c.target || ':' || o.id || ':' || substr(c.created_at, 1, 10), 'post', c.target, c.id, c.id, o.id, NULL, c.created_at
+             FROM comments c JOIN users u ON u.id = c.user_id JOIN users o ON o.id = COALESCE(u.merged_into, u.id)
+            WHERE c.target = ?2 AND c.reply_to IS NULL AND c.state = 'visible' AND o.id != ?1 AND c.target IN (${OWN_SQL(1)})
+              AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.user_id = ?1 AND f.target = c.target AND f.state = 0 AND f.post IN (0, c.id))`,
+        ).bind(l.user, l.target),
+      );
+  }
+  const to = rows[rows.length - 1].id;
+  await env.DB.batch([...(notes.length ? [insertNotes(env, await toPeople(env, notes))] : []), ...posts, moveCursor(env, "notify_author", to)]);
+  return to;
+}
+
+/** For scans.ts, after a bot reports on its run: tell whoever asked for it that it ended. Once per request. */
+export const scanEnded = (env: Env, botId: string, target: string, version: string): D1PreparedStatement =>
+  env.DB.prepare(
+    `INSERT OR IGNORE INTO notifications ${COLS}
+     SELECT u.id, 's:' || s.id || ':' || s.requested_at || ':' || s.state, 's:' || s.id || ':' || s.requested_at || ':' || s.state, 'scan', s.target, NULL, NULL, s.bot_id,
+            json_object('state', s.state), s.updated_at
+       FROM scans s JOIN users u ON u.id = s.requested_by AND u.deleted_at IS NULL
+      WHERE s.bot_id = ?1 AND s.target = ?2 AND s.version = ?3 AND s.state IN ('done', 'failed')`,
+  ).bind(botId, target, version);

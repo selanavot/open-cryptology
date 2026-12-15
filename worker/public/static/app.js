@@ -615,6 +615,174 @@
     });
   }
 
+  // A toast: what just happened, and Undo if there is something to undo.
+  var toastEl = null, toastTimer = 0;
+  function toast(text, undo) {
+    if (!toastEl) {
+      toastEl = document.createElement("div");
+      toastEl.className = "toast";
+      toastEl.setAttribute("role", "status");
+      document.body.appendChild(toastEl);
+    }
+    clearTimeout(toastTimer);
+    toastEl.hidden = true;
+    toastEl.textContent = "";
+    toastEl.appendChild(document.createElement("span")).textContent = text;
+    if (undo) {
+      var b = toastEl.appendChild(document.createElement("button"));
+      b.type = "button";
+      b.textContent = "Undo";
+      b.addEventListener("click", function () { toastEl.hidden = true; undo(); });
+    }
+    void toastEl.offsetWidth; // so the animation runs again
+    toastEl.hidden = false;
+    toastTimer = setTimeout(function () { toastEl.hidden = true; }, 5000);
+  }
+
+  // The bell, the Follow buttons and /notifications (notifications.ts). Pages are cached for everyone,
+  // so the server renders every Follow as not followed; this shows the person's own state, and does
+  // the forms' POSTs in place. Signed out, Follow opens the log-in pop-up and is done on the way back.
+  function setupNotifications() {
+    var bell = document.querySelector(".nav-bell");
+    if (!bell || !window.fetch || !window.URLSearchParams) return;
+    var sec = document.getElementById("comments");
+    var target = sec && sec.getAttribute("data-target");
+    var PENDING = "oc_follow";
+    var signedIn = !!loginInfo();
+
+    function setButton(form, on) {
+      var b = form.querySelector("button"), s = b.querySelector("span");
+      b.value = on ? "0" : "1";
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.setAttribute("data-tip", b.getAttribute("data-tip").replace(/^\w+/, on ? "Unfollow" : "Follow"));
+      if (s) s.textContent = on ? "Following" : "Follow";
+    }
+    function show(d) {
+      bell.querySelector(".bell-count").textContent = d.unread ? (d.unread > 99 ? "99+" : d.unread) : "";
+      if (!target || !d.posts) return;
+      document.querySelectorAll("form.follow-form").forEach(function (f) {
+        var post = f.elements.post && f.elements.post.value;
+        setButton(f, post && post in d.posts ? d.posts[post] : d.following);
+      });
+    }
+    function times(root) {
+      root.querySelectorAll(".nt time").forEach(function (t) {
+        var rel = timeAgo(t.getAttribute("datetime"));
+        if (!rel) return;
+        t.title = new Date(t.getAttribute("datetime")).toLocaleString();
+        t.textContent = rel;
+      });
+    }
+    function tex(root) {
+      if (/\$|\\\(|\\\[/.test(root.textContent)) withTex(function () { root.querySelectorAll(".tex").forEach(texIn); });
+    }
+    function loadPanel() {
+      var p = bell.querySelector(".nt-panel");
+      return fetch("/notifications/panel", { credentials: "same-origin" }).then(function (r) {
+        if (!r.ok) return location.assign("/notifications");
+        return r.text().then(function (t) { p.innerHTML = t; times(p); tex(p); });
+      });
+    }
+    // The list as it is now, after something on it changed.
+    function refresh() {
+      var list = document.getElementById("notifications");
+      if (bell.open) loadPanel();
+      if (!list) return;
+      fetch(location.href, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (t) {
+        var next = new DOMParser().parseFromString(t, "text/html").getElementById("notifications");
+        if (!next) return;
+        list.replaceWith(next);
+        times(next);
+        tex(next);
+      });
+    }
+    function post(path, fields) {
+      return fetch(path, { method: "POST", credentials: "same-origin", headers: { accept: "application/json" }, body: new URLSearchParams(fields) })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d.error === "signin") { location.assign("/account?next=" + encodeURIComponent(location.pathname + location.search)); throw new Error("signin"); }
+          if (d.error) throw new Error(d.error);
+          show(d);
+          refresh();
+          return d;
+        });
+    }
+    function follow(f) { // f: {target, post, on, what}
+      return post("/notifications/follow", { target: f.target, post: f.post, on: f.on }).then(function (d) {
+        toast((f.on === "1" ? "Following " : "Unfollowed ") + f.what, function () {
+          post("/notifications/follow", { target: f.target, post: f.post, on: d.was === null ? "" : d.was });
+        });
+      });
+    }
+
+    document.addEventListener("submit", function (e) {
+      var form = e.target;
+      if (!form.matches || !form.matches(".follow-form, .read-form")) return;
+      e.preventDefault();
+      var nothing = function () { /* leave it as it was */ };
+      if (form.matches(".read-form")) {
+        var all = !!form.elements.all;
+        post("/notifications/read", all ? { all: "1" } : { id: form.elements.id.value }).then(function (d) {
+          if (all) toast("All marked as read", function () { post("/notifications/unread", { at: d.at }); });
+        }).catch(nothing);
+        return;
+      }
+      var b = form.querySelector("button");
+      var f = {
+        target: form.elements.target.value,
+        post: form.elements.post ? form.elements.post.value : "",
+        on: b.value,
+        what: b.getAttribute("data-tip").replace(/^\w+ /, ""),
+      };
+      if (signedIn) { follow(f).catch(nothing); return; }
+      var next = f.post ? "/comments/" + f.post : "/" + f.target;
+      try { f.at = Date.now(); sessionStorage.setItem(PENDING, JSON.stringify(f)); } catch (x) { /* they follow it themselves, once back */ }
+      if (!(window.ocLogin && window.ocLogin("Log in or create an account to follow " + f.what, next))) location.assign("/account?next=" + encodeURIComponent(next));
+    });
+    var dlg = document.getElementById("login-dialog");
+    if (dlg) dlg.addEventListener("close", function () { try { sessionStorage.removeItem(PENDING); } catch (x) { /* none */ } });
+
+    if (!signedIn) return;
+    bell.hidden = false;
+    bell.addEventListener("toggle", function () { if (bell.open) loadPanel(); });
+    document.addEventListener("click", function (e) { if (bell.open && !bell.contains(e.target)) bell.open = false; });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !bell.open) return;
+      bell.open = false;
+      bell.querySelector("summary").focus();
+    });
+    var list = document.getElementById("notifications");
+    if (list) times(list);
+
+    var asked = 0;
+    function load() {
+      asked = Date.now();
+      return fetch("/notifications/state" + (target ? "?on=" + encodeURIComponent(target) : ""), { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) { if (d) show(d); }, function () { /* no count */ });
+    }
+    // Posting a comment followed its conversation (?followed=1, comments.ts).
+    var here = new URL(location.href);
+    var posted = here.searchParams.has("followed") && /^#comment-\d+$/.test(location.hash) && document.getElementById(location.hash.slice(1));
+    if (here.searchParams.has("followed") && window.history.replaceState) {
+      here.searchParams.delete("followed");
+      history.replaceState(null, "", here.pathname + here.search + here.hash);
+    }
+    load().then(function () {
+      if (posted) {
+        var top = posted;
+        while (top.parentElement.closest(".cm")) top = top.parentElement.closest(".cm");
+        var id = top.id.replace("comment-", "");
+        toast("Following this conversation", function () { post("/notifications/follow", { target: target, post: id, on: "0" }); });
+      }
+      // Follow, pressed before logging in.
+      var f = null;
+      try { f = JSON.parse(sessionStorage.getItem(PENDING)); sessionStorage.removeItem(PENDING); } catch (x) { /* none */ }
+      if (f && f.target === target && Date.now() - f.at < 15 * 60000) follow(f).catch(function () { /* the button is still there */ });
+    });
+    document.addEventListener("visibilitychange", function () { if (!document.hidden && Date.now() - asked > 60000) load(); });
+  }
+
   function setupComments() {
     var sec = document.getElementById("comments");
     if (!sec) return;
@@ -1118,6 +1286,7 @@
     }, function () { /* no menus */ });
   }
 
+  setupNotifications();
   setupComments();
   setupScans();
   renderTex();

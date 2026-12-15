@@ -34,8 +34,8 @@ export function shortAuthors(authors: string[]): string {
 
 /** A list row: title (and a line under it) on the left, small grey details on the right.
  *  `hidden` rows wait for a "Show more" (app.js); `corner` goes under the details (a comment count). */
-export function row(main: Val, sub: Val, meta: Val, o: { hidden?: boolean; corner?: Val } = {}): Html {
-  return html`<li${o.hidden ? html` hidden` : ""}><div class="row-main">${main}${sub ? html`<div class="row-sub">${sub}</div>` : ""}</div><div class="row-meta">${meta}</div>${o.corner ?? ""}</li>\n`;
+export function row(main: Val, sub: Val, meta: Val, o: { hidden?: boolean; corner?: Val; cls?: string } = {}): Html {
+  return html`<li${o.cls ? html` class="${o.cls}"` : ""}${o.hidden ? html` hidden` : ""}><div class="row-main">${main}${sub ? html`<div class="row-sub">${sub}</div>` : ""}</div><div class="row-meta">${meta}</div>${o.corner ?? ""}</li>\n`;
 }
 
 const BUBBLE = raw(

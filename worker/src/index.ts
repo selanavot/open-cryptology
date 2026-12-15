@@ -33,6 +33,8 @@ import { syncVectors } from "./dense";
 import { emailUnvouchedLinks, handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
 import { settleHeld } from "./early";
+import { handleNotifications, isNotificationsPath } from "./notifications";
+import { fanOut } from "./notify";
 
 // /YYYY/NNNN, optional trailing slash, .pdf, .md (the PDF's text; /text is the same as a web page),
 // /upload, or /versions/<stamp>.pdf (one stored version, stamp = capture time YYYYMMDDThhmmssZ).
@@ -187,6 +189,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   }
   if (isCommentsPath(path)) return handleComments(req, env, url);
   if (isScansPath(path)) return handleScans(req, env, url);
+  if (isNotificationsPath(path)) return handleNotifications(req, env, url);
   if (isPeoplePath(path)) return handlePeople(req, env, url);
   if (isAgentApiPath(path, req)) return handleAgentApi(req, env, url);
   if (isFeedbackPath(path)) return handleFeedback(req, env, url);
@@ -261,6 +264,9 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   return notFound(env);
 }
 
+const notifyPeople = (env: Env): Promise<void> =>
+  fanOut(env).catch((e) => console.error("notifications failed", e instanceof Error ? e.stack : String(e)));
+
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const u = new URL(req.url);
@@ -300,6 +306,8 @@ export default {
       const ms = Date.now() - t0;
       const line = logRequest(env, req, u, res.status, ms, res);
       ctx.waitUntil(recordPaperRead(env, line).catch((e) => console.error("paper read", e instanceof Error ? e.message : String(e))));
+      // Something may have changed: tell the people who follow it (notify.ts).
+      if (req.method !== "GET" && req.method !== "HEAD" && res.status < 400) ctx.waitUntil(notifyPeople(env));
       if (req.method === "HEAD" && res.body) return withBaseHeaders(new Response(null, res), https, ms);
       return withBaseHeaders(res, https, ms);
     } catch (e) {
@@ -339,6 +347,8 @@ export default {
             (e) => console.error("author links email failed", e instanceof Error ? e.message : String(e)),
           ),
         );
+      // What the metadata harvest added to the event stream (notify.ts).
+      ctx.waitUntil(notifyPeople(env));
       // New and changed papers into the search vectors (dense.ts).
       ctx.waitUntil(
         syncVectors(env).then(

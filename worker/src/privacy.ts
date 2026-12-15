@@ -55,7 +55,8 @@ export function privacyPage(env: Env): Response {
   Deleting a comment erases its text and earlier versions; maintainers can hide one instead, keeping the text.
   A report keeps who sent it and a copy of what was reported. Votes on comments are kept with your account so you can change them; pages
   show only the totals, never who voted, and your votes are deleted with your account.
-  If you ask a bot to scan a paper, we keep that you asked; nobody else sees it, the bot included.</p>
+  If you ask a bot to scan a paper, we keep that you asked; nobody else sees it, the bot included.
+  What you follow and your notifications are private too, and are deleted with your account.</p>
 
   <h2>Cookies</h2>
   <p>Only when you sign in: a session cookie that keeps you signed in, a cookie with your display name
@@ -74,7 +75,7 @@ export function privacyPage(env: Env): Response {
   and sessions right away. What you posted stays, credited to “deleted user”.</p>
 
   <p>Questions: use the <a href="/contact">contact form</a>.</p>
-  <p class="text-muted small">Last updated 14 November 2026.</p>
+  <p class="text-muted small">Last updated 15 December 2026.</p>
 </article>`,
   });
 }

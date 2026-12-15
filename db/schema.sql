@@ -628,3 +628,45 @@ CREATE TABLE IF NOT EXISTS scan_bots (
   bot_id        TEXT PRIMARY KEY,            -- users.id
   listening_at  TEXT NOT NULL
 );
+
+-- notifications (2026-12): worker/src/follows.ts and notify.ts, docs/NOTIFICATIONS.md. Run on an
+-- existing database with:
+--   sed -n '/^-- notifications (2026-12)/,$p' db/schema.sql
+-- (every statement is idempotent).
+-- What a person follows: a paper or manuscript (post = 0), or one conversation on it (post = its
+-- top-level comment). state 1 = follows, 0 = chose not to; a conversation without a row goes with
+-- its paper, and people follow the papers they are authors of without a row. Never shown to others.
+CREATE TABLE IF NOT EXISTS follows (
+  user_id  TEXT NOT NULL,                    -- users.id
+  target   TEXT NOT NULL,                    -- '2024/123' (ePrint) or '2026-11-15/3' (manuscript)
+  post     INTEGER NOT NULL DEFAULT 0,       -- comments.id of the conversation's first post; 0 = all of it
+  state    INTEGER NOT NULL,
+  at       TEXT NOT NULL,
+  PRIMARY KEY (user_id, target, post)
+);
+CREATE INDEX IF NOT EXISTS follows_target ON follows(target, post);
+-- One row per person per thing that happened. key names what happened, so writing it twice does
+-- nothing; rows with the same grp show as one ("posted 3 comments"). Pointers only: the text is
+-- read when shown. Deleted with the comment, the manuscript or the account.
+CREATE TABLE IF NOT EXISTS notifications (
+  id       INTEGER PRIMARY KEY,
+  user_id  TEXT NOT NULL,                    -- whose notification: users.id
+  key      TEXT NOT NULL,                    -- 'c:<comment>' | 'e:<event>' | 'a:<author_log>' | 's:<scan>:...'
+  grp      TEXT NOT NULL,
+  kind     TEXT NOT NULL,                    -- post | reply | reply_you | mention | state | version | withdrawn | scan | author
+  target   TEXT NOT NULL,
+  post     INTEGER,                          -- the conversation's first post
+  comment  INTEGER,                          -- the comment it is about
+  actor    TEXT,                             -- users.id of who did it; NULL = the site, or not known
+  data     TEXT,                             -- JSON: what else the line says (an Issue's new state, ...)
+  at       TEXT NOT NULL,
+  read_at  TEXT,
+  UNIQUE (user_id, key)
+);
+CREATE INDEX IF NOT EXISTS notifications_at ON notifications(user_id, at);
+CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(user_id, grp) WHERE read_at IS NULL;
+CREATE INDEX IF NOT EXISTS notifications_comment ON notifications(comment) WHERE comment IS NOT NULL;
+-- How far notify.ts has read the event stream (from now on) and the authorship log (from its start,
+-- so people who are already authors find what is on their papers).
+INSERT OR IGNORE INTO meta (key, value) SELECT 'notify_event', CAST(COALESCE(MAX(id), 0) AS TEXT) FROM events;
+INSERT OR IGNORE INTO meta (key, value) VALUES ('notify_author', '0');

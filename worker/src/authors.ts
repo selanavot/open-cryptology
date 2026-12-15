@@ -37,6 +37,7 @@ import { pageTitle, pager, pills, reviewNav, row, rows } from "./ui";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
 import { providerHref } from "./login";
+import { fanOut } from "./notify";
 import { isMiss, matchingPositions, matchWork, parsePerson, parseWorks, recordName, recordNames, titleKeywords, eprintIdOf, vouched, workEvidence, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
 
 export type Via = "orcid-work" | "orcid-name" | "manuscript-orcid" | "maintainer";
@@ -575,6 +576,7 @@ export async function afterOrcidSignIn(env: Env, userId: string, orcid: string, 
   const work = (async () => {
     await syncManuscriptsFor(env, userId, orcid);
     await syncOrcid(env, userId, orcid);
+    await fanOut(env); // what is already posted on the papers just linked
   })().catch((e) => console.error("authorship sync failed", e instanceof Error ? e.stack : String(e)));
   // In the background when we can (sign-in doesn't wait); otherwise wait a few seconds at most.
   if (ctx) ctx.waitUntil(work);

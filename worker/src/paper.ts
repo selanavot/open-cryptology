@@ -8,6 +8,7 @@ import { aheadOfHarvest, canonicalId, confirmCurrent, eprintSize, getPaper, getS
 import { coverageChanged } from "./years";
 import { versionJson, versionsList } from "./versions";
 import { html, safeUrl, type Html } from "./html";
+import { followButton } from "./follows";
 import { categoryBadge, citeControl, hasTex, icons, messagePage, page } from "./layout";
 import { bibtex, licenseInfo, originalUrl, versionsUrl, type LicenseInfo } from "./license";
 import { day, json } from "./pages";
@@ -70,6 +71,7 @@ export async function paperPage(
   <div id="metadata" class="paper-meta">
     <div class="meta-top">
       ${pdfHref && html`<a class="btn btn-pdf" href="${pdfHref}">${icons.pdf}PDF</a>`}
+      ${followButton(id, 0, { style: "link" })}
       ${citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>`)}
     </div>
     ${outdated && html`<p class="meta-note"><a href="#upload">PDF may be outdated</a></p>`}
