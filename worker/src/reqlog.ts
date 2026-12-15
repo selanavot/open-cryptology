@@ -9,7 +9,7 @@
  * scripts/traffic.mjs can answer "who, from where, reading what" over longer spans.
  *
  * Values of query parameters that are credentials (sign-in codes and the like) are replaced
- * with "REDACTED" in this line. Workers Logs itself also attaches the full request URL, query
+ * with "REDACTED" in this line, in the request's own query and in its referer. Workers Logs itself also attaches the full request URL, query
  * string included and unredacted ($workers.event.request.url / .search), to every log event, so
  * this redaction does not keep a secret out of the logs: never put one in a URL. Send it in a
  * POST body, a header or a cookie.
@@ -28,13 +28,27 @@ export function loggedQuery(u: URL): string {
   return out.toString().slice(0, 1000);
 }
 
+/** The referer, with credential values in its query redacted (a page reached from a sign-in
+ *  callback sends that callback's code and state along). Not a URL: kept as sent. */
+export function loggedReferer(referer: string): string {
+  let u: URL;
+  try {
+    u = new URL(referer);
+  } catch {
+    return referer;
+  }
+  if (![...u.searchParams.keys()].some((k) => SECRET_PARAMS.test(k))) return referer;
+  const q = loggedQuery(u);
+  return `${u.origin}${u.pathname}${q ? `?${q}` : ""}${u.hash}`;
+}
+
 function header(req: Request, name: string, max = MAX): string {
   return (req.headers.get(name) ?? "").slice(0, max);
 }
 
 /** The fields of the log line. `res` is absent when the Worker threw before answering. */
 export function requestLine(req: Request, u: URL, status: number, ms: number, res?: Response): Record<string, unknown> {
-  const referer = header(req, "referer", 500);
+  const referer = loggedReferer(header(req, "referer", 500));
   let ref = "";
   try {
     ref = new URL(referer).hostname;
