@@ -20,26 +20,30 @@ deciding who receives confidential information, or vouching for someone outside 
 checks below make impersonation hard and visible, not impossible: an ORCID record can be made by
 anyone, a publisher can carry a wrong iD, two researchers can share a name, and a maintainer can be
 fooled. Mistakes are fixed after the fact (Report, removal), and every step is logged so they can be.
+So we don't review ORCID claims before they link: a name match is enough, and the maintainer hears
+about the ones nobody else backs.
 
 ## How an account becomes an author
 
-1. **ORCID** (`via = 'orcid-work'`). The account signed in with ORCID, the record lists the paper
-   (by ePrint URL or title), the record's name matches one of the paper's authors in ePrint's
-   metadata, and someone **vouches that the record is its owner's**:
-   - a publisher or university put at least one of our papers on it under a matching name (the work's
-     source is Crossref, DataCite or an institution's repository), or
-   - a maintainer verified the record, on the person's request at `/authors/verify`.
+1. **ORCID** (`via = 'orcid-work'` or `'orcid-name'`). The account signed in with ORCID, and the
+   record's name matches one of the paper's authors in ePrint's metadata. Papers the record lists
+   (by ePrint URL or title) link on their own at sign-in and whenever the record is re-read
+   (`orcid-work`); any other paper links when the person claims it, on its claim page or at
+   `/authors/find` (`orcid-name`).
 
-   Once a record is vouched for, all its matching papers link, including those the person added by
-   hand. Works the person added themselves, or picked through a search tool (Scopus, Crossref
-   Metadata Search, Web of Science, The Lens…, listed in `authormatch.ts`), are their own claim and
-   never vouch. Read at ORCID sign-in, when the person checks, and when a maintainer verifies.
+   Anyone can make an ORCID record with any name, so these are checked afterwards. A record is
+   **vouched for** if a publisher or university put at least one of our papers on it under a matching
+   name (the work's source is Crossref, DataCite or an institution's repository). Works the person
+   added themselves, or picked through a search tool (Scopus, Crossref Metadata Search, Web of
+   Science, The Lens…, listed in `authormatch.ts`), are their own claim and never vouch. Links on a
+   record nobody vouches for are emailed to the maintainer, with where to remove each
+   (`emailUnvouchedLinks`, every hour, when there are new ones).
 2. **Manuscript iDs** (`via = 'manuscript-orcid'`). The uploader of an original manuscript gave an
    author's ORCID iD; whoever signs in with that iD is linked to that author, as on ePrint, if the
    iD's ORCID record goes by that author's name (so an uploader can't put their own iD on someone
    else's name).
-3. **A maintainer** (`via = 'maintainer'`) approved a request for one paper, for papers that can't
-   go on an ORCID record.
+3. **A maintainer** (`via = 'maintainer'`) approved a request for one paper: from someone without
+   ORCID, whose ORCID name doesn't match, or who claims an author someone else is linked as.
 
 Nothing comes from PDFs: anyone can upload one. Names come only from ePrint's metadata.
 
@@ -50,10 +54,11 @@ is undone only by their own check).
 ## Maintainers
 
 `/review/authors` lists open requests with everything needed to check them: the account, every
-sign-in with its name and **full email**, the person's note, the record's papers that would link,
-and anyone already linked as that author. Maintainers verify or decline records, approve or decline
-paper requests, remove links, and unverify records (links already made stay; remove them
-separately). A new request emails the maintainer, at most every 15 minutes.
+sign-in with its name and **full email**, the person's note, and anyone already linked as that
+author. Maintainers approve or decline requests, and look up a paper to remove a link. A removed
+link stays removed, but the person can still claim other papers under that name: suspend the account
+(`/review/users/<id>`) to stop an impostor. A new request emails the maintainer, at most every 15
+minutes.
 
 ## The log
 

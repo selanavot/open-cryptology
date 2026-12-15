@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { testWorker, type TestWorker, type Who } from "./harness";
 import { makePdf } from "./makepdf";
 import { eprintIdOf, matchingPositions, nameMatches, normTitle, sameTitle, type OrcidWork } from "../src/authormatch";
+import { emailUnvouchedLinks } from "../src/authors";
 
 const ADA = "0000-0002-1825-0097"; // ORCID's documented example iD
 const BOB = "0000-0001-5109-3700";
@@ -260,26 +261,25 @@ test("signed out, I'm an author sends you to log in and back", async () => {
   assert.equal((await t.get("/2025/0542/authors/claim")).headers.get("location"), "/2025/542/authors/claim");
 });
 
-test("checking ORCID from the claim page: not listed, wrong name, then listed", async () => {
+test("claiming a paper with ORCID: the name has to match an author; the paper needn't be on the record", async () => {
   const t = await setup();
-  records.set(ADA, { given: "Ada", family: "Lovelace", works: [] });
-  const ada = await orcidSignIn(t, ADA);
-  let r = await claim(t, "2025/542", { action: "check" }, ada);
-  assert.equal(notice(r), "no-match");
-  assert.match(await t.text(r.headers.get("location")!, ada), /on your ORCID record\. Add it/);
-
   records.set(ADA, { given: "Augusta", family: "King", works: [{ title: "Faster Lattice Folding", self: true }] });
-  r = await claim(t, "2025/542", { action: "check" }, ada);
-  assert.equal(notice(r), "name");
+  const ada = await orcidSignIn(t, ADA);
+  assert.match(await t.text("/2025/542/authors/claim", ada), /<button[^>]*>Claim this paper<\/button>/);
+  let r = await claim(t, "2025/542", { action: "add" }, ada);
+  assert.equal(notice(r), "no-match");
+  assert.match(await t.text(r.headers.get("location")!, ada), /name on your ORCID record doesn(&#39;|')t match/);
+  assert.equal(links(t).length, 0);
 
-  // Added by hand, on a record a publisher vouches for (it put 2024/100 there): it links.
-  records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding", self: true }, { title: "x", url: "https://eprint.iacr.org/2024/100" }] });
-  r = await claim(t, "2025/542", { action: "check" }, ada);
+  records.set(ADA, { given: "Ada", family: "Lovelace", works: [] });
+  orcidDown = true;
+  assert.equal(notice(await claim(t, "2025/542", { action: "add" }, ada)), "orcid");
+  orcidDown = false;
+  r = await claim(t, "2025/542", { action: "add" }, ada);
   assert.equal(notice(r), "linked");
-  assert.deepEqual(
-    events(t, "2025/542").map((e) => e.event),
-    ["check_no_match", "check_no_match", "linked", "checked"],
-  );
+  assert.deepEqual(links(t).map((l) => [l.target, l.position, l.via]), [["2025/542", 0, "orcid-name"]]);
+  assert.equal(t.d1.rows("SELECT * FROM author_requests").length, 0);
+  assertLogged(t);
   const page = await t.text("/2025/542/authors/claim", ada);
   assert.match(page, /<h1 class="settings-title">You(&#39;|')re an author of this paper<\/h1>/);
   assert.match(page, /<a class="profile-paper" href="\/2025\/542">/);
@@ -291,11 +291,19 @@ test("an account without ORCID is pointed at connecting it", async () => {
   const page = await t.text("/2025/542/authors/claim", me);
   assert.match(page, /<h1 class="settings-title">Claim this paper<\/h1>/);
   assert.doesNotMatch(page, /Authors on the site/);
-  assert.match(page, /Connect ORCID/);
+  // Connecting comes back here, to claim it.
+  assert.match(page, /href="\/auth\/dev-orcid\?link=1&amp;[^"]*next=%2F2025%2F542%2Fauthors%2Fclaim"[^>]*>Connect ORCID/);
   assert.match(page, /Ask the maintainers/);
+  assert.equal(notice(await claim(t, "2025/542", { action: "add" }, me)), "");
+  assert.equal(links(t).length, 0);
+  records.set(ADA, { given: "Ada", family: "Lovelace", works: [] });
+  const href = page.match(/href="(\/auth\/dev-orcid[^"]*)"/)![1].replace(/&amp;/g, "&");
+  const back = await t.fetch(href, { who: me, headers: { "sec-fetch-site": "same-origin" } });
+  assert.equal(back.headers.get("location"), "/2025/542/authors/claim");
+  assert.equal(notice(await claim(t, "2025/542", { action: "add" }, me)), "linked");
 });
 
-test("removing yourself sticks until you check again; a maintainer's removal sticks", async () => {
+test("removing yourself sticks until you claim it again; a maintainer's removal sticks", async () => {
   const t = await setup();
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
   const ada = await orcidSignIn(t, ADA);
@@ -303,14 +311,14 @@ test("removing yourself sticks until you check again; a maintainer's removal sti
   assert.ok(links(t).find((l) => l.target === "2025/542")!.removed_at);
   await orcidSignIn(t, ADA); // automatic sync doesn't undo it
   assert.ok(links(t).find((l) => l.target === "2025/542")!.removed_at);
-  assert.equal(notice(await claim(t, "2025/542", { action: "check" }, ada)), "linked");
+  assert.equal(notice(await claim(t, "2025/542", { action: "add" }, ada)), "linked");
   assert.equal(links(t).find((l) => l.target === "2025/542")!.removed_at, null);
 
   const m = await t.person({ maintainer: true });
   const r = await t.form("/review/authors/act", { action: "remove", target: "2025/542", user: ada.id, note: "not them", back: "/review/authors" }, m);
   assert.equal(r.status, 303);
   assert.ok(links(t).find((l) => l.target === "2025/542")!.removed_at);
-  assert.equal(notice(await claim(t, "2025/542", { action: "check" }, ada)), "blocked");
+  assert.equal(notice(await claim(t, "2025/542", { action: "add" }, ada)), "blocked");
   assert.ok(links(t).find((l) => l.target === "2025/542")!.removed_at);
 });
 
@@ -326,17 +334,17 @@ test("a maintainer's removal survives merging the account into another", async (
   t.d1.run("UPDATE users SET merged_into = ?1, deleted_at = '2026-01-01' WHERE id = ?2", keep.id, ada.id);
   await orcidSignIn(t, ADA);
   assert.deepEqual(links(t).filter((l) => !l.removed_at && l.target === "2025/542"), []);
-  assert.equal(notice(await claim(t, "2025/542", { action: "check" }, keep)), "blocked");
+  assert.equal(notice(await claim(t, "2025/542", { action: "add" }, keep)), "blocked");
 });
 
-test("ORCID checks are logged and limited, matched or not; suspended accounts aren't linked", async () => {
+test("re-reading an ORCID record is logged and limited; suspended accounts aren't linked", async () => {
   const t = await setup();
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
   const ada = await orcidSignIn(t, ADA);
   let last = "";
-  for (let i = 0; i < 21; i++) last = notice(await claim(t, "2025/542", { action: "check" }, ada)) ?? "";
+  for (let i = 0; i < 21; i++) last = notice(await t.form("/authors/find", { action: "check" }, ada)) ?? "";
   assert.equal(last, "rate");
-  assert.equal(events(t, "2025/542").filter((e) => e.event === "checked").length, 20);
+  assert.equal(events(t, `orcid/${ADA}`).filter((e) => e.event === "checked").length, 20);
 
   t.d1.run("UPDATE users SET suspended_at = '2026-01-01' WHERE id = ?1", ada.id);
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }, { title: "x", url: "https://eprint.iacr.org/2024/100" }] });
@@ -500,56 +508,52 @@ test("no public page shows emails, notes or evidence beyond the ORCID work", asy
 });
 
 // ---------------------------------------------------------------------------------------------
-// who vouches for an ORCID record
+// ORCID records nobody vouches for
 
-test("a record nobody vouches for links nothing until a maintainer verifies it; then its papers link", async () => {
+test("a record nobody vouches for links too, and the maintainer is emailed its links once", async () => {
   const t = await setup();
-  // A new record named after an author, its works typed in or picked through Scopus.
+  // Works typed in or picked through Scopus: the person's own claim.
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding", self: true }, { title: "x", url: "https://eprint.iacr.org/2024/100", tool: true }] });
   const ada = await orcidSignIn(t, ADA);
-  assert.equal(links(t).length, 0);
-  t.d1.run("INSERT INTO identity_emails (provider, provider_user_id, email, updated_at) VALUES ('orcid', ?1, 'ada@uni.test', '2026-01-01')", ADA);
-  assert.match(await t.text("/account", ada), /Your ORCID record needs verifying/);
-
-  // The claim page says why, and points at verifying the record.
-  const r = await claim(t, "2025/542", { action: "check" }, ada);
-  assert.equal(notice(r), "unvouched");
-  const page = await t.text(r.headers.get("location")!, ada);
-  assert.match(page, /no publisher or university has added any of our papers to it, so we can.t tell it.s yours/);
-  assert.match(page, /href="\/authors\/verify"/);
-  assert.equal(t.d1.rows("SELECT * FROM author_requests").length, 0);
-
-  // Asking the maintainers to verify the record.
-  assert.equal((await t.get("/authors/verify")).headers.get("location"), `/account?next=${encodeURIComponent("/authors/verify")}`);
-  assert.match(await t.text("/authors/verify", ada), /Ask the maintainers to verify it/);
-  const v = await t.form("/authors/verify", { action: "request", note: "My homepage lists both" }, ada);
-  assert.equal(new URL(v.headers.get("location")!, "https://x.test").searchParams.get("n"), "requested");
-  assert.deepEqual(t.d1.rows("SELECT kind, target, user_id FROM author_requests"), [{ kind: "orcid", target: `orcid/${ADA}`, user_id: ada.id }]);
-  assert.match(await t.text("/authors/verify", ada), /waiting for the maintainers to verify it/);
-  assert.match(await t.text("/account", ada), /requested, pending/);
-
-  const m = await t.person({ maintainer: true });
-  const q = await t.text("/review/authors", m);
-  assert.match(q, /ORCID record <a href="https:\/\/orcid.org\/0000-0002-1825-0097"[^]*says it's theirs/);
-  assert.match(q, /ada@uni\.test/);
-  assert.match(q, /My homepage lists both/);
-  assert.match(q, /2 of our papers would link/);
-  assert.match(q, /href="\/2024\/100"/);
-  const id = t.d1.rows<{ id: number }>("SELECT id FROM author_requests")[0].id;
-  await t.form("/review/authors/act", { action: "approve", id: String(id), back: "/review/authors" }, m);
   assert.deepEqual(links(t).map((l) => [l.target, l.position, l.via]), [["2024/100", 0, "orcid-work"], ["2025/542", 0, "orcid-work"]]);
   assertLogged(t);
-  assert.ok(events(t, `orcid/${ADA}`).some((e) => e.event === "verified" && e.by === m.id));
-  assert.match(await t.text("/authors/verify", ada), /Verified by the maintainers/);
+  assert.equal(t.d1.rows("SELECT * FROM author_requests").length, 0);
+  assert.equal(t.mail.length, 0);
 
-  // Unverifying is logged; papers already linked stay.
-  await t.form("/review/authors/act", { action: "unverify", orcid: ADA, back: "/review/authors" }, m);
-  assert.ok(events(t, `orcid/${ADA}`).some((e) => e.event === "unverified"));
-  assert.equal(links(t).filter((l) => !l.removed_at).length, 2);
-  assert.match(await t.text("/authors/verify", ada), /needs verifying/);
+  assert.equal(await emailUnvouchedLinks(t.env, "https://x.test"), 2);
+  assert.equal(t.mail.length, 1);
+  assert.equal(t.mail[0].subject, "[Open Cryptology] 2 papers linked to an author through ORCID");
+  assert.match(t.mail[0].text, new RegExp(`Ada Lovelace \\(https://orcid.org/${ADA}\\)`));
+  assert.match(t.mail[0].text, /2025\/542 Faster Lattice Folding\n {2}https:\/\/x\.test\/review\/authors\?target=2025%2F542/);
+  assert.equal(await emailUnvouchedLinks(t.env, "https://x.test"), 0);
+  assert.equal(t.mail.length, 1);
+
+  // One more by name: emailed on its own. One already removed isn't.
+  t.paper("2021/300", ["Ada Lovelace"]);
+  t.paper("2021/301", ["Ada Lovelace"]);
+  for (const paper of ["2021/300", "2021/301"]) await t.form("/authors/find", { action: "add", paper }, ada);
+  await t.form("/authors/find", { action: "remove", paper: "2021/301" }, ada);
+  assert.equal(await emailUnvouchedLinks(t.env, "https://x.test"), 1);
+  assert.match(t.mail[1].text, /2021\/300/);
+  assert.doesNotMatch(t.mail[1].text, /2025\/542|2021\/301/);
+
+  // The email's page removes a link.
+  const m = await t.person({ maintainer: true });
+  assert.match(await t.text("/review/authors?target=2025%2F542", m), /value="remove"/);
+  assert.equal((await t.get("/authors/verify", ada)).headers.get("location"), "/authors/find");
 });
 
-test("once a publisher vouches for a record, the papers its owner added by hand link too", async () => {
+test("links that couldn't be emailed are emailed by the next run", async () => {
+  const t = await setup();
+  records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding", self: true }] });
+  await orcidSignIn(t, ADA);
+  const down = { ...t.env, MAILER: { send: async () => Promise.reject(new Error("mail down")) } as unknown as SendEmail };
+  await assert.rejects(emailUnvouchedLinks(down, "https://x.test"), /mail down/);
+  assert.equal(await emailUnvouchedLinks(t.env, "https://x.test"), 1);
+  assert.equal(await emailUnvouchedLinks(t.env, "https://x.test"), 0);
+});
+
+test("a record a publisher vouches for links everything on it, and nobody is emailed", async () => {
   const t = await setup();
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding", self: true }, { title: "x", url: "https://eprint.iacr.org/2024/100" }] });
   await orcidSignIn(t, ADA);
@@ -557,17 +561,19 @@ test("once a publisher vouches for a record, the papers its owner added by hand 
   const ev = JSON.parse(t.d1.rows<{ evidence: string }>("SELECT evidence FROM author_log WHERE target = '2025/542'")[0].evidence);
   assert.equal(ev.added_by, "self");
   assert.deepEqual(ev.vouched_by, { paper: "2024/100", put_code: "1001", source: "Crossref" });
+  assert.equal(await emailUnvouchedLinks(t.env, "https://x.test"), 0);
+  assert.equal(t.mail.length, 0);
 });
 
 test("nobody is linked as an author someone else already is, except by a maintainer", async () => {
   const t = await setup();
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
   const ada = await orcidSignIn(t, ADA);
-  // A second record with the same name and a vouched-for work.
+  // A second record with the same name.
   records.set(BOB, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
   const imp = await orcidSignIn(t, BOB);
   assert.deepEqual(links(t).map((l) => l.user_id), [ada.id]);
-  assert.equal(notice(await claim(t, "2025/542", { action: "check" }, imp)), "taken");
+  assert.equal(notice(await claim(t, "2025/542", { action: "add" }, imp)), "taken");
   const m = await t.person({ maintainer: true });
   const q = await t.text("/review/authors", m);
   assert.match(q, new RegExp(`Already linked as Ada Lovelace:</strong> <a href="/review/users/${ada.id}">`));
@@ -595,11 +601,11 @@ test("an author's page searches for that whole name as an author, newest first, 
   assert.match(res, /A One, B Two, C Three, D Four, E Five, <mark>Bob Babbage<\/mark>, and 1 more/);
 });
 
-test("on a verified record, papers listing the person's name are suggested and add in one click", async () => {
+test("with ORCID, papers listing the person's name are suggested and add in one click", async () => {
   const t = await setup();
   t.paper("2023/700", ["Grace Hopper"]);
   t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id = '2023/700'");
-  // Vouched for by Crossref through 2025/542; 2024/100 ("A. Lovelace") isn't on the record.
+  // 2024/100 ("A. Lovelace") isn't on the record.
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
   const ada = await orcidSignIn(t, ADA);
   assert.deepEqual(links(t).map((l) => l.target), ["2025/542"]);
@@ -633,16 +639,6 @@ test("on a verified record, papers listing the person's name are suggested and a
   t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id = '2021/300'");
   const s = await t.form("/authors/find", { action: "add", paper: "2021/300", q: "2021/300" }, ada);
   assert.equal(s.headers.get("location"), "/authors/find?q=2021%2F300&n=added");
-});
-
-test("an unverified record gets no suggestions and can't add by name", async () => {
-  const t = await setup();
-  records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding", self: true }] });
-  const ada = await orcidSignIn(t, ADA);
-  assert.match(await t.text("/authors/find", ada), /Verify your ORCID record/);
-  const r = await t.form("/authors/find", { action: "add", paper: "2024/100" }, ada);
-  assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "unvouched");
-  assert.equal(links(t).length, 0);
 });
 
 test("'Add all' links every suggested paper", async () => {

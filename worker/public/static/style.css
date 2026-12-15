@@ -960,7 +960,7 @@ a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underli
 .cm-flair-author { color: var(--text); background: var(--nav); }
 
 /* Authorship pages (authors.ts) */
-.authors-bib, .authors-evidence { white-space: pre-wrap; font-size: .78rem; background: var(--sand); border: 1px solid var(--line); border-radius: .375rem; padding: .5rem; margin: .35rem 0 0; }
+.authors-evidence { white-space: pre-wrap; font-size: .78rem; background: var(--sand); border: 1px solid var(--line); border-radius: .375rem; padding: .5rem; margin: .35rem 0 0; }
 .authors-ask { display: grid; gap: .5rem; margin-top: .35rem; max-width: 32rem; }
 .authors-ask .btn { justify-self: start; }
 .authors-claim .acct-main > .btn, .authors-claim .acct-main > form { align-self: flex-start; }

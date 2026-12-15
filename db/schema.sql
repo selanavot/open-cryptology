@@ -388,7 +388,7 @@ CREATE TABLE IF NOT EXISTS paper_authors (
   target      TEXT NOT NULL,                 -- '2025/542' (ePrint) or '2026-11-15/3' (manuscript)
   user_id     TEXT NOT NULL,
   position    INTEGER,                       -- index into the paper's author list; NULL until known
-  via         TEXT NOT NULL,                 -- 'orcid-work' | 'manuscript-orcid' | 'maintainer'
+  via         TEXT NOT NULL,                 -- 'orcid-work' | 'orcid-name' | 'manuscript-orcid' | 'maintainer'
   orcid       TEXT,                          -- the iD that matched (orcid-work, manuscript-orcid)
   put_code    TEXT,                          -- the ORCID work that matched (orcid-work)
   created_at  TEXT NOT NULL,
@@ -397,8 +397,8 @@ CREATE TABLE IF NOT EXISTS paper_authors (
 );
 CREATE INDEX IF NOT EXISTS paper_authors_user ON paper_authors(user_id);
 
--- A request to the maintainers: "I'm an author of this paper" (kind 'paper'), or "this ORCID record
--- is mine" (kind 'orcid', target 'orcid/<iD>'). One open request per person per paper or record.
+-- A request to the maintainers: "I'm an author of this paper". One open request per person per paper.
+-- (kind 'orcid', target 'orcid/<iD>', asked to verify an ORCID record: only in older rows.)
 CREATE TABLE IF NOT EXISTS author_requests (
   id          INTEGER PRIMARY KEY,
   kind        TEXT NOT NULL DEFAULT 'paper', -- 'paper' | 'orcid'
@@ -416,7 +416,8 @@ CREATE INDEX IF NOT EXISTS author_requests_pending ON author_requests(decided_at
 
 -- ORCID records we've read, and who vouches that a record is its owner's (anyone can make an ORCID
 -- record with any name and add any work to it): a publisher or university that put one of our papers
--- on it (found at each read), or a maintainer who verified it. A vouched-for record's papers link.
+-- on it, found at each read. Papers link either way; the maintainer is emailed the links on a record
+-- nobody vouches for. verified_at: a maintainer vouched for it (no longer done; older rows).
 CREATE TABLE IF NOT EXISTS orcid_records (
   orcid        TEXT PRIMARY KEY,
   checked_at   TEXT,                         -- last read
@@ -437,7 +438,7 @@ CREATE TABLE IF NOT EXISTS author_log (
   event     TEXT NOT NULL,                   -- linked | removed | removed_self | position_set | requested | checked
                                              -- | withdrawn | approved | declined | check_no_match | orcid_work_gone
                                              -- | verified | unverified (an ORCID record)
-  via       TEXT,                            -- 'orcid-work' | 'manuscript-orcid' | 'maintainer'
+  via       TEXT,                            -- 'orcid-work' | 'orcid-name' | 'manuscript-orcid' | 'maintainer'
   position  INTEGER,
   evidence  TEXT,                            -- JSON: what the decision rested on, as it was then
   note      TEXT                             -- the person's or the maintainer's words (maintainers only)

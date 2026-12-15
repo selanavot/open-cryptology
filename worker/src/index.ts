@@ -30,7 +30,7 @@ import { logRequest } from "./reqlog";
 import { prunePaperReads, recordPaperRead } from "./popular";
 import { countReads, popularPage, READS_CRON } from "./reads";
 import { syncVectors } from "./dense";
-import { handleAuthors, isAuthorsPath } from "./authors";
+import { emailUnvouchedLinks, handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
 import { settleHeld } from "./early";
 
@@ -329,6 +329,14 @@ export default {
           settleHeld(env, env.SITE_URL).then(
             (r) => (r.live || r.review || r.dropped || r.expired) && console.log("held uploads", JSON.stringify(r)),
             (e) => console.error("held uploads failed", e instanceof Error ? e.message : String(e)),
+          ),
+        );
+      // Papers linked through ORCID records nobody vouches for: tell the maintainer (authors.ts).
+      if (env.SITE_URL)
+        ctx.waitUntil(
+          emailUnvouchedLinks(env, env.SITE_URL).then(
+            (n) => n && console.log("author links emailed", n),
+            (e) => console.error("author links email failed", e instanceof Error ? e.message : String(e)),
           ),
         );
       // New and changed papers into the search vectors (dense.ts).
