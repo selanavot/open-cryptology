@@ -348,11 +348,13 @@ span.authorName { font-style: italic; }
 .paper-abstract { white-space: pre-wrap; overflow-wrap: break-word; }
 .paper-abstract .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; white-space: normal; }
 .paper-meta { margin-top: 1.5rem; overflow-wrap: anywhere; }
-/* after the authors: claim authorship, then one quiet line of dates and category */
+/* "Paper 2026/772", then its date and category */
+.paper-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; margin-bottom: .5rem; }
+.paper-head h4 { margin: 0; }
+.paper-head time { font-size: .925rem; color: var(--muted); }
+.paper-head a { text-decoration: none; }
+.paper-head a:hover .badge { color: var(--link-hover); }
 .claim-link { font-size: .875rem; white-space: nowrap; }
-.paper-facts { margin: .4rem 0 0; font-size: .875rem; color: var(--muted); }
-.paper-facts a, .paper-facts a:visited { color: inherit; }
-.paper-facts a:hover { color: var(--link-hover); }
 /* Phones: one column. The buttons and versions go under the authors, reads and links under the abstract. */
 @media (max-width: 767.98px) {
   .paper-main, .paper-meta { display: contents; }

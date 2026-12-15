@@ -9,7 +9,7 @@ import { coverageChanged } from "./years";
 import { versionJson, versionsList } from "./versions";
 import { html, safeUrl, type Html } from "./html";
 import { followButton } from "./follows";
-import { citeControl, hasTex, icons, messagePage, page } from "./layout";
+import { categoryBadge, citeControl, hasTex, icons, messagePage, page } from "./layout";
 import { bibtex, licenseInfo, originalUrl, versionsUrl, type LicenseInfo } from "./license";
 import { day, json } from "./pages";
 import { ogImage, paperHead, siteOrigin } from "./seo";
@@ -51,15 +51,15 @@ export async function paperPage(
 
   const authorLink = (a: string, i: number): Html =>
     html`<span class="authorName">${linked.has(i) ? html`<a href="${authorHref(id, i, linked)}">${a}</a>` : html`<a href="${authorHref(id, i, linked)}" rel="nofollow">${a}</a>`}</span>`;
-  // one line under the authors: when ePrint got it, when it last changed there, its category
-  const facts = [
-    p.submitted && html`Submitted <time datetime="${p.submitted}">${day(p.submitted)}</time>`,
-    !withdrawn && p.updated && p.updated !== p.submitted && html`updated <time datetime="${p.updated}">${day(p.updated)}</time>`,
-    p.category && html`<a rel="nofollow" href="/search?${new URLSearchParams({ q: p.category }).toString()}">${p.category}</a>`,
-  ].filter(Boolean) as Html[];
+  // beside the paper's number: when ePrint got it (its last change there is in the tooltip), and its category
+  const dates = p.submitted && `Submitted ${day(p.submitted)}${!withdrawn && p.updated && day(p.updated) !== day(p.submitted) ? `, updated ${day(p.updated)}` : ""}`;
   const body = html`<div class="paper-row">
   <div class="paper-main">
-    <h4>Paper ${id}</h4>
+    <div class="paper-head">
+      <h4>Paper ${id}</h4>
+      ${dates && html`<time datetime="${p.submitted}" title="${dates}">${day(p.submitted)}</time>`}
+      ${p.category && html`<a rel="nofollow" href="/search?${new URLSearchParams({ q: p.category }).toString()}">${categoryBadge(p.category)}</a>`}
+    </div>
     ${withdrawn && html`<div class="alert alert-warning withdrawn-notice" role="note">
       <strong>Withdrawn</strong> by the authors on ePrint${p.withdrawn_on ? html` on <time datetime="${p.withdrawn_on}">${day(p.withdrawn_on)}</time>` : ""}.
       ${pdfHref ? "The last version we have is kept for reference." : ""}
@@ -68,7 +68,6 @@ export async function paperPage(
     ${affs.some(Boolean)
       ? html`${authors.map((a, i) => html`<div class="author">${authorLink(a, i)}${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)}${claimLink(id)}`
       : html`<p class="authors">${authors.map((a, i) => html`${i ? ", " : ""}${authorLink(a, i)}`)}${authors.length ? " · " : ""}${claimLink(id)}</p>`}
-    <p class="paper-facts">${facts.map((f, i) => html`${i ? " · " : ""}${f}`)}</p>
     ${pdfHref && !outdated ? uploadNotice(url.searchParams.get("upload")) : ""}
     ${(!pdfHref || outdated) && uploadForm(env, p, orig, uploadNotice(url.searchParams.get("upload")))}
     ${scansSection(scans, url)}
