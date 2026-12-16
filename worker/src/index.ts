@@ -45,10 +45,11 @@ const API_UPLOAD_RE = /^\/api\/upload\/(\d{4})\/(\d{1,6})\/?$/;
 const YEAR_RE = /^\/(\d{4})\/?$/;
 const GRID_RE = /^\/__grid\/(\d{4})$/;
 
-// A paper link (any prefix, any of our suffixes) followed by punctuation, quotes or brackets, maybe
+// A paper link (any prefix, any of our suffixes) followed by punctuation, quotes, brackets or a
+// backslash (a link copied out of escaped JSON), maybe
 // then LaTeX's "{link text" (decoded: "/2026/3145.pdf}{The").
 const JUNK_TAIL_RE =
-  /^((?:\/[\w.-]+)*?\/\d{4}\/\d{1,6}(?:\.pdf|\.md|\.txt|\/text|\/pdf|\/versions\/\d{8}T\d{6}Z(?:\.pdf)?|\/versions)?)\/?[)\]}>.,;:!'"\u201d\u2019\s]+(?:\{.*)?$/s;
+  /^((?:\/[\w.-]+)*?\/\d{4}\/\d{1,6}(?:\.pdf|\.md|\.txt|\/text|\/pdf|\/versions\/\d{8}T\d{6}Z(?:\.pdf)?|\/versions)?)\/?[)\]}>.,;:!'"\\\u201d\u2019\s]+(?:\{.*)?$/s;
 
 function safeDecode(path: string): string {
   try {
