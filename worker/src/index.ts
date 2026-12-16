@@ -45,11 +45,27 @@ const API_UPLOAD_RE = /^\/api\/upload\/(\d{4})\/(\d{1,6})\/?$/;
 const YEAR_RE = /^\/(\d{4})\/?$/;
 const GRID_RE = /^\/__grid\/(\d{4})$/;
 
+// A paper link (any prefix, any of our suffixes) followed by punctuation, quotes or brackets, maybe
+// then LaTeX's "{link text" (decoded: "/2026/3145.pdf}{The").
+const JUNK_TAIL_RE =
+  /^((?:\/[\w.-]+)*?\/\d{4}\/\d{1,6}(?:\.pdf|\.md|\.txt|\/text|\/pdf|\/versions\/\d{8}T\d{6}Z(?:\.pdf)?|\/versions)?)\/?[)\]}>.,;:!'"\u201d\u2019\s]+(?:\{.*)?$/s;
+
+function safeDecode(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 /** Paths people and agents guess for a paper: ePrint's own (/eprint/2013/451.pdf,
  *  /archive/versions/2013/451), other archives' (/abs/2013/451, /pdf/2013/451) and near misses of
  *  ours (/2013/451.txt, /2013/451/pdf, a sentence's full stop after /2013/451). The site's path
- *  for it, or null when the path is not one of these (ours included). */
+ *  for it, or null when the path is not one of these (ours included). A link with junk stuck on
+ *  the end (a sentence's ")." or a quote, LaTeX's \href{…}{text}) goes to the link without it. */
 export function guessedPath(path: string): string | null {
+  const junk = JUNK_TAIL_RE.exec(safeDecode(path));
+  if (junk) return guessedPath(junk[1]) ?? (PAPER_RE.test(junk[1]) ? junk[1] : null);
   const archive = /^\/archive\/(?:versions\/)?(\d{4})\/(\d{1,6})(?:\/[\w:.-]+)?\/?$/.exec(path);
   if (archive) return `/${archive[1]}/${archive[2]}/versions`;
   const version = /^\/(\d{4}\/\d{1,6}\/versions\/\d{8}T\d{6}Z)\/?$/.exec(path);
