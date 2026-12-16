@@ -81,8 +81,19 @@ test("guessed paper paths map to the site's own", () => {
     ["/2025/792/versions/20260428T172000Z", "/2025/792/versions/20260428T172000Z.pdf"],
     ["/archive/versions/2026/2831", "/2026/2831/versions"],
     ["/archive/2026/3085/20261204:110625", "/2026/3085/versions"],
+    ["/2025/2003/versions/20260428T172000Z.pdf).", "/2025/2003/versions/20260428T172000Z.pdf"],
+    ["/2026/3145.pdf%7D%7BThe", "/2026/3145.pdf"],
+    ["/2026/3145.pdf%7D%7BThe%20paper%7D", "/2026/3145.pdf"],
+    ["/2013/451),", "/2013/451"],
+    ["/2013/451/)", "/2013/451"],
+    ["/2013/451.md%22", "/2013/451.md"],
+    ["/2013/451/text%3E", "/2013/451/text"],
+    ["/2013/451/versions];", "/2013/451/versions"],
+    ["/2013/451'", "/2013/451"],
+    ["/eprint/2013/451.pdf).", "/2013/451.pdf"],
+    ["/2013/451.txt)", "/2013/451.md"],
   ];
   for (const [from, to] of maps) assert.equal(guessedPath(from), to, from);
   const ours = ["/2013/451", "/2013/451/", "/2013/451.pdf", "/2013/451.md", "/2013/451/text", "/2013/451/upload", "/2013/451/versions", "/2013", "/2013/451/versions/20260428T172000Z.pdf"];
-  for (const p of [...ours, "/eprint", "/eprint/", "/eprint/2013/451/upload", "/eprint/x", "/api/papers/2013/451", "/paper", "/2026-11-15/3"]) assert.equal(guessedPath(p), null, p);
+  for (const p of [...ours, "/eprint", "/eprint/", "/eprint/2013/451/upload", "/eprint/x", "/api/papers/2013/451", "/paper", "/2026-11-15/3", "/api/papers/2013/451).", "/x/2013/451)", "/2013/451.p", "/2013/451/upload)"]) assert.equal(guessedPath(p), null, p);
 });
