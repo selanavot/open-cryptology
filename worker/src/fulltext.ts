@@ -16,9 +16,6 @@ import { holdable, unlisted } from "./early";
 export const TEXT_NOTE =
   "Machine-generated from the PDF for searchability; formulas, tables and figures may be garbled. The PDF is the source of truth: quote and cite it";
 
-/** Serve text extracted from BY-NC-ND papers? Their license allows verbatim copies only, so not
- *  for now; search still finds them and shows snippets. */
-export const TEXT_FOR_ND = false;
 
 export const PER_PAGE = 20;
 /** Counts stop here ("total_is_lower_bound"): D1 bills a count by the rows it visits. */
@@ -62,12 +59,9 @@ export async function textDoc(env: Env, id: string): Promise<TextDoc | null> {
   }
 }
 
-/** May we serve this paper's extracted text? */
-export const textAllowed = (p: Paper): boolean => TEXT_FOR_ND || !(p.license_code ?? "").includes("ND");
-
 /** The "text" field of a paper's JSON. */
 export function textJson(origin: string, p: Paper, doc: TextDoc | null) {
-  if (!doc || !textAllowed(p)) return null;
+  if (!doc) return null;
   return {
     url: `${origin}/${p.id}.md`,
     pages: doc.pages,
@@ -234,7 +228,6 @@ export async function apiFulltext(env: Env, url: URL, q: string, bareIsText: boo
       next,
       results: res.hits.map((h) => {
         const m = meta.get(h.id);
-        const nd = !!m && !TEXT_FOR_ND && (m.license_code ?? "").includes("ND");
         return {
           id: h.id,
           page: h.page,
@@ -246,7 +239,7 @@ export async function apiFulltext(env: Env, url: URL, q: string, bareIsText: boo
           url: `${origin}/${h.id}`,
           api_url: `${origin}/api/papers/${h.id}`,
           pdf_url: `${origin}/${h.id}.pdf#page=${h.page}`,
-          text_url: nd ? null : `${origin}/${h.id}.md?page=${h.page}`,
+          text_url: `${origin}/${h.id}.md?page=${h.page}`,
         };
       }),
     },
@@ -289,13 +282,6 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
   const p = await getPaper(env, id);
   if (!p) return plain(404, (await unlisted(env, origin, year, num, id)).message, "public, max-age=60");
   const lic = licenseInfo(p, env.ORIGIN_BASE);
-  if (!textAllowed(p)) {
-    return plain(
-      403,
-      `This paper is licensed ${lic.label}, which allows verbatim copies only, so we don't serve text extracted from it. The PDF: ${origin}/${id}.pdf`,
-      "public, max-age=3600",
-    );
-  }
   const doc = await textDoc(env, id);
   if (!doc) {
     return plain(
@@ -370,16 +356,6 @@ export async function serveTextPage(env: Env, url: URL, year: number, num: numbe
         : html`<p>This paper isn’t in the mirror.</p>`,
     );
   const lic = licenseInfo(p, env.ORIGIN_BASE);
-  if (!textAllowed(p)) {
-    return messagePage(
-      env,
-      403,
-      "No text for this paper",
-      html`<p>This paper is licensed ${lic.label}, which allows verbatim copies only, so we don’t serve text extracted from it.
-      Read <a href="/${id}.pdf">the PDF</a>.</p>`,
-      { cache: "public, max-age=3600" },
-    );
-  }
   const doc = await textDoc(env, id);
   if (!doc) {
     return messagePage(
@@ -432,7 +408,7 @@ export async function textPageIds(env: Env): Promise<{ id: string; mod: string |
   } catch {
     return []; // the text database is optional
   }
-  const skip = await env.DB.prepare(`SELECT id FROM papers WHERE withdrawn <> 0${TEXT_FOR_ND ? "" : " OR license_code LIKE '%ND%'"}`).all<{ id: string }>();
+  const skip = await env.DB.prepare("SELECT id FROM papers WHERE withdrawn <> 0").all<{ id: string }>();
   const out = new Set((skip.results ?? []).map((r) => r.id));
   return docs
     .filter((d) => !out.has(d.paper_id))

@@ -214,7 +214,7 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   Machine-generated from the PDF for searchability: formulas, tables and figures may be garbled.
   Raised and lowered text reads ^{..} and _{..} (Dec_{sk}); running headers and page numbers are left out.
   The PDF is the source of truth: quote and cite it, as ${origin}/YYYY/NNN.pdf#page=N (N is the
-  PDF's page, not the printed page number). Not served for CC BY-NC-ND papers.
+  PDF's page, not the printed page number).
 - Search (HTML): ${origin}/search?q=QUERY   (also shows matching original manuscripts)
 - Search result fields: id, title, authors, category, license, submitted, withdrawn, withdrawn_on,
   has_pdf, pdf_url (null if we have no PDF), upload_url (where a person can upload a missing PDF),

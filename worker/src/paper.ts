@@ -16,7 +16,7 @@ import { ogImage, paperHead, siteOrigin } from "./seo";
 import { commentsSection, loadThread, threadHasTex } from "./comments";
 import { authorHref, claimLink, linkedPositions } from "./authors";
 import { loadScans, scansSection } from "./scans";
-import { textAllowed, textDoc, textJson } from "./fulltext";
+import { textDoc, textJson } from "./fulltext";
 import { agentUploadLine, uploadAsk } from "./apiupload";
 import { holdable, unlisted } from "./early";
 
@@ -44,7 +44,7 @@ export async function paperPage(
   const authors = parseAuthors(p.authors);
   const affs = parseAffiliations(p.affiliations);
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
-  const [versions, doc] = await Promise.all([getVersions(env, id), pdfHref && textAllowed(p) ? textDoc(env, id) : null]);
+  const [versions, doc] = await Promise.all([getVersions(env, id), pdfHref ? textDoc(env, id) : null]);
   const [thread, reads] = await Promise.all([loadThread(env, id), paperReads(env, id)]);
   const [linked, scans] = await Promise.all([linkedPositions(env, id), loadScans(env, thread, !withdrawn)]);
   const title = p.title || `Withdrawn paper ${id}`;
