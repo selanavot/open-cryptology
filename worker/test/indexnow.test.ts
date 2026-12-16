@@ -87,12 +87,13 @@ test("IndexNow: the first run sends every text page and the hub pages, later run
     assert.equal(sent.length, 0);
     fail(false);
     const first = await pingIndexNow(t.env);
-    assert.deepEqual(first.text, { sent: 4, status: 200, via: "api.indexnow.org", first: true });
+    assert.deepEqual(first.text, { sent: 5, status: 200, via: "api.indexnow.org", first: true });
     assert.deepEqual(sent.pop(), [
       "https://opencryptology.test/eprint",
       "https://opencryptology.test/popular",
       "https://opencryptology.test/manuscripts",
-      "https://opencryptology.test/2020/010/text", // 2021/020 is BY-NC-ND: no text page
+      "https://opencryptology.test/2021/020/text",
+      "https://opencryptology.test/2020/010/text",
     ]);
     // nothing new
     assert.deepEqual((await pingIndexNow(t.env)).text, { sent: 0 });
@@ -127,7 +128,7 @@ test("IndexNow: an endpoint that answers 429 hands over to the next; other refus
   try {
     answers["api.indexnow.org"] = 429;
     const r = await pingIndexNow(t.env);
-    assert.deepEqual(r.text, { sent: 4, status: 200, via: "www.bing.com", first: true });
+    assert.deepEqual(r.text, { sent: 5, status: 200, via: "www.bing.com", first: true });
     assert.deepEqual(asked, ["api.indexnow.org", "www.bing.com"]);
     assert.equal(sent.length, 1);
     // a refusal that is about the request itself (a bad key: 403) is not retried elsewhere

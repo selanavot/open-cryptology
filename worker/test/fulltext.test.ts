@@ -60,10 +60,10 @@ test("/api/fulltext finds pages, newest paper first, with snippet and page links
   assert.match(h.snippet, /Selective failures/);
   assert.equal(h.title, "Paper 2016/505");
   assert.match(r.note, /source of truth/);
-  // ND papers are found, with a snippet, but no text link.
+  // BY-NC-ND papers are found and link their text like any other.
   const nd = JSON.parse(await t.text("/api/fulltext?q=" + encodeURIComponent('"enhanced CPA"'))).results[0];
   assert.equal(nd.id, "2024/1534");
-  assert.equal(nd.text_url, null);
+  assert.equal(nd.text_url, "https://opencryptology.test/2024/1534.md?page=1");
   // year: and id: narrow it.
   assert.equal(JSON.parse(await t.text("/api/fulltext?q=" + encodeURIComponent("oracle year:2020..2026"))).total, 0);
   assert.equal(JSON.parse(await t.text("/api/fulltext?q=" + encodeURIComponent("oracle id:2019/114"))).results[0].page, 3);
@@ -107,7 +107,7 @@ test("/YYYY/NNN.md: front matter, a page or all, empty pages kept", async () => 
   assert.match(one, /page: 3\n/);
   assert.doesNotMatch(one, /## Page 1/);
   assert.equal((await t.get("/2019/114.md?page=4")).status, 400);
-  assert.equal((await t.get("/2024/1534.md")).status, 403); // BY-NC-ND
+  assert.match(await t.text("/2024/1534.md"), /footnote 14/); // BY-NC-ND papers have text too
   assert.equal((await t.get("/1999/001.md")).status, 404);
 });
 
@@ -117,9 +117,9 @@ test("the paper's JSON and page point to its text", async () => {
   assert.equal(j.text.url, "https://opencryptology.test/2019/114.md");
   assert.equal(j.text.pages, 3);
   assert.equal(j.text.from_current_pdf, true);
-  assert.equal(JSON.parse(await t.text("/api/papers/2024/1534")).text, null);
+  assert.equal(JSON.parse(await t.text("/api/papers/2024/1534")).text.url, "https://opencryptology.test/2024/1534.md");
   assert.match(await t.text("/2019/114"), /<a href="\/2019\/114\/text"[^>]*>Text<\/a>/);
-  assert.doesNotMatch(await t.text("/2024/1534"), /1534\.md/);
+  assert.match(await t.text("/2024/1534"), /<a href="\/2024\/1534\/text"[^>]*>Text<\/a>/);
 });
 
 test("without the TEXT database: no text, and full-text search says so", async () => {
@@ -147,14 +147,15 @@ test("/YYYY/NNN/text: the text as an indexable web page, listed in its own sitem
   // one address; the .md stays out of search engines
   assert.equal((await t.get("/2019/114/text/")).headers.get("location"), "/2019/114/text");
   assert.equal((await t.get("/2019/114.md")).headers.get("x-robots-tag"), "noindex");
-  // no page for ND papers or papers without text, and those answers are noindex
-  const nd = await t.get("/2024/1534/text");
-  assert.equal(nd.status, 403);
-  assert.match(await nd.text(), /name="robots" content="noindex"/);
-  assert.equal((await t.get("/1999/001/text")).status, 404);
+  // BY-NC-ND papers have a text page too; papers without text answer 404, noindex
+  assert.equal((await t.get("/2024/1534/text")).status, 200);
+  const none = await t.get("/1999/001/text");
+  assert.equal(none.status, 404);
+  assert.match(await none.text(), /name="robots" content="noindex"/);
   // the sitemap of text pages, newest first, named in robots.txt
   const map = await t.text("/sitemap-text.xml");
   assert.deepEqual([...map.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]), [
+    "https://opencryptology.test/2024/1534/text",
     "https://opencryptology.test/2019/114/text",
     "https://opencryptology.test/2016/505/text",
     "https://opencryptology.test/2015/001/text",
