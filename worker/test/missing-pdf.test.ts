@@ -105,6 +105,8 @@ test("guessed paths redirect, keeping the fragment", async () => {
   assert.equal(await to("/2025/2003/versions/20260428T172000Z.pdf)."), "/2025/2003/versions/20260428T172000Z.pdf");
   assert.equal(await to("/2026/3145.pdf%7D%7BThe"), "/2026/3145.pdf");
   assert.equal(await to("/2025/415),?page=2"), "/2025/415?page=2");
+  assert.equal(await to("/2017/190%5C"), "/2017/190");
+  assert.equal(await to("/2026/625/text%5C"), "/2026/625/text");
 });
 
 test("a version we don't hold (an old link) opens the paper's versions", async () => {
