@@ -576,6 +576,7 @@
           if (sec.querySelector('.scan[data-state="running"]')) return;
           var typing = Array.prototype.some.call(document.querySelectorAll("textarea, input[type=text]"), function (el) { return !!el.value; });
           if (!typing) location.reload(); // a page with a run in progress is never cached, so this is fresh
+          else loadBell();
         })
         .catch(function () {})
         .then(function () { timer = null; plan(); });
@@ -636,6 +637,7 @@
   }
 
   // A toast: what just happened, and Undo if there is something to undo.
+  var loadBell = function () { /* signed out */ }; // asks again what is unread (setupNotifications)
   var toastEl = null, toastTimer = 0;
   function toast(text, undo) {
     if (!toastEl) {
@@ -814,13 +816,26 @@
     var list = document.getElementById("notifications");
     if (list) times(list);
 
-    var asked = 0;
+    // The page shows how a scan the person asked for ended: the bell needn't say it too.
+    function shows(scan) {
+      var bot = document.querySelector('#bot-scans .scan-bot[href="/u/' + scan.bot + '"]');
+      var row = bot && bot.closest(".scan");
+      return !!row && (scan.state === "done" ? row.getAttribute("data-state") === "current" : !!row.querySelector(".scan-note:not(.scan-refused)"));
+    }
+    var asked = 0, unseen = false;
     function load() {
       asked = Date.now();
       return fetch("/notifications/state" + (target ? "?on=" + encodeURIComponent(target) : ""), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (d) { if (d) show(d); }, function () { /* no count */ });
+        .then(function (d) {
+          if (!d) return;
+          var seen = (d.scans || []).filter(shows);
+          unseen = document.hidden && seen.length > 0;
+          if (unseen || !seen.length) return show(d);
+          return Promise.all(seen.map(function (s) { return post("/notifications/read", { target: target, bot: s.bot }); })).catch(function () { show(d); });
+        }).catch(function () { /* no count */ });
     }
+    loadBell = load;
     // Posting a comment followed its conversation (?followed=1, comments.ts).
     var here = new URL(location.href);
     var posted = here.searchParams.has("followed") && /^#comment-\d+$/.test(location.hash) && document.getElementById(location.hash.slice(1));
@@ -840,7 +855,7 @@
       try { f = JSON.parse(sessionStorage.getItem(PENDING)); sessionStorage.removeItem(PENDING); } catch (x) { /* none */ }
       if (f && f.target === target && Date.now() - f.at < 15 * 60000) follow(f).catch(failed);
     });
-    document.addEventListener("visibilitychange", function () { if (!document.hidden && Date.now() - asked > 60000) load(); });
+    document.addEventListener("visibilitychange", function () { if (!document.hidden && (unseen || Date.now() - asked > 60000)) load(); });
     // Back to a page the browser kept as it was: what was unread then may not be now.
     window.addEventListener("pageshow", function (e) { if (e.persisted) { load(); refresh(); } });
   }

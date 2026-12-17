@@ -5,12 +5,14 @@
 //   GET  /notifications/<id>         marks it read and goes to what it is about
 //   GET  /notifications/panel        the latest few, as a fragment for the bell (app.js)
 //   GET  /notifications/state?on=    JSON: how many are unread; what the person follows on one paper
-//   POST /notifications/read         id=, or all=1; answers {at}, which /unread takes to undo it
+//   POST /notifications/read         id=, or all=1; answers {at}, which /unread takes to undo it. Or
+//                                    target=, bot=: the scan they asked for, seen on the paper's page
 //   POST /notifications/unread       at=
 //   POST /notifications/follow       target=, post=, on=1 | 0 | "" (forget the choice)
 // The POSTs answer JSON to app.js (Accept: application/json) and otherwise go back to the page.
 import { isAuthFailure, publicUsers, redirect303, requireUser, safeNext, type User } from "./auth";
 import { json } from "./agentapi";
+import { commentPath } from "./comments";
 import { parseAuthors, type Env } from "./db";
 import { followButton, followsPost, followStates, OWN_SQL, setFollow, type FollowState } from "./follows";
 import { html, raw, type Html } from "./html";
@@ -110,17 +112,16 @@ function what(e: Entry): string {
 /** It stands for several posts on a paper, so it is about the paper. */
 const several = (e: Pick<Entry, "kind" | "n">): boolean => e.kind === "post" && e.n > 1;
 
-/** Where an entry leads. */
-const hrefOf = (e: Pick<Entry, "kind" | "target" | "comment" | "data" | "n">): string =>
-  several(e)
-    ? `/${e.target}#comments`
-    : e.comment
-      ? `/comments/${e.comment}`
-      : e.kind === "scan"
-        ? `/${e.target}#bot-scans`
-        : e.kind === "author" && !(JSON.parse(e.data ?? "{}") as { linked?: boolean }).linked
-          ? `/${e.target}/authors/claim`
-          : `/${e.target}`;
+/** Where an entry leads. A browser keeps a paper's page for some minutes (paper.ts), so the address
+ *  skips that copy, as after posting a comment: the copy may be from before what the entry is about.
+ *  app.js takes the parameter off again. */
+async function hrefOf(env: Env, e: Pick<Entry, "kind" | "target" | "comment" | "data" | "n">): Promise<string> {
+  if (e.kind === "author" && !(JSON.parse(e.data ?? "{}") as { linked?: boolean }).linked) return `/${e.target}/authors/claim`;
+  const path =
+    e.comment && !several(e) ? await commentPath(env, e.target, e.comment) : `/${e.target}${several(e) ? "#comments" : e.kind === "scan" ? "#bot-scans" : ""}`;
+  const [where, hash] = path.split("#");
+  return `${where}${where.includes("?") ? "&" : "?"}comment=seen${hash ? `#${hash}` : ""}`;
+}
 
 const IN_CONVERSATION = new Set<NotificationKind>(["reply", "reply_you", "mention", "state"]);
 const ON_PAPER = new Set<NotificationKind>(["post", "version", "withdrawn"]);
@@ -279,10 +280,18 @@ async function panel(env: Env, u: User): Promise<Response> {
 // ---------------------------------------------------------------------------------------------
 // routes
 
-/** What app.js shows: the bell's count, and the Follow buttons of the paper it is on. */
+/** What app.js shows: the bell's count, and the Follow buttons of the paper it is on. `scans`: the
+ *  unread news of scans of that paper, which its page may be showing already. */
 async function state(env: Env, userId: string, target: string | null): Promise<Record<string, unknown>> {
-  const s = target && TARGET_RE.test(target) ? (await followStates(env, userId, [target])).get(target)! : null;
-  return { unread: await count(env, userId, "unread"), ...s };
+  const unread = await count(env, userId, "unread");
+  if (!target || !TARGET_RE.test(target)) return { unread };
+  const s = (await followStates(env, userId, [target])).get(target)!;
+  const scans = unread
+    ? await env.DB.prepare("SELECT actor AS bot, json_extract(data, '$.state') AS state FROM notifications WHERE user_id = ?1 AND read_at IS NULL AND kind = 'scan' AND target = ?2")
+        .bind(userId, target)
+        .all<{ bot: string; state: string }>()
+    : { results: [] };
+  return { unread, ...s, scans: scans.results };
 }
 
 /** The paper (or manuscript) is there, and `post` is the first post of a conversation on it. */
@@ -337,11 +346,12 @@ export async function handleNotifications(req: Request, env: Env, url: URL): Pro
     await markRead(GROUP_OF, id);
     // They are about to see the conversation: whatever else is new in it is read too.
     if (e.post && !several(e)) await markRead("AND post = ?3", e.post);
-    return redirect303(hrefOf(e));
+    return redirect303(await hrefOf(env, e));
   }
   let out: Record<string, unknown> = {};
   if (part === "read") {
     if (field("all")) await markRead("");
+    else if (field("bot")) await markRead("AND kind = 'scan' AND target = ?3 AND actor = ?4", target, field("bot"));
     else await markRead(GROUP_OF, Number(field("id")));
     out = { at: now };
   } else if (part === "unread") {
