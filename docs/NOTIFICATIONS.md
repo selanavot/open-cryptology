@@ -30,7 +30,7 @@ notify nobody; a deleted or hidden comment takes its notifications with it (rest
 back). Uploads are anonymous, so someone who uploads a PDF to a paper they follow hears of it too. Everything
 that happens in one conversation shows as one entry, and opening it marks all of it read. A bot's posts
 on one paper on one day show as one entry too, as they come in bursts. Someone newly linked to a paper finds its earlier posts among
-their notifications.
+their notifications. A scan's result is read once the person is on the paper's page and it shows there.
 
 ## How it is written
 

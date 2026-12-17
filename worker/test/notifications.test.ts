@@ -45,7 +45,7 @@ async function setup() {
 
 test("a paper's followers hear of new posts and replies; nobody else, nor the writer", async () => {
   const { t, ada, bob, eve } = await setup();
-  assert.deepEqual(await follow(t, bob), { was: null, unread: 0, following: true, posts: {} });
+  assert.deepEqual(await follow(t, bob), { was: null, unread: 0, following: true, posts: {}, scans: [] });
   await follow(t, eve);
   const post = await posts(t, eve, "Lemma 3");
   await replies(t, eve, post);
@@ -124,7 +124,7 @@ test("a bot's posts on one paper in a day show as one entry, read as one", async
   const id = t.d1.rows<{ id: number }>("SELECT MAX(id) AS id FROM notifications")[0].id;
   const r = await t.get(`/notifications/${id}`, ada);
   assert.equal(r.status, 303);
-  assert.equal(r.headers.get("location"), `/${ID}#comments`);
+  assert.equal(r.headers.get("location"), `/${ID}?comment=seen#comments`, "past the copy of the page the browser kept");
   assert.equal((await state(t, ada)).unread, 0);
 });
 
@@ -155,7 +155,7 @@ test("a conversation is one entry, led by what matters most; opening it reads al
   ]);
   assert.equal((await state(t, ada)).unread, 2);
   const [{ id }] = t.d1.rows<{ id: number }>("SELECT id FROM notifications WHERE comment = ?1", mention);
-  assert.equal((await t.get(`/notifications/${id}`, ada)).headers.get("location"), `/comments/${mention}`);
+  assert.equal((await t.get(`/notifications/${id}`, ada)).headers.get("location"), `/${ID}?comment=seen#comment-${mention}`);
   assert.equal((await state(t, ada)).unread, 1, "the post that started it is read too; the other paper's post isn't");
   assert.deepEqual((await lines(t, ada, "?show=unread")).length, 1);
   await replies(t, eve, post);
@@ -234,6 +234,27 @@ test("a scan someone asked for: told once when it ends", async () => {
   const l = await lines(t, ada);
   assert.equal(l.length, 1);
   assert.match(l[0], /finished your scan$/);
+  const [{ id }] = t.d1.rows<{ id: number }>("SELECT id FROM notifications WHERE kind = 'scan'");
+  assert.equal((await t.get(`/notifications/${id}`, ada)).headers.get("location"), `/${ID}?comment=seen#bot-scans`);
+  assert.equal((await t.get(`/${ID}?comment=seen`)).headers.get("cache-control"), "no-store");
+});
+
+test("a scan's result seen on the paper's page is read, and only that", async () => {
+  const { t, ada, bob } = await setup();
+  const note = (who: Who, key: string, kind: string, target: string, bot: string) =>
+    t.d1.run(
+      "INSERT INTO notifications (user_id, key, grp, kind, target, actor, data, at) VALUES (?1, ?2, ?2, ?3, ?4, ?5, '{\"state\":\"done\"}', 'x')",
+      who.id, key, kind, target, bot,
+    );
+  note(ada, "1", "scan", ID, "bot-a");
+  note(ada, "2", "scan", ID, "bot-b");
+  note(ada, "3", "scan", OTHER, "bot-a");
+  note(ada, "4", "version", ID, "bot-a");
+  note(bob, "1", "scan", ID, "bot-a");
+  assert.deepEqual(((await state(t, ada)) as unknown as { scans: unknown }).scans, [{ bot: "bot-a", state: "done" }, { bot: "bot-b", state: "done" }]);
+  const r = await send(t, "/notifications/read", { target: ID, bot: "bot-a" }, ada);
+  assert.deepEqual([r.unread, r.scans], [3, [{ bot: "bot-b", state: "done" }]]);
+  assert.equal((await state(t, bob)).unread, 1, "someone else's stays");
 });
 
 test("old decisions on authorship aren't told; new ones are", async () => {
@@ -274,7 +295,7 @@ test("a group read once, then added to, is about what is new, in the list and wh
     assert.match(l[0], /^second \| Future \S+ Bot posted a comment · Paper/);
   }
   const [{ id }] = t.d1.rows<{ id: number }>("SELECT id FROM notifications WHERE comment = ?1", second);
-  assert.equal((await t.get(`/notifications/${id}`, ada)).headers.get("location"), `/comments/${second}`);
+  assert.equal((await t.get(`/notifications/${id}`, ada)).headers.get("location"), `/${ID}?comment=seen#comment-${second}`);
   assert.match((await lines(t, ada))[0], /^Paper 2025\/542 \| .* posted 2 comments$/);
 });
 
