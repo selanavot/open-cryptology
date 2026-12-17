@@ -14,9 +14,11 @@ export interface Env {
   REPO_URL: string;
   ISSUES_URL: string;
   ORIGIN_BASE: string;
-  /** Contact form (optional): send_email binding + addresses. CONTACT_TO is a secret. */
+  /** Contact form (optional): send_email binding + addresses. CONTACT_TO and CONTACT_FORM_TO (the
+   * form's messages only; see contact.ts) are secrets. */
   MAILER?: SendEmail;
   CONTACT_TO?: string;
+  CONTACT_FORM_TO?: string;
   CONTACT_FROM?: string;
   /** "1" = only serve requests that passed Cloudflare Access (pre-launch / maintenance mode). */
   REQUIRE_ACCESS?: string;
