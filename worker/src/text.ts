@@ -1,5 +1,5 @@
 import type { Env } from "./db";
-import { SEVERITY, severityList } from "./severity";
+import { SEVERITY, severityList } from "./levels";
 
 function text(body: string, cache = "public, max-age=3600"): Response {
   return new Response(body, {
