@@ -105,12 +105,13 @@ export function requestLine(req: Request, u: URL, status: number, ms: number, re
  * - "site": our own tools (pipeline, backfill and maintenance scripts name themselves so);
  * - "agent": an AI assistant fetching for a person right now (ChatGPT-User, Claude-User, ...), or
  *   anything Cloudflare files under "AI Assistant" (scripts run in OpenAI's sandboxes, say);
- * - "crawler": any other self-declared bot, or one Cloudflare verified;
+ * - "crawler": any other self-declared bot, one Cloudflare verified, or a browser on a cloud that
+ *   rents machines to scrapers (CLOUD_ASNS) when it isn't signed in;
  * - "person": a browser that sends what real browsers send (a Mozilla user-agent, an
  *   Accept-Language and Sec-Fetch headers);
  * - "script": everything else (curl, Python, browsers faked without the headers).
- * Crawlers that fake a full browser still count as "person" here; traffic.mjs filters those by
- * their pattern (one request per address, datacenter networks).
+ * Other crawlers that fake a full browser still count as "person" here; traffic.mjs filters those
+ * by their pattern (one request per address, datacenter networks).
  */
 export type Client = "site" | "agent" | "crawler" | "person" | "script";
 
@@ -129,6 +130,9 @@ const AGENTS: Array<[RegExp, string]> = [
   [/DuckAssistBot/i, "duckassist"],
   [/Meta-External(Fetcher|Agent)/i, "meta"],
 ];
+// Clouds whose machines fake full browsers by the thousand (Alibaba, Tencent, BytePlus), by AS
+// number since their address blocks go by other names ("ACEVILLE PTE.LTD.", "6 COLLYER QUAY").
+const CLOUD_ASNS = new Set([45102, 37963, 132203, 139341, 45090, 150436]);
 const BOT_UA = /bot\b|bot\/|crawl|spider|slurp|fetcher|scrap|preview|monitor|checker|archiver|\+https?:/i;
 
 export function clientOf(line: Record<string, unknown>): { client: Client; agent: string } {
@@ -142,6 +146,7 @@ export function clientOf(line: Record<string, unknown>): { client: Client; agent
   }
   if (cat || line.verifiedBot === true || BOT_UA.test(ua)) return { client: "crawler", agent: "" };
   const browser = ua.startsWith("Mozilla/") && !!line.lang && !!(line.secFetchDest || line.secFetchSite);
+  if (browser && CLOUD_ASNS.has(Number(line.asn)) && !line.signedIn) return { client: "crawler", agent: "" };
   return { client: browser ? "person" : "script", agent: "" };
 }
 
