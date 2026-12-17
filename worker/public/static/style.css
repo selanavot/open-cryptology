@@ -1331,6 +1331,8 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 /* A paper's text as a page (/YYYY/NNN/text) */
 .ft-by { margin: 0 0 .35rem; }
 .ft-links { margin: 0 0 .6rem; }
+.ft-cm { margin: 0 0 .6rem; }
+.ft-cm ul { margin: .15rem 0 0; padding-left: 1.2rem; font-size: .92rem; }
 .ft-note { font-size: .9rem; margin: 0 0 1.25rem; }
 .ft-page h2 { font-size: .95rem; font-weight: 650; margin: 1.5rem 0 .4rem; }
 .ft-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: .92rem; line-height: 1.5; margin: 0; }
