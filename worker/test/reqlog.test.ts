@@ -55,6 +55,10 @@ test("each request is labelled with the kind of client", () => {
   assert.deepEqual([person.client, person.agent], ["person", ""]);
   // a browser user-agent without what browsers send (the fake-Google-referrer scraper)
   assert.equal(lineFor({ "user-agent": CHROME, referer: "https://www.google.com/" }).client, "script");
+  // a full browser on a scrapers' cloud is a crawler, unless it's signed in
+  const cloud = { "user-agent": CHROME, "accept-language": "en-US", "sec-fetch-dest": "document" };
+  assert.equal(lineFor(cloud, { asn: 132203, asOrganization: "6 COLLYER QUAY" }).client, "crawler");
+  assert.equal(lineFor({ ...cloud, cookie: "__Host-oc_session=abc" }, { asn: 45102 }).client, "person");
   const gpt = lineFor({ "user-agent": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot" }, { verifiedBotCategory: "AI Assistant" });
   assert.deepEqual([gpt.client, gpt.agent], ["agent", "chatgpt"]);
   const cc = lineFor({ "user-agent": "Claude-User (claude-code/2.1.330; +https://support.anthropic.com/)" });

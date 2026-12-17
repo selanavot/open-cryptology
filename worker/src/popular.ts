@@ -12,7 +12,7 @@ const KEEP_DAYS = 35;
 // Crawlers that fake a full browser come from hosting networks; people mostly don't
 // (the same list as scripts/traffic.mjs).
 const DATACENTER =
-  /alibaba|amazon|aws|google cloud|google llc|microsoft|azure|oracle|hetzner|ovh|digitalocean|linode|akamai|vultr|leaseweb|hostroyale|oculus|truview|rackn|contabo|datacamp|m247|tencent|huawei cloud|scaleway|choopa|netutils|cirrascale|spartan host|code200|hostinger|ionos/i;
+  /alibaba|amazon|aws|google cloud|google llc|microsoft|azure|oracle|hetzner|ovh|digitalocean|linode|akamai|vultr|leaseweb|hostroyale|oculus|truview|rackn|contabo|datacamp|m247|tencent|aceville|collyer quay|byteplus|aliyun|huawei cloud|scaleway|choopa|netutils|cirrascale|spartan host|code200|hostinger|ionos/i;
 
 /** IPv6 addresses by their /64 (one machine rotates within it); IPv4 as is. */
 export function readerOf(ip: string): string {
