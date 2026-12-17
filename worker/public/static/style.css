@@ -979,9 +979,18 @@ a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underli
 
 /* Authorship pages (authors.ts) */
 .authors-evidence { white-space: pre-wrap; font-size: .78rem; background: var(--sand); border: 1px solid var(--line); border-radius: .375rem; padding: .5rem; margin: .35rem 0 0; }
-.authors-ask { display: grid; gap: .5rem; margin-top: .35rem; max-width: 32rem; }
-.authors-ask .btn { justify-self: start; }
+/* the claim page: the paper as plain text, then one box of rows; the form to the maintainers under it */
 .authors-claim .acct-main > .btn, .authors-claim .acct-main > form { align-self: flex-start; }
+.authors-paper { margin: 0 0 1.5rem; }
+.authors-paper .result-title { display: block; font-size: 1.05rem; line-height: 1.35; }
+.authors-paper .acct-sub { display: block; margin-top: .15rem; }
+.authors-more { margin-top: .9rem; }
+.authors-more[open] > summary { margin-bottom: .6rem; }
+.authors-ask { display: grid; gap: .5rem; max-width: 32rem; }
+.authors-ask .btn { justify-self: start; border-radius: .4rem; }
+.authors-ask p { margin: 0; }
+.authors-pick { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .2rem; }
+.authors-pick .form-select { flex: 0 1 auto; width: auto; max-width: 100%; }
 .authors-facts, .authors-history { list-style: none; padding: 0; margin: .15rem 0 .4rem; color: var(--muted); }
 .authors-facts strong { color: var(--text); }
 .authors-review .mod-actions { margin: .4rem 0 .2rem; }
