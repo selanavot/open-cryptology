@@ -4,7 +4,7 @@ import { publishUpload } from "./publish";
 import { activeContentScan, ipHash, overLimit, scanPdf } from "./uploadguard";
 import { authoredAt, verifyPdf } from "./verify";
 import { turnstileOk, turnstileWidget } from "./turnstile";
-import { aheadOfHarvest, canonicalId, confirmCurrent, eprintSize, getPaper, getSources, getVersion, getVersions, knownCopy, parseAuthors, type Env, type Paper } from "./db";
+import { aheadOfHarvest, canonicalId, commentStats, confirmCurrent, eprintSize, getPaper, getSources, getVersion, getVersions, knownCopy, parseAuthors, type Env, type Paper } from "./db";
 import { coverageChanged } from "./years";
 import { versionJson, versionsList } from "./versions";
 import { html, safeUrl, type Html } from "./html";
@@ -14,6 +14,7 @@ import { bibtex, licenseInfo, originalUrl, versionsUrl, type LicenseInfo } from 
 import { day, json } from "./pages";
 import { ogImage, paperHead, siteOrigin } from "./seo";
 import { commentsSection, loadThread, threadHasTex } from "./comments";
+import { commentInfo, commentsJson, setCommentHeaders } from "./commentinfo";
 import { authorHref, claimLink, linkedPositions } from "./authors";
 import { loadScans, scansSection } from "./scans";
 import { textDoc, textJson } from "./fulltext";
@@ -239,7 +240,7 @@ export async function servePdf(
 ): Promise<Response> {
   const id = canonicalId(year, num);
   const orig = originalUrl(env.ORIGIN_BASE, id);
-  const p = await getPaper(env, id);
+  const [p, comments] = await Promise.all([getPaper(env, id), commentStats(env, [id])]);
   const origin = new URL(req.url).origin;
   const missing = (msg: string, forScripts = msg, early = false) =>
     pdfProblem(req, 404, {
@@ -297,6 +298,7 @@ export async function servePdf(
   if (!stamp && p.pdf_maybe_stale) headers.set("x-mirror-note", "may-be-older-revision");
   if (p.withdrawn) headers.set("x-withdrawn", "1");
   if (obj0.pdf_source_date) headers.set("x-captured-at", obj0.pdf_source_date);
+  setCommentHeaders(headers, origin, id, comments?.(id));
 
   const inm = req.headers.get("if-none-match");
   if (etag && inm && inm.split(",").some((t) => t.trim().replace(/^W\//, "") === etag)) {
@@ -616,7 +618,9 @@ export async function apiPaper(
     );
   }
   const lic = licenseInfo(p, env.ORIGIN_BASE);
-  const [sources, versions, doc, reads] = await Promise.all([getSources(env, id), getVersions(env, id), textDoc(env, id), paperReads(env, id)]);
+  const [sources, versions, doc, reads, comments] = await Promise.all([
+    getSources(env, id), getVersions(env, id), textDoc(env, id), paperReads(env, id), commentInfo(env, id),
+  ]);
   const affs = p.affiliations ? parseAffiliations(p.affiliations) : null;
   return json({
     id,
@@ -639,6 +643,7 @@ export async function apiPaper(
     dates: { submitted: p.submitted, updated: p.updated, withdrawn: p.withdrawn ? p.withdrawn_on : null },
     withdrawn: !!p.withdrawn,
     withdrawn_on: p.withdrawn ? p.withdrawn_on : null,
+    comments: commentsJson(origin, id, comments),
     pdf: p.pdf_key
       ? {
           url: `${origin}/${id}.pdf`,

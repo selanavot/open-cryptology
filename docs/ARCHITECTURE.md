@@ -34,7 +34,9 @@ obtain and search for humans and AI assistants, while respecting each paper's li
 - `/YYYY/NNNN` — paper page (ePrint-like layout, yellow theme): title, authors, abstract,
   metadata (category, license, dates), PDF link if mirrored else upload form, link to the
   original ePrint page, BibTeX
-- `/YYYY/NNNN.pdf` — PDF from R2 with license headers (`Link: <license>; rel="license"`)
+- `/YYYY/NNNN.pdf` — PDF from R2 with license headers (`Link: <license>; rel="license"`) and the
+  paper's comment counts (`X-Comments`, `X-Open-Issues`, `Link: <comments>; rel="replies"`); the
+  text, JSON and search views say the same in their bodies (`worker/src/commentinfo.ts`)
 - `/YYYY/NNNN/versions/<stamp>.pdf` — one stored version (see `docs/VERSIONS.md`)
 - `/YYYY/NNNN/upload` (POST) — upload (live if verified, else quarantine); `/api/upload/YYYY/NNNN`
   (POST) — the same for agents, JSON: 201 live, 202 queued for review, 202 held (paper not listed yet)

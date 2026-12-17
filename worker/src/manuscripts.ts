@@ -7,7 +7,8 @@
 // author an ORCID iD (shown) and an email (never shown or served), so that people who sign in with
 // them can be recognized as authors later; neither is verified when posted.
 import { EVENT_COLS } from "./events";
-import { commentCounts, type Env } from "./db";
+import { commentCounts, commentStats, type Env } from "./db";
+import { commentInfo, commentsJson, countJson, setCommentHeaders } from "./commentinfo";
 import { html, raw, safeUrl, type Html } from "./html";
 import { commentCount, pageTitle, pager } from "./ui";
 import { followButton } from "./follows";
@@ -200,7 +201,8 @@ export async function manuscriptJson(env: Env, origin: string, id: string): Prom
   const { m, versions } = got;
   if (m.removed_at) return { id: m.id, removed: true };
   const v = versions[0];
-  const up = (await publicUsers(env, [m.uploader_id])).get(m.uploader_id);
+  const [people, comments] = await Promise.all([publicUsers(env, [m.uploader_id]), commentInfo(env, m.id)]);
+  const up = people.get(m.uploader_id);
   return {
     id: m.id,
     url: `${origin}/${m.id}`,
@@ -215,6 +217,7 @@ export async function manuscriptJson(env: Env, origin: string, id: string): Prom
     version: v.v,
     versions: versions.map((x) => ({ v: x.v, created_at: x.created_at })),
     withdrawn: m.withdrawn_at ? { at: m.withdrawn_at, reason: m.withdrawn_reason } : null,
+    comments: commentsJson(origin, m.id, comments),
     cite_as: `Open Cryptology ${m.id}`,
     bibtex: bibtex(m, v, origin),
   };
@@ -223,7 +226,10 @@ export async function manuscriptJson(env: Env, origin: string, id: string): Prom
 /** The newest manuscripts as JSON (for GET /api/manuscripts). */
 export async function latestManuscriptsJson(env: Env, origin: string, limit: number): Promise<Record<string, unknown>[]> {
   const r = await env.DB.prepare(`${LIST_SQL} ORDER BY m.created_at DESC LIMIT ?1`).bind(limit).all<Row>();
-  const people = await publicUsers(env, [...new Set(r.results.map((x) => x.uploader_id))]);
+  const [people, comments] = await Promise.all([
+    publicUsers(env, [...new Set(r.results.map((x) => x.uploader_id))]),
+    commentStats(env, r.results.map((x) => x.id)),
+  ]);
   return r.results.map((x) => {
     const up = people.get(x.uploader_id);
     return {
@@ -234,6 +240,7 @@ export async function latestManuscriptsJson(env: Env, origin: string, limit: num
       authors: authorsOf(x),
       uploaded_by: up && !up.deleted ? { name: up.displayName, profile_url: `${origin}/u/${up.id}` } : null,
       withdrawn: !!x.withdrawn_at,
+      comments: countJson(origin, x.id, comments?.(x.id)),
     };
   });
 }
@@ -327,6 +334,7 @@ async function manuscriptFile(env: Env, req: Request, id: string): Promise<Respo
     etag,
   });
   if (m.withdrawn_at) headers.set("x-withdrawn", "1");
+  setCommentHeaders(headers, new URL(req.url).origin, m.id, (await commentStats(env, [m.id]))?.(m.id));
   const inm = req.headers.get("if-none-match");
   if (inm && inm.split(",").some((t) => t.trim().replace(/^W\//, "") === etag)) return new Response(null, { status: 304, headers });
   const obj = v.file_key ? await (req.method === "HEAD" ? env.PDFS.head(v.file_key) : env.PDFS.get(v.file_key)) : null;

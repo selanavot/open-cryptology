@@ -1,4 +1,5 @@
-import { commentCounts, homeData, parseAuthors, search, toFtsQuery, unknownOperator, type Env, type ListItem, type SearchHit } from "./db";
+import { commentCounts, commentStats, homeData, parseAuthors, search, toFtsQuery, unknownOperator, type Env, type ListItem, type SearchHit } from "./db";
+import { countJson } from "./commentinfo";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
 import { apiFulltext, wantsFulltext } from "./fulltext";
 import { RANKED_MAX, rankedSearch, type RankedHit } from "./rank";
@@ -354,6 +355,7 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
   const { total, totalAllTerms, hits, error, timing } = beyond
     ? { total: 0, totalAllTerms: null, hits: [], error: undefined, timing: "" }
     : await runSearch(env, sp);
+  const comments = await commentStats(env, hits.map((h) => h.id));
   const totalPages = Math.min(MAX_PAGE, Math.ceil(total / PER_PAGE));
   const next = sp.page < totalPages ? (() => { const u = new URL(url); u.searchParams.set("page", String(sp.page + 1)); return u.toString(); })() : null;
   return json(
@@ -385,6 +387,7 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
               best_page: h.page ? { page: h.page, snippet: stripMarks(h.page_snip ?? ""), pdf_url: `${origin}/${h.id}.pdf#page=${h.page}` } : null,
             }
           : {}),
+        comments: countJson(origin, h.id, comments?.(h.id)),
         url: `${origin}/${h.id}`,
         api_url: `${origin}/api/papers/${h.id}`,
         pdf_url: h.has_pdf ? `${origin}/${h.id}.pdf` : null,
