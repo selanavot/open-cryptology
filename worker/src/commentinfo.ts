@@ -9,7 +9,7 @@
 // read, a view leaves them out (JSON: null) rather than say there are none.
 import { commentStats, type CommentStats, type Env } from "./db";
 import { html, type Html } from "./html";
-import { SEVERITY_KEYS } from "./severity";
+import { SEVERITY_KEYS } from "./levels";
 
 /** Titles listed per paper; the rest are behind the link. */
 const POSTS = 10;

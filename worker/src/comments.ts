@@ -60,7 +60,7 @@ import { authorIds } from "./authors";
 import { hideComment, REPORT_LOGIN, reportHref } from "./moderation";
 import { EVENT_COLS, eventStmt, newCommentEvent } from "./events";
 import { followButton, followOnPost } from "./follows";
-import { SEVERITY, SEVERITY_KEYS, severityLevel, severityList, type Severity } from "./severity";
+import { SEVERITY, SEVERITY_KEYS, severityLevel, severityList, type Severity } from "./levels";
 
 export const MAX_BODY = 10_000;
 export const MAX_TITLE = 200;
