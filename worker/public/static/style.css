@@ -533,7 +533,8 @@ ul.versions small { display: block; }
 .acct-field { flex: 0 0 5.5rem; font-weight: 600; font-size: .9rem; }
 .acct-row-top > .acct-field { padding-top: .35rem; }
 .acct-input { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; }
-.acct-input .form-control { max-width: 26rem; }
+.acct-input .form-control, .acct-input .form-select { max-width: 26rem; }
+.acct-section[id] { scroll-margin-top: calc(var(--nav-h) + 1rem); }
 .acct-row-end { justify-content: flex-end; gap: 1rem; }
 .profile-form .acct-row-top { flex-wrap: wrap; }
 .photo-pick { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: .9rem; }

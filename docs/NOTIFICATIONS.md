@@ -1,10 +1,10 @@
 # Notifications
 
 The bell in the navbar, `/notifications`, and the Follow buttons on papers, manuscripts and
-conversations. In the app only; there are no emails yet. Code: `worker/src/follows.ts` (what people
-follow, the button), `notify.ts` (writes the notifications), `notifications.ts` (pages and routes),
-`setupNotifications` in `app.js`. Tables: the `notifications` section of `db/schema.sql`. Tests:
-`worker/test/notifications.test.ts`.
+conversations, and a daily email. Code: `worker/src/follows.ts` (what people follow, the button),
+`notify.ts` (writes the notifications), `notifications.ts` (pages and routes), `notifymail.ts` (the
+email), `setupNotifications` in `app.js`. Tables: the `notifications` and `notification emails`
+sections of `db/schema.sql`. Tests: `worker/test/notifications.test.ts`, `notifymail.test.ts`.
 
 ## Following
 
@@ -31,6 +31,26 @@ back). Uploads are anonymous, so someone who uploads a PDF to a paper they follo
 that happens in one conversation shows as one entry, and opening it marks all of it read. A bot's posts
 on one paper on one day show as one entry too, as they come in bursts. Someone newly linked to a paper finds its earlier posts among
 their notifications. A scan's result is read once the person is on the paper's page and it shows there.
+
+## The daily email
+
+- One email a day at most, with what is new and still unread; nothing new, or all of it read in the
+  app, no email. It says what the list says (subject, who did what, the paper), not the comments' text.
+- Everyone with an email on a log-in method gets it until they turn it off: on `/account`, where they
+  can also pick among their addresses, or with the link in the email, which needs no log-in. Mail
+  apps' own unsubscribe button works too (RFC 8058).
+- The end of a scan isn't emailed: it takes minutes, and the email could come a day later.
+- Links go to `/notifications/<id>`, which marks the entry read. Each carries the person's key
+  (`users.email_key`), so they also lead on when signed out, marking nothing. The key does only that
+  and the switch. Opening the switch's link changes nothing until its button is pressed, as some mail
+  systems open every link.
+
+`sendDigests()` runs in the hourly cron. A day's emails come due at 14:00 UTC; later runs send what an
+earlier one couldn't. Notifications are claimed (`emailed_at`) before the email is sent, so none goes
+out twice; after a passing failure they are given back, and after three in a row the run stops.
+Nothing older than three days is emailed. Cloudflare stops sending to addresses that bounce or report
+us as spam. The sender is `NOTIFY_FROM` in `wrangler.jsonc`: without it nothing is sent, so removing
+it and deploying stops all emails.
 
 ## How it is written
 

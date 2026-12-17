@@ -2,7 +2,9 @@
 // people follow, notify.ts writes the notifications). Cookie sessions only; nothing here is cached.
 //
 //   GET  /notifications              the list: ?show=unread | papers | conversations | following, ?page=
-//   GET  /notifications/<id>         marks it read and goes to what it is about
+//   GET  /notifications/<id>         marks it read and goes to what it is about; with the key from an
+//                                    email (notifymail.ts), goes there signed out too, marking nothing
+//   *    /notifications/email        the daily email's switch (notifymail.ts)
 //   GET  /notifications/panel        the latest few, as a fragment for the bell (app.js)
 //   GET  /notifications/state?on=    JSON: how many are unread; what the person follows on one paper
 //   POST /notifications/read         id=, or all=1; answers {at}, which /unread takes to undo it. Or
@@ -18,13 +20,14 @@ import { followButton, followsPost, followStates, OWN_SQL, setFollow, type Follo
 import { html, raw, type Html } from "./html";
 import { hasTex, messagePage, page } from "./layout";
 import type { NotificationKind } from "./notify";
+import { handleEmailPage, keyOwner } from "./notifymail";
 import { day } from "./pages";
 import { pager, pageTitle, pills, row, rows, shortAuthors } from "./ui";
 
 const PER_PAGE = 30;
 const IN_PANEL = 6;
 const NO_STORE = { "cache-control": "no-store" };
-const PATH_RE = /^\/notifications(?:\/(panel|state|read|unread|follow|\d{1,15}))?\/?$/;
+const PATH_RE = /^\/notifications(?:\/(panel|state|read|unread|follow|email|\d{1,15}))?\/?$/;
 const TARGET_RE = /^(?:\d{4}\/\d{3,6}|\d{4}-\d{2}-\d{2}\/\d{1,4})$/;
 
 export const isNotificationsPath = (path: string): boolean => PATH_RE.test(path);
@@ -32,7 +35,7 @@ export const isNotificationsPath = (path: string): boolean => PATH_RE.test(path)
 // ---------------------------------------------------------------------------------------------
 // reading them: one entry per group (notifications.grp)
 
-interface Entry {
+export interface Entry {
   id: number;
   kind: NotificationKind;
   target: string;
@@ -62,7 +65,8 @@ const WHERE: Record<Exclude<Show, "following">, string> = {
 const OF = (what: "title" | "authors", t: string) =>
   `COALESCE((SELECT ${what} FROM papers WHERE id = ${t}), (SELECT ${what} FROM manuscript_versions WHERE manuscript_id = ${t} ORDER BY v DESC LIMIT 1))`;
 
-async function entries(env: Env, userId: string, show: Exclude<Show, "following">, limit: number, offset = 0): Promise<Entry[]> {
+/** Notifications as entries, newest first; `where` narrows them, with `binds` from ?4 on. */
+export async function groupsOf(env: Env, userId: string, where: string, binds: unknown[], limit: number, offset = 0): Promise<Entry[]> {
   // A group shows as its newest row; a conversation with unread ones, as the one that matters most
   // to the person (they were mentioned, then answered).
   const r = await env.DB.prepare(
@@ -71,13 +75,16 @@ async function entries(env: Env, userId: string, show: Exclude<Show, "following"
                     MAX(n.at) OVER (PARTITION BY n.grp) AS latest, SUM(n.read_at IS NULL) OVER (PARTITION BY n.grp) AS unread,
                     COUNT(*) OVER (PARTITION BY n.grp, n.read_at IS NULL) AS n, SUM(COALESCE(c.kind = 'issue', 0)) OVER (PARTITION BY n.grp, n.read_at IS NULL) AS issues,
                     ROW_NUMBER() OVER (PARTITION BY n.grp ORDER BY n.read_at IS NOT NULL, n.read_at IS NULL AND n.kind = 'mention' DESC, n.read_at IS NULL AND n.kind = 'reply_you' DESC, n.at DESC, n.id DESC) AS place
-               FROM notifications n LEFT JOIN comments c ON c.id = n.comment WHERE n.user_id = ?1 ${WHERE[show]}) g
+               FROM notifications n LEFT JOIN comments c ON c.id = n.comment WHERE n.user_id = ?1 ${where}) g
       WHERE g.place = 1 ORDER BY g.latest DESC, g.id DESC LIMIT ?2 OFFSET ?3`,
   )
-    .bind(userId, limit, offset)
+    .bind(userId, limit, offset, ...binds)
     .all<Entry>();
   return r.results;
 }
+
+const entries = (env: Env, userId: string, show: Exclude<Show, "following">, limit: number, offset = 0): Promise<Entry[]> =>
+  groupsOf(env, userId, WHERE[show], [], limit, offset);
 
 const count = async (env: Env, userId: string, show: Exclude<Show, "following">): Promise<number> =>
   (await env.DB.prepare(`SELECT COUNT(DISTINCT n.grp) AS n FROM notifications n WHERE n.user_id = ?1 ${WHERE[show]}`).bind(userId).first<{ n: number }>())?.n ?? 0;
@@ -130,16 +137,31 @@ const CHECK = raw(
   `<svg class="bell" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 3.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13zM7.2 10.2l1.9 1.9 3.7-3.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 );
 
-/** Entries as list rows. With `tools`, each has its buttons: mark as read, and unfollow what it came
- *  from (the conversation, or the paper). */
-async function entryRows(env: Env, list: Entry[], tools?: { states: Map<string, FollowState>; next: string }): Promise<Html[]> {
+/** What an entry says: its subject, who did what, and the paper it is on (null when that is the subject). */
+export async function describe(env: Env, list: Entry[]): Promise<{ subject: string; who: string | null; bot: boolean; did: string; more: string; paper: string | null }[]> {
   const people = await publicUsers(env, list.flatMap((e) => e.actor ?? []));
   return list.map((e) => {
     const who = e.actor ? people.get(e.actor) : undefined;
     const paper = e.paper_title ?? e.target;
     const subject = !several(e) && e.post_title ? e.post_title : paper;
-    const more = IN_CONVERSATION.has(e.kind) && e.unread > 1 ? ` · ${e.unread - 1} more new` : "";
-    const name = who && html`${who.displayName}${!who.deleted && who.botBio !== null ? html` <span class="cm-flair cm-flair-bot">Bot</span>` : ""} `;
+    return {
+      subject,
+      who: who?.displayName ?? null,
+      bot: !!who && !who.deleted && who.botBio !== null,
+      did: what(e),
+      more: IN_CONVERSATION.has(e.kind) && e.unread > 1 ? ` · ${e.unread - 1} more new` : "",
+      paper: subject === paper ? null : paper,
+    };
+  });
+}
+
+/** Entries as list rows. With `tools`, each has its buttons: mark as read, and unfollow what it came
+ *  from (the conversation, or the paper). */
+async function entryRows(env: Env, list: Entry[], tools?: { states: Map<string, FollowState>; next: string }): Promise<Html[]> {
+  const said = await describe(env, list);
+  return list.map((e, i) => {
+    const { subject, who, bot, did, more, paper } = said[i];
+    const name = who !== null && html`${who}${bot ? html` <span class="cm-flair cm-flair-bot">Bot</span>` : ""} `;
     const st = tools?.states.get(e.target);
     const follow =
       tools && st
@@ -155,7 +177,7 @@ async function entryRows(env: Env, list: Entry[], tools?: { states: Map<string, 
         : "";
     return row(
       html`<a class="result-title tex" href="/notifications/${e.id}" rel="nofollow">${subject}</a>`,
-      html`${name}${what(e)}${more}${subject === paper ? "" : html` · <span class="tex">${paper}</span>`}`,
+      html`${name}${did}${more}${paper === null ? "" : html` · <span class="tex">${paper}</span>`}`,
       html`<time datetime="${e.latest}">${day(e.latest)}</time>`,
       { cls: e.unread ? "nt is-unread" : "nt", corner: tools ? html`<div class="nt-tools">${read}${follow}</div>` : "" },
     );
@@ -306,8 +328,17 @@ async function followable(env: Env, target: string, post: number): Promise<boole
   return !!r?.ok;
 }
 
+/** One of a person's notifications, for where it leads. */
+const oneEntry = (env: Env, userId: string, id: number) =>
+  env.DB.prepare(
+    "SELECT n.kind, n.target, n.post, n.comment, n.data, (SELECT COALESCE(NULLIF(SUM(g.read_at IS NULL), 0), COUNT(*)) FROM notifications g WHERE g.user_id = n.user_id AND g.grp = n.grp) AS n FROM notifications n WHERE n.id = ?1 AND n.user_id = ?2",
+  )
+    .bind(id, userId)
+    .first<Pick<Entry, "kind" | "target" | "post" | "comment" | "data" | "n">>();
+
 export async function handleNotifications(req: Request, env: Env, url: URL): Promise<Response> {
   const part = PATH_RE.exec(url.pathname)![1] ?? "";
+  if (part === "email") return handleEmailPage(req, env, url);
   const isPost = part === "read" || part === "unread" || part === "follow";
   if (isPost ? req.method !== "POST" : req.method !== "GET" && req.method !== "HEAD")
     return new Response("Method not allowed\n", { status: 405, headers: { allow: isPost ? "POST" : "GET, HEAD", "content-type": "text/plain" } });
@@ -318,6 +349,13 @@ export async function handleNotifications(req: Request, env: Env, url: URL): Pro
   const next = f.has("next") ? safeNext(field("next")) : TARGET_RE.test(target) ? `/${target}${field("post") ? `#comment-${Number(field("post"))}` : ""}` : "/notifications";
 
   const a = await requireUser(env, req);
+  // A link in an email, opened where nobody or someone else is signed in.
+  const key = /^\d+$/.test(part) ? url.searchParams.get("key") : null;
+  const owner = key ? await keyOwner(env, key) : null;
+  if (owner && (isAuthFailure(a) || a.user.id !== owner)) {
+    const e = await oneEntry(env, owner, Number(part));
+    return redirect303(e ? await hrefOf(env, e) : "/notifications");
+  }
   if (isAuthFailure(a)) {
     if (wantsJson) return json({ error: a.code }, a.status, NO_STORE);
     if (part === "panel") return new Response(null, { status: a.status, headers: NO_STORE });
@@ -337,11 +375,7 @@ export async function handleNotifications(req: Request, env: Env, url: URL): Pro
 
   if (!isPost) {
     const id = Number(part);
-    const e = await env.DB.prepare(
-      "SELECT n.kind, n.target, n.post, n.comment, n.data, (SELECT COALESCE(NULLIF(SUM(g.read_at IS NULL), 0), COUNT(*)) FROM notifications g WHERE g.user_id = n.user_id AND g.grp = n.grp) AS n FROM notifications n WHERE n.id = ?1 AND n.user_id = ?2",
-    )
-      .bind(id, u.id)
-      .first<Pick<Entry, "kind" | "target" | "post" | "comment" | "data" | "n">>();
+    const e = await oneEntry(env, u.id, id);
     if (!e) return redirect303("/notifications");
     await markRead(GROUP_OF, id);
     // They are about to see the conversation: whatever else is new in it is read too.

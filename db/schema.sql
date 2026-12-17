@@ -674,3 +674,16 @@ INSERT OR IGNORE INTO meta (key, value) VALUES ('notify_author', '0');
 INSERT OR IGNORE INTO meta (key, value) SELECT 'notify_decisions_after', CAST(COALESCE(MAX(id), 0) AS TEXT) FROM author_log;
 -- An account and the ones merged into it, looked up on every signed-in page view.
 CREATE INDEX IF NOT EXISTS users_merged ON users(merged_into) WHERE merged_into IS NOT NULL;
+
+-- notification emails (2026-12): worker/src/notifymail.ts, docs/NOTIFICATIONS.md. Run once on an
+-- existing database, before the code that needs it, with:
+--   sed -n '/^-- notification emails (2026-12)/,$p' db/schema.sql
+-- (the ALTERs fail with "duplicate column" if run twice).
+-- When a notification went out in the day's email. What was there before the emails never goes out.
+ALTER TABLE notifications ADD COLUMN emailed_at TEXT;
+UPDATE notifications SET emailed_at = at WHERE emailed_at IS NULL;
+CREATE INDEX IF NOT EXISTS notifications_to_email ON notifications(user_id, at) WHERE read_at IS NULL AND emailed_at IS NULL AND kind <> 'scan';
+ALTER TABLE users ADD COLUMN email_off_at TEXT;  -- set while the person wants no emails; NULL = they get them
+ALTER TABLE users ADD COLUMN email_to TEXT;      -- which of their log-in methods' emails; NULL = the first one's
+ALTER TABLE users ADD COLUMN email_key TEXT;     -- in the links of their emails: turns the emails off, no log-in needed
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users(email_key) WHERE email_key IS NOT NULL;

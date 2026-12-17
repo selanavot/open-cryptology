@@ -35,6 +35,7 @@ import { apiEvents } from "./events";
 import { settleHeld } from "./early";
 import { handleNotifications, isNotificationsPath } from "./notifications";
 import { fanOut } from "./notify";
+import { sendDigests } from "./notifymail";
 
 // /YYYY/NNNN, optional trailing slash, .pdf, .md (the PDF's text; /text is the same as a web page),
 // /upload, or /versions/<stamp>.pdf (one stored version, stamp = capture time YYYYMMDDThhmmssZ).
@@ -364,8 +365,15 @@ export default {
             (e) => console.error("author links email failed", e instanceof Error ? e.message : String(e)),
           ),
         );
-      // What the metadata harvest added to the event stream (notify.ts).
-      ctx.waitUntil(notifyPeople(env));
+      // What the metadata harvest added to the event stream (notify.ts), then the day's emails.
+      ctx.waitUntil(
+        notifyPeople(env)
+          .then(() => sendDigests(env))
+          .then(
+            (n) => n && console.log("notification emails sent", n),
+            (e) => console.error("notification emails failed", e instanceof Error ? e.stack : String(e)),
+          ),
+      );
       // New and changed papers into the search vectors (dense.ts).
       ctx.waitUntil(
         syncVectors(env).then(

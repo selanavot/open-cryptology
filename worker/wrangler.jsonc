@@ -60,6 +60,9 @@
     "ISSUES_URL": "https://github.com/selanavot/open-cryptology/issues",
     "ORIGIN_BASE": "https://eprint.iacr.org",
     "CONTACT_FROM": "contact@opencryptology.org",
+    // The daily notification email's sender (src/notifymail.ts). It goes to people, not to verified
+    // destinations, so the domain must be onboarded in Cloudflare Email Sending. Remove it to stop them.
+    "NOTIFY_FROM": "notifications@opencryptology.org",
     "TURNSTILE_SITEKEY": "0x4AAAAAAF8BmDcmx1GIL55a",
     // Cloudflare Web Analytics (cookieless; counts people in browsers, not agents). Public token.
     "CF_BEACON_TOKEN": "cd6f3afe96b6471d9c889391a0eb8a0e",

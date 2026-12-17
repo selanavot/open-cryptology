@@ -150,7 +150,7 @@ const nextId = (p: string) => (p === "b" ? `bot-${randomId(8)}` : randomId());
 export async function testWorker(over: Partial<Env> = {}) {
   const d1 = new FakeD1();
   const r2 = new FakeR2();
-  const mail: { to: string; subject: string; text: string }[] = [];
+  const mail: { to: string; subject: string; text: string; html: string; from: string; headers: Record<string, string> }[] = [];
   const env = {
     DB: d1 as unknown as D1Database,
     PDFS: r2 as unknown as R2Bucket,
@@ -165,8 +165,8 @@ export async function testWorker(over: Partial<Env> = {}) {
     CONTACT_TO: "maintainer@example.test",
     CONTACT_FROM: "contact@example.test",
     MAILER: {
-      send: async (m: { to: string; subject?: string; text?: string; raw?: unknown }) => {
-        mail.push({ to: String(m.to), subject: String(m.subject ?? ""), text: String(m.text ?? "") });
+      send: async (m: { to: string; subject?: string; text?: string; html?: string; from?: { email: string }; headers?: Record<string, string>; raw?: unknown }) => {
+        mail.push({ to: String(m.to), subject: String(m.subject ?? ""), text: String(m.text ?? ""), html: String(m.html ?? ""), from: m.from?.email ?? "", headers: m.headers ?? {} });
       },
     } as unknown as SendEmail,
     ...over,

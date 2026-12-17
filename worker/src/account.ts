@@ -47,6 +47,7 @@ import {
 } from "./auth";
 import { AVATAR_MAX } from "./bots";
 import { loginButtons, PROVIDER_ICON, PROVIDERS, providerHref } from "./login";
+import { chooseEmail, emailChoice } from "./notifymail";
 import { CLAIM_LOGIN, CLAIM_NOTE, FIND, papersOf, pendingRequestsOf } from "./authors";
 
 export const isAccountPath = (path: string): boolean => path === "/account" || path === "/account/merge";
@@ -138,6 +139,7 @@ const SAVED: Record<string, string> = {
   "name-reset": "Name reset.",
   "photo-removed": "Photo removed.",
   linked: "Connected.",
+  email: "Saved.",
 };
 
 const SUSPENDED = "Your account is suspended.";
@@ -213,6 +215,26 @@ function profileCard(u: User, d: { name: string; status: string; website: string
 </section>`;
 }
 
+/** Where the daily notification email goes, or that it is off; nothing without an address. */
+async function emailCard(env: Env, u: User): Promise<Html | ""> {
+  const { addresses, to } = await emailChoice(env, u.id);
+  if (!addresses.length) return "";
+  return html`<section class="acct-section" id="email">
+  <h2 class="acct-h">Notifications</h2>
+  <form method="post" action="/account" class="acct-card email-form">
+    <input type="hidden" name="action" value="email">
+    <div class="acct-row">
+      <label class="acct-field" for="email-to">Daily email</label>
+      <span class="acct-input"><select class="form-select form-select-sm" id="email-to" name="to">
+        ${addresses.map((x) => html`<option value="${x}"${x === to ? raw(" selected") : ""}>${x}</option>`)}
+        <option value=""${to === null ? raw(" selected") : ""}>Off</option>
+      </select></span>
+      <button class="btn btn-sm btn-outline-dark" type="submit">Save</button>
+    </div>
+  </form>
+</section>`;
+}
+
 async function accountPage(env: Env, a: Actor, notice: Notice, status = 200): Promise<Response> {
   const u = a.user;
   const emails = await accountEmails(env, u.id);
@@ -261,6 +283,8 @@ ${u.botBio === null && profileCard(u, notice.draft ?? { name: u.displayName, sta
     })}
   </ul>
 </section>
+
+${u.botBio === null && (await emailCard(env, u))}
 
 ${u.botBio === null &&
 html`<section class="acct-section">
@@ -395,6 +419,11 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     if (jpeg) await setPhoto(env, u.id, "upload", jpeg);
     else if (PHOTO_CHOICES.includes(choice) && choice !== shownPhoto(u) && photoOptions(u).some((o) => o.value === choice)) await setPhoto(env, u.id, choice);
     return withCookie("profile");
+  }
+  if (action === "email") {
+    const to = form.get("to")?.toString() ?? "";
+    if (!(await chooseEmail(env, a.user.id, to || null))) return accountPage(env, a, { err: "That isn’t an email on your log-in methods." }, 400);
+    return redirect303("/account?saved=email#email");
   }
   if (action === "photo-remove") {
     await removePhoto(env, a.user.id);
