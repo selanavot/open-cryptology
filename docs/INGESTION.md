@@ -23,6 +23,9 @@ pipeline against Wrangler's emulated D1/R2 instead (`pipeline/README.md`).
   the `events` table must exist in production D1 before a harvest with that code runs.
   - **Secret:** repository secret `CLOUDFLARE_API_TOKEN`, a Cloudflare API token with
     *Account > D1 > Edit* on the maintainer's account (Settings > Secrets and variables > Actions).
+  - **Blocked runner:** ePrint blocks some of the addresses GitHub's runners share ("Your IP address
+    has been blocked"). When that happens before anything was read, the script exits 75 and the
+    workflow tries once more on another runner. A second block fails the run.
   - **Failure alerts:** the script exits non-zero (and the run fails) on any HTTP status other
     than 200, a non-OAI body (Cloudflare challenge/block page: reported as "blocked"), an OAI error
     other than `noRecordsMatch`, or a D1 API error. GitHub emails the repo owner about failed
