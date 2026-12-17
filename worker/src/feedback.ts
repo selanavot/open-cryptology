@@ -108,7 +108,7 @@ export async function handleFeedback(req: Request, env: Env, url: URL): Promise<
   try {
     await env.MAILER.send({
       from: { name: `${env.SITE_NAME} agent feedback`, email: env.CONTACT_FROM },
-      to: env.CONTACT_TO,
+      to: env.CONTACT_FORM_TO || env.CONTACT_TO,
       ...(EMAIL_RE.test(contact) ? { replyTo: contact } : {}),
       subject: `[${env.SITE_NAME}] agent ${kind}: ${summary.slice(0, 80)}`,
       text: text.join("\n"),

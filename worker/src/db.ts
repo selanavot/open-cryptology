@@ -14,8 +14,8 @@ export interface Env {
   REPO_URL: string;
   ISSUES_URL: string;
   ORIGIN_BASE: string;
-  /** Contact form (optional): send_email binding + addresses. CONTACT_TO and CONTACT_FORM_TO (the
-   * form's messages only; see contact.ts) are secrets. */
+  /** Contact form (optional): send_email binding + addresses. CONTACT_TO and CONTACT_FORM_TO (what
+   * people and agents write; see contact.ts) are secrets. */
   MAILER?: SendEmail;
   CONTACT_TO?: string;
   CONTACT_FORM_TO?: string;

@@ -7,8 +7,9 @@ import { pageTitle } from "./ui";
 // Contact form → email to the maintainer via Cloudflare Email Routing (send_email binding).
 // The destination address lives in the CONTACT_TO secret (never in git) and must be a verified
 // destination in Email Routing. CONTACT_FROM must be an address on the zone with Email Routing.
-// CONTACT_FORM_TO (optional secret) is where this form's messages go instead: an address on the
-// zone that the maintainer also sends from, so their replies come from it and not from CONTACT_TO.
+// CONTACT_FORM_TO (optional secret) is where this form's messages and agents' reports (feedback.ts)
+// go instead: an address on the zone that the maintainer also sends from, so their replies come
+// from it and not from CONTACT_TO.
 // Spam protection: honeypot, same-origin check, Turnstile, plus a zone rate-limiting rule.
 
 const TOPICS: Record<string, string> = {
