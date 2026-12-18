@@ -520,7 +520,7 @@ test("the uploader is an author at once, listed or not, and stays one", async ()
 
   // Nothing takes them off but a maintainer.
   const claim = await t.text(`/${id}/authors/claim`, up);
-  assert.match(claim, /You're an author of this manuscript/);
+  assert.match(claim, /You(?:'|&#39;)re an author of this manuscript/);
   assert.match(claim, /as the uploader/);
   assert.doesNotMatch(claim, /Remove me/);
   await t.form(`/${id}/authors/claim`, { action: "remove" }, up);
@@ -530,7 +530,7 @@ test("the uploader is an author at once, listed or not, and stays one", async ()
 
   // Listed under the account's name: that name links to them.
   const ada = await t.person({ name: "Ada Lovelace" });
-  r = await t.multipart("/submit", msForm(null as unknown as string, "On Lattices III"), ada);
+  r = await t.multipart("/submit", msForm("", "On Lattices III"), ada);
   assert.equal(r.status, 303, await r.clone().text());
   const id2 = r.headers.get("location")!.slice(1);
   assert.deepEqual(of(id2), [[ada.id, 0, "uploader"]]);
