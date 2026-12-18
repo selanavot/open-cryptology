@@ -53,6 +53,8 @@ const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts
 const POLL_SECONDS = 10; // what we tell a bot: how often to ask for its requests
 const PROGRESS_MAX = 120;
 const URL_MAX = 300;
+const SUMMARY_MAX = 300; // a finished run's line about the paper
+const MODEL_MAX = 80;
 const POSTED_MAX = 100; // comments one run may list
 const CARDS_MAX = 60; // comments one row opens
 const SKEW_MS = 5 * 60_000; // how far ahead of our clock a reported finished_at may be
@@ -70,9 +72,12 @@ interface Row {
   started_at: string | null;
   updated_at: string;
   finished_at: string | null;
+  summary: string | null; // a finished run's line about the paper (a review's: what it found)
+  found: string | null; // JSON: its counts of findings by severity, {"critical": 0, "high": 1, ...}
+  model: string | null; // the model that made it
 }
 /** Every column but requested_by, which no query here reads back. */
-const COLS = "bot_id, target, version, state, progress, report_url, posted, requested_at, started_at, updated_at, finished_at";
+const COLS = "bot_id, target, version, state, progress, report_url, posted, requested_at, started_at, updated_at, finished_at, summary, found, model";
 const postedIds = (r: Row | undefined): number[] => {
   try {
     const a: unknown = JSON.parse(r?.posted ?? "[]");
@@ -81,6 +86,19 @@ const postedIds = (r: Row | undefined): number[] => {
     return [];
   }
 };
+/** A run's counts of findings by severity, from its JSON; null when it sent none. */
+const foundCounts = (json: string | null | undefined): Record<string, number> | null => {
+  try {
+    const o: unknown = JSON.parse(json ?? "null");
+    if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+    return Object.fromEntries(SEVERITY.map((l) => [l.key, Number((o as Record<string, unknown>)[l.key]) || 0]));
+  } catch {
+    return null;
+  }
+};
+/** The worst severity a run found, by its counts. */
+const worstFound = (found: Record<string, number> | null): string | null => SEVERITY.find((l) => (found?.[l.key] ?? 0) > 0)?.key ?? null;
+
 /** Orders two copies of one paper or manuscript, newest first: stamps are all one length and sort as
  *  dates, and a manuscript's versions are numbers ("10" is after "9"). */
 const newestFirst = (a: string, b: string): number => b.length - a.length || (a < b ? 1 : a > b ? -1 : 0);
@@ -125,6 +143,9 @@ export interface BotScan {
   ids: { own: number[]; away: number[]; got: number[] };
   reports: boolean; // it reports scans: its row has the "Received" line, and its posts aren't reads
   canRun: boolean; // Run now shows
+  summary: string | null; // the shown read's line about the paper, if its run sent one
+  found: Record<string, number> | null; // and its counts of findings by severity
+  model: string | null; // and the model that made it
 }
 export interface Scans {
   target: string;
@@ -133,7 +154,8 @@ export interface Scans {
   soon: User | null; // the bot listed as coming soon (SOON)
 }
 
-/** A registered bot listed under the others as "Coming soon". Approving it ends that (then drop this). */
+/** A registered bot listed under the others as "Coming soon" until it first asks for work (GET /api/scans/requests),
+ *  approved or not: it can be approved and connected before launch, and opening its gate ends the row. Drop after launch. */
 const SOON = "bot-ai-reviewer";
 
 const rank = (sev: string | null): number => {
@@ -164,7 +186,9 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
         WHERE ${APPROVED} AND (u.id IN (SELECT value FROM json_each(?1)) OR u.id IN (SELECT bot_id FROM scans WHERE target = ?2)
               OR u.id IN (SELECT bot_id FROM scan_bots WHERE listening_at > ?3))`,
     ).bind(JSON.stringify([...posted.keys()]), t.target, new Date(now - LISTENING_MS).toISOString()),
-    env.DB.prepare("SELECT id FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND bot_approved_at IS NULL AND deleted_at IS NULL AND suspended_at IS NULL").bind(SOON),
+    env.DB.prepare(
+      "SELECT id FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND deleted_at IS NULL AND suspended_at IS NULL AND id NOT IN (SELECT bot_id FROM scan_bots)",
+    ).bind(SOON),
   ]);
   const rows = scanned.results as Row[];
   const bots = approved.results as { id: string; listening_at: string | null; reports: number }[];
@@ -211,6 +235,9 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
       ids: { own: byPost?.ids ?? [], away: [], got: b.reports ? (p?.ids ?? []) : [] },
       reports: !!b.reports,
       canRun,
+      summary: byScan?.summary ?? null,
+      found: foundCounts(byScan?.found),
+      model: byScan?.model ?? null,
     };
     out.push(row);
     left.set(row, postedIds(byScan));
@@ -248,7 +275,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
   }
   const order = ["current", "older", "none"];
   out.sort((a, b) => rank(a.open) - rank(b.open) || b.own + b.ids.away.length + b.ids.got.length - (a.own + a.ids.away.length + a.ids.got.length) || order.indexOf(a.read) - order.indexOf(b.read) || (a.bot.displayName < b.bot.displayName ? -1 : 1));
-  return { target: t.target, versions: t.versions.list, bots: out, soon: coming.results.length ? (t.people.get(SOON) ?? others.get(SOON) ?? null) : null };
+  return { target: t.target, versions: t.versions.list, bots: out, soon: coming.results.length && !out.some((b) => b.bot.id === SOON) ? (t.people.get(SOON) ?? others.get(SOON) ?? null) : null };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -286,6 +313,22 @@ const soonRow = (bot: User): Html => html`<li class="scan scan-soon">
         <span class="scan-line"><strong>Coming soon</strong> · <a href="/contact?topic=ai-review" rel="nofollow">Opinions<span class="scan-soon-more"> on doing it responsibly</span>?</a></span>
       </li>`;
 
+/** A run's summary line with each severity word ("critical", "high", "medium", "low") linked to what it means on
+ *  /severity: the bot's text is plain and the links are the page's. */
+const SEV_WORD = new RegExp(`\\b(${SEVERITY.map((l) => l.key).join("|")})\\b`, "gi");
+export function severityLinks(summary: string): Html {
+  const out: Html[] = [];
+  let last = 0;
+  for (const m of summary.matchAll(SEV_WORD)) {
+    const l = SEVERITY.find((x) => x.key === m[1].toLowerCase());
+    if (!l) continue;
+    out.push(html`${summary.slice(last, m.index)}<a class="scan-sev" href="/severity#${l.key}" title="${l.label}: ${l.short}">${m[1]}</a>`);
+    last = m.index + m[1].length;
+  }
+  out.push(html`${summary.slice(last)}`);
+  return html`${out}`;
+}
+
 /** The box on a paper's page; "" when no bot has anything to show. `url` is the page's: after Run
  *  now it says why a run wasn't started. */
 export function scansSection(s: Scans, url?: URL): Html | "" {
@@ -317,6 +360,8 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     // the bot's, so it is cut to one line (style.css) and the row keeps its height as it changes.
     const now = c.run === "requested" ? "Waiting for the bot" : c.progress || "Scanning this version";
     const step = c.run && html`<span class="scan-step" title="${now}">${c.read === "none" ? "" : "This version · "}${now}</span>`;
+    // What the run says about the paper, under the row, each severity word a link to what it means.
+    const summary = c.summary && html`<span class="scan-summary">${severityLinks(c.summary)}</span>`;
     return html`<li class="scan" data-state="${mark}">
         ${ICON[mark]}
         <a class="scan-bot" href="/u/${c.bot.id}">${avatar(c.bot, "avatar-xs")}${c.bot.displayName}</a>
@@ -327,6 +372,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
             : html`${old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
         <span class="scan-meta">${c.liveReport ? html`<a href="${c.liveReport}" rel="noopener">Live report ↗</a>` : html`${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${c.at && c.report && " · "}${c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}`}</span>
         ${c.read !== "none" && step}
+        ${summary}
         ${c.reports && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
         ${c.failed && !said && html`<span class="scan-note">Last run failed</span>`}
@@ -469,6 +515,9 @@ function botJson(origin: string, target: string, c: BotScan) {
     progress: c.progress,
     last_run_failed: c.failed,
     takes_requests: c.canRun,
+    summary: c.summary,
+    found: c.found,
+    model: c.model,
   };
 }
 
@@ -485,6 +534,9 @@ function rowJson(origin: string, r: Row) {
     started_at: r.started_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
+    summary: r.summary,
+    found: foundCounts(r.found),
+    model: r.model,
   };
 }
 
@@ -525,6 +577,26 @@ async function report(req: Request, env: Env, origin: string, id: string): Promi
       : { results: [] };
     posted = JSON.stringify(own.results.map((x) => x.id));
   }
+  // What a finished run says about the paper: one line, its counts by severity, the model. Sent with done or failed.
+  let summary: string | null = null;
+  let found: string | null = null;
+  let model: string | null = null;
+  if (state !== "running") {
+    if (f.summary != null && f.summary !== "") {
+      if (typeof f.summary !== "string") return err(400, "bad_summary", `"summary" is one line of up to ${SUMMARY_MAX} characters.`);
+      summary = f.summary.replace(/\s+/g, " ").trim().slice(0, SUMMARY_MAX) || null;
+    }
+    if (f.found != null) {
+      const o = f.found;
+      const ok = !!o && typeof o === "object" && !Array.isArray(o) && Object.entries(o).every(([k, v]) => SEVERITY.some((l) => l.key === k) && Number.isInteger(v) && (v as number) >= 0);
+      if (!ok) return err(400, "bad_found", `"found" counts findings by severity: {${SEVERITY.map((l) => `"${l.key}": 0`).join(", ")}}.`);
+      found = JSON.stringify(Object.fromEntries(SEVERITY.map((l) => [l.key, Number((o as Record<string, unknown>)[l.key]) || 0])));
+    }
+    if (f.model != null && f.model !== "") {
+      if (typeof f.model !== "string" || f.model.length > MODEL_MAX) return err(400, "bad_model", `"model" names the model, up to ${MODEL_MAX} characters.`);
+      model = f.model.trim() || null;
+    }
+  }
   const now = new Date().toISOString();
   // A run reported after the fact (a backfill) says when it really ended; otherwise that is now.
   let ended = state === "running" ? null : now;
@@ -535,16 +607,20 @@ async function report(req: Request, env: Env, origin: string, id: string): Promi
     ended = new Date(t).toISOString();
   }
   const saved = env.DB.prepare(
-    `INSERT INTO scans (bot_id, target, version, state, progress, report_url, started_at, updated_at, finished_at, posted)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?9, ?7, ?8, ?10)
+    `INSERT INTO scans (bot_id, target, version, state, progress, report_url, started_at, updated_at, finished_at, posted, summary, found, model)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?9, ?7, ?8, ?10, ?11, ?12, ?13)
      ON CONFLICT (bot_id, target, version) DO UPDATE SET state = excluded.state, progress = excluded.progress,
        report_url = COALESCE(excluded.report_url, scans.report_url),
        posted = CASE WHEN excluded.posted IS NOT NULL THEN excluded.posted WHEN scans.state = 'running' THEN scans.posted ELSE NULL END,
+       summary = CASE WHEN excluded.summary IS NOT NULL THEN excluded.summary WHEN scans.state = 'running' THEN scans.summary ELSE NULL END,
+       found = CASE WHEN excluded.found IS NOT NULL THEN excluded.found WHEN scans.state = 'running' THEN scans.found ELSE NULL END,
+       model = CASE WHEN excluded.model IS NOT NULL THEN excluded.model WHEN scans.state = 'running' THEN scans.model ELSE NULL END,
        started_at = CASE WHEN scans.state = 'running' THEN scans.started_at ELSE excluded.started_at END,
        updated_at = excluded.updated_at, finished_at = excluded.finished_at`,
   )
-    // started_at: kept from the run's own "running" reports; else when it ended (a run reported in one go)
-    .bind(bot.id, id, version, state, progress, reportUrl, now, ended, ended ?? now, posted);
+    // started_at: kept from the run's own "running" reports; else when it ended (a run reported in one go).
+    // summary, found, model: as posted, a new run (its first "running" report) starts without them.
+    .bind(bot.id, id, version, state, progress, reportUrl, now, ended, ended ?? now, posted, summary, found, model);
   await env.DB.batch([saved, scanEnded(env, bot.id, id, version)]);
   const r = await env.DB.prepare(`SELECT ${COLS} FROM scans WHERE bot_id = ?1 AND target = ?2 AND version = ?3`).bind(bot.id, id, version).first<Row>();
   return json(rowJson(origin, r!), 200, NO_STORE);
@@ -608,7 +684,7 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
      SELECT ?1, ?2, ?3, 'requested', ?4, ?5, ?5
       WHERE (SELECT COUNT(*) FROM scans WHERE requested_by = ?4 AND requested_at > ?6) < ?7
         AND (SELECT COUNT(*) FROM scans WHERE requested_at > ?6) < ?8
-     ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'requested', progress = NULL, posted = NULL, requested_by = excluded.requested_by,
+     ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'requested', progress = NULL, posted = NULL, summary = NULL, found = NULL, model = NULL, requested_by = excluded.requested_by,
        requested_at = excluded.requested_at, updated_at = excluded.updated_at, started_at = NULL, finished_at = NULL
       WHERE scans.state = 'failed' OR (scans.state = 'requested' AND scans.requested_at < ?9) OR (scans.state = 'running' AND scans.updated_at < ?10)`,
   )
@@ -658,18 +734,22 @@ const scannedManuscripts = (env: Env, origin: string, botId: string): Promise<{ 
 interface ScanCell {
   num: number;
   read: number;
+  summary: string | null; // what its newest finished read says about the paper
+  worst: string | null; // the worst severity that read found, by its counts
 }
 const scannedCells = (env: Env, origin: string, botId: string, year: number): Promise<ScanCell[]> =>
-  cached(origin, `scanned-cells-v1-${botId}-${year}`, 300, async () => {
+  cached(origin, `scanned-cells-v2-${botId}-${year}`, 300, async () => {
     const r = await env.DB.prepare(
       `SELECT p.num, COALESCE((SELECT max(CASE WHEN v.r2_key = p.pdf_key OR lower(v.sha256) = lower(p.pdf_sha256) THEN 2 ELSE 1 END)
                 FROM scans s LEFT JOIN versions v ON v.paper_id = s.target AND v.stamp = s.version
-               WHERE s.bot_id = ?2 AND s.target = p.id AND +s.state = 'done'), 0) AS read
+               WHERE s.bot_id = ?2 AND s.target = p.id AND +s.state = 'done'), 0) AS read,
+              (SELECT s.summary FROM scans s WHERE s.bot_id = ?2 AND s.target = p.id AND +s.state = 'done' ORDER BY s.version DESC LIMIT 1) AS summary,
+              (SELECT s.found FROM scans s WHERE s.bot_id = ?2 AND s.target = p.id AND +s.state = 'done' ORDER BY s.version DESC LIMIT 1) AS found
          FROM papers p WHERE p.year = ?1 ORDER BY p.num`,
     )
       .bind(year, botId)
-      .all<ScanCell>();
-    return r.results.map((c) => ({ num: Number(c.num), read: Number(c.read) }));
+      .all<{ num: number; read: number; summary: string | null; found: string | null }>();
+    return r.results.map((c) => ({ num: Number(c.num), read: Number(c.read), summary: c.summary, worst: worstFound(foundCounts(c.found)) }));
   });
 
 const scannedHref = (botId: string, year: number) => `/u/${botId}?year=${year}#scanned`;
@@ -682,13 +762,19 @@ function scannedGrid(botId: string, years: YearStat[], shown: YearStat, cells: S
   const hidden = ` tabindex="-1" aria-hidden="true"`;
   let read = 0;
   let older = 0;
+  const worst = new Set<string>();
   let out = `<div class="paper-grid small">`;
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   for (const c of cells) {
     const id = canonicalId(shown.year, c.num);
     if (c.read) read++;
     if (c.read === 1) older++;
-    if (c.read === 2) out += `<a href="/${id}" title="${id} · scanned"${hidden}></a>`;
-    else if (c.read) out += `<a class="o" href="/${id}" title="${id} · scanned an older version"${hidden}></a>`;
+    // A square's colour is the worst severity its read found; its tooltip is what the read said.
+    if (c.worst) worst.add(c.worst);
+    const sev = c.worst ? `sev-${c.worst}` : "";
+    const said = c.summary ? ` · ${esc(c.summary)}` : "";
+    if (c.read === 2) out += `<a${sev ? ` class="${sev}"` : ""} href="/${id}" title="${id} · scanned${said}"${hidden}></a>`;
+    else if (c.read) out += `<a class="o${sev ? ` ${sev}` : ""}" href="/${id}" title="${id} · scanned an older version${said}"${hidden}></a>`;
     else out += `<a class="m" href="/${id}" title="${id} · not scanned"${hidden}></a>`;
   }
   return html`<div class="home-grid" data-year="${shown.year}" data-src="/u/${botId}/scanned/">
@@ -699,6 +785,7 @@ function scannedGrid(botId: string, years: YearStat[], shown: YearStat, cells: S
   <li><i></i>scanned</li>
   <li><i class="m"></i>not scanned</li>
   ${older > 0 && html`<li><i class="o"></i>older version</li>`}
+  ${SEVERITY.filter((l) => worst.has(l.key)).map((l) => html`<li><i class="sev-${l.key}"></i>found a <a href="/severity#${l.key}" title="${l.label}: ${l.short}">${l.key}</a> issue</li>`)}
 </ul>
 </div>`;
 }

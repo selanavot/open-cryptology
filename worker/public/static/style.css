@@ -472,6 +472,11 @@ a.year-tile.sel { outline: 3px solid var(--link); outline-offset: 1px; }
 .paper-grid .m { background: #ddd4bf; }
 .paper-grid .o { background: #ffc72c; }
 .paper-grid .p { background: #79b8ff; }
+/* a bot's profile grid (scans.ts): the worst severity a read found, in the Issue chips' reds */
+.paper-grid .sev-critical { background: #c0503c; }
+.paper-grid .sev-high { background: #d9705c; }
+.paper-grid .sev-medium { background: #eaa391; }
+.paper-grid .sev-low { background: #cbbfa6; }
 .paper-grid a:hover, .paper-grid a:focus-visible { background: var(--link-hover); outline: none; }
 .grid-head { display: flex; align-items: center; justify-content: center; gap: .25rem; }
 .grid-nav { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; color: var(--muted); transition: background-color .15s, color .15s; }
@@ -849,6 +854,9 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .scan-bot .avatar-xs { margin-right: .5rem; }
 .scan-line { grid-column: 3; }
 .scan-line .cm-flair { margin-left: .25rem; vertical-align: .08em; }
+/* what a finished run says about the paper (a review's line), under the row; its severity words link to /severity */
+.scan-summary { grid-column: 3 / -1; margin-top: .15rem; font-size: .875rem; }
+.scan-summary .scan-sev, .scan-summary .scan-sev:visited { color: #7a1f12; text-decoration: underline dotted; }
 /* its second line: the comments scans of other papers left on this page */
 .scan-got { grid-column: 3 / -1; margin-top: .15rem; color: var(--muted); font-size: .875rem; }
 .scan-meta { grid-column: 4; color: var(--muted); font-size: .85rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -900,7 +908,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
   .scan-run-form { grid-column: 4; grid-row: 1; }
   .scan-line { grid-column: 2 / -1; grid-row: 2; }
   .scan-step, .scan-note { grid-column: 2 / -1; }
-  .scan-got { grid-column: 2 / -1; margin-top: 0; }
+  .scan-summary, .scan-got { grid-column: 2 / -1; margin-top: 0; }
   .scan-comments { grid-row: auto; }
   .scan-refused { margin-top: 0; text-align: left; }
   .scan-soon .scan-bot { flex: none; }

@@ -623,6 +623,12 @@ CREATE TABLE IF NOT EXISTS scans (
 CREATE INDEX IF NOT EXISTS scans_target ON scans(target);
 CREATE INDEX IF NOT EXISTS scans_requests ON scans(bot_id, state, requested_at);
 CREATE INDEX IF NOT EXISTS scans_requester ON scans(requested_by, requested_at);
+-- What a finished run says about the paper (2026-12, for AI Reviewer): one line for the row ("Scan complete (Carbon):
+-- no high or critical issues; 7 medium or below in the full report"), its counts of findings by severity as JSON
+-- ({"critical": 0, "high": 1, ...}) and the model that made it. Set by the bot's done report; a new run clears them.
+ALTER TABLE scans ADD COLUMN summary TEXT;
+ALTER TABLE scans ADD COLUMN found TEXT;
+ALTER TABLE scans ADD COLUMN model TEXT;
 -- Bots that take run requests: when each last asked for its requests. Run now shows while that is recent.
 CREATE TABLE IF NOT EXISTS scan_bots (
   bot_id        TEXT PRIMARY KEY,            -- users.id
