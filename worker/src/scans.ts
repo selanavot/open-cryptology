@@ -4,6 +4,8 @@
 // and "Older version" for an older copy, a dashed ring for none yet.
 //
 // A scan is the bot's own report (docs/ACCOUNTS.md, "Report scans and take run requests"):
+// Original manuscripts have the same box: their routes are /api/manuscripts/<id>/scans and
+// /<id>/scans, and a copy is a version number ("2") where a paper's is a stamp.
 //   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?, finished_at?, comments?}
 //   GET  /api/scans/requests      an approved bot: the runs people asked it for (it polls this)
 //   GET  /api/papers/<id>/scans   anyone: the box as JSON
@@ -31,7 +33,8 @@ import { avatar } from "./account";
 import { err, json, tokenActor } from "./agentapi";
 import { currentUser, isAuthFailure, publicUsers, requireUser, type User } from "./auth";
 import { commentCard, commentsByIdQuery, findVersion, loadThread, readFields, targetVersions, type CommentRow, type PaperVersion, type Thread } from "./comments";
-import { canonicalId, getPaper, type Env } from "./db";
+import { canonicalId, type Env } from "./db";
+import { isManuscriptId } from "./follows";
 import { html, raw, safeUrl, type Html } from "./html";
 import { card } from "./layout";
 import { day, fmtInt } from "./pages";
@@ -95,6 +98,21 @@ const foundCounts = (json: string | null | undefined): Record<string, number> | 
 };
 /** The worst severity a run found, by its counts. */
 const worstFound = (found: Record<string, number> | null): string | null => SEVERITY.find((l) => (found?.[l.key] ?? 0) > 0)?.key ?? null;
+
+/** Orders two copies of one paper or manuscript, newest first: stamps are all one length and sort as
+ *  dates, and a manuscript's versions are numbers ("10" is after "9"). */
+const newestFirst = (a: string, b: string): number => b.length - a.length || (a < b ? 1 : a > b ? -1 : 0);
+
+/** The paper or manuscript at an id (null: none, or a manuscript a maintainer removed). */
+async function scanTarget(env: Env, id: string): Promise<{ withdrawn: boolean } | null> {
+  const r = await env.DB.prepare(
+    isManuscriptId(id) ? "SELECT withdrawn_at IS NOT NULL AS w FROM manuscripts WHERE id = ?1 AND removed_at IS NULL" : "SELECT withdrawn AS w FROM papers WHERE id = ?1",
+  )
+    .bind(id)
+    .first<{ w: number }>();
+  return r && { withdrawn: !!r.w };
+}
+
 const APPROVED = "u.bot_bio IS NOT NULL AND u.bot_approved_at IS NOT NULL AND u.deleted_at IS NULL AND u.suspended_at IS NULL";
 
 /** What a row means now: a request the bot never started is as if nobody asked (null), and a run
@@ -155,7 +173,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
     const p = posted.get(u.id) ?? { version: null, at: r.created_at, ids: [], first: r.id, open: null };
     p.ids.push(r.id);
     if (r.created_at > p.at) p.at = r.created_at;
-    if (r.version && (!p.version || r.version > p.version)) p.version = r.version;
+    if (r.version && (!p.version || newestFirst(r.version, p.version) < 0)) p.version = r.version;
     if (r.kind === "issue" && r.issue_state !== "closed" && rank(r.severity) < rank(p.open)) p.open = r.severity;
     posted.set(u.id, p);
   }
@@ -187,9 +205,9 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
     // the top of the file).
     const p = posted.get(b.id);
     const byPost = b.reports ? undefined : p;
-    // The newest copy it finished reading, by its report or by a post about that copy (stamps sort as dates).
-    const done = mine.filter((r) => r.state === "done").sort((x, y) => (x.version < y.version ? 1 : -1))[0];
-    const version = [done?.version, byPost?.version].filter((v): v is string => !!v).sort().pop() ?? null;
+    // The newest copy it finished reading, by its report or by a post about that copy.
+    const done = mine.filter((r) => r.state === "done").sort((x, y) => newestFirst(x.version, y.version))[0];
+    const version = [done?.version, byPost?.version].filter((v): v is string => !!v).sort(newestFirst)[0] ?? null;
     const read = version ? (version === cur ? "current" : "older") : byPost ? "older" : "none";
     const byScan = done && done.version === version ? done : undefined;
     const run = st === "requested" || st === "running" ? st : null;
@@ -378,14 +396,17 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
 // ---------------------------------------------------------------------------------------------
 // routes
 
-const PAGE_RE = /^\/(\d{4})\/(\d{1,6})\/scans(\/comments)?$/;
-const API_RE = /^\/api\/papers\/(\d{4})\/(\d{1,6})\/scans\/?$/;
+// A paper's id or a manuscript's: "2024/123", "2026-11-15/3".
+const PAGE_RE = /^\/(\d{4}(?:-\d{2}-\d{2})?)\/(\d{1,6})\/scans(\/comments)?$/;
+const API_RE = /^\/api\/(?:papers\/(?=\d{4}\/)|manuscripts\/(?=\d{4}-))(\d{4}(?:-\d{2}-\d{2})?)\/(\d{1,6})\/scans\/?$/;
 const REQUESTS = "/api/scans/requests";
 const SCANNED_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/scanned\/(\d{4})$/;
 export const isScansPath = (path: string): boolean => PAGE_RE.test(path) || API_RE.test(path) || path === REQUESTS || SCANNED_RE.test(path);
 
 const NO_STORE = { "cache-control": "no-store" };
-const versionUrl = (origin: string, target: string, stamp: string) => `${origin}/${target}/versions/${stamp}.pdf`;
+const versionUrl = (origin: string, target: string, stamp: string) => (isManuscriptId(target) ? `${origin}/${target}/v${stamp}.pdf` : `${origin}/${target}/versions/${stamp}.pdf`);
+/** What a scan is of, as the API names it (as in /api/events): {paper: id} or {manuscript: id}. */
+const named = (target: string) => (isManuscriptId(target) ? { manuscript: target } : { paper: target });
 
 export async function handleScans(req: Request, env: Env, url: URL): Promise<Response> {
   const origin = siteOrigin(env, url);
@@ -395,15 +416,15 @@ export async function handleScans(req: Request, env: Env, url: URL): Promise<Res
   if (sm) return isGet ? scannedFragment(env, url.origin, sm[1], Number(sm[2])) : new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
   const am = API_RE.exec(url.pathname);
   const m = am ?? PAGE_RE.exec(url.pathname)!;
-  const id = canonicalId(Number(m[1]), Number(m[2]));
+  const id = isManuscriptId(m[1]) ? `${m[1]}/${Number(m[2])}` : canonicalId(Number(m[1]), Number(m[2]));
   if (m[3]) return isGet ? cards(req, env, id, url) : new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
-  const p = await getPaper(env, id);
+  const p = await scanTarget(env, id);
   if (am) {
-    if (!p) return err(404, "not_found", "No such paper.");
+    if (!p) return err(404, "not_found", `No such ${isManuscriptId(id) ? "manuscript" : "paper"}.`);
     if (req.method === "PUT" || req.method === "POST") return report(req, env, origin, id);
     if (!isGet) return err(405, "method_not_allowed", "GET lists the paper's scans; an approved bot PUTs its own.");
     const s = await loadScans(env, await loadThread(env, id), !p.withdrawn);
-    return json({ paper: id, scans: s.bots.map((c) => botJson(origin, id, c)) }, 200, { "cache-control": "public, max-age=30", "access-control-allow-origin": "*" });
+    return json({ ...named(id), scans: s.bots.map((c) => botJson(origin, id, c)) }, 200, { "cache-control": "public, max-age=30", "access-control-allow-origin": "*" });
   }
   if (req.method === "POST") return ask(req, env, id, !!p && !p.withdrawn);
   if (!isGet) return new Response(null, { status: 405, headers: { allow: "GET, HEAD, POST" } });
@@ -411,6 +432,10 @@ export async function handleScans(req: Request, env: Env, url: URL): Promise<Res
   const s = await loadScans(env, await loadThread(env, id), !p.withdrawn);
   return new Response(scansSection(s).toString(), { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", ...NO_STORE } });
 }
+
+/** SQL for the title of the paper or manuscript whose id is in `col`. */
+const TITLE = (col: string) =>
+  `COALESCE((SELECT title FROM papers WHERE id = ${col}), (SELECT title FROM manuscript_versions WHERE manuscript_id = ${col} ORDER BY v DESC LIMIT 1))`;
 
 /** The ids a panel's URL carries ("12,15,18"); null when it carries none. */
 const idList = (s: string | null): number[] | null => (s && /^\d{1,12}(,\d{1,12})*$/.test(s) ? [...new Set(s.split(",").map(Number))] : null);
@@ -434,19 +459,19 @@ async function cards(req: Request, env: Env, id: string, url: URL): Promise<Resp
   const list = JSON.stringify(ids.slice(0, CARDS_MAX));
   const me = await currentUser(env, req);
   const [known, found, replies, votes, papers] = await env.DB.batch([
-    env.DB.prepare(`SELECT EXISTS (SELECT 1 FROM papers WHERE id = ?1) AS paper, EXISTS (SELECT 1 FROM users u WHERE u.id = ?2 AND ${APPROVED}) AS bot`).bind(id, botId),
+    env.DB.prepare(`SELECT EXISTS (SELECT 1 FROM papers WHERE id = ?1 UNION ALL SELECT 1 FROM manuscripts WHERE id = ?1 AND removed_at IS NULL) AS paper, EXISTS (SELECT 1 FROM users u WHERE u.id = ?2 AND ${APPROVED}) AS bot`).bind(id, botId),
     commentsByIdQuery(env, list, botId),
     env.DB.prepare("SELECT reply_to AS id, COUNT(*) AS n FROM comments WHERE state = 'visible' AND event IS NULL AND reply_to IN (SELECT value FROM json_each(?1)) GROUP BY reply_to").bind(list),
     env.DB.prepare("SELECT comment_id AS id, vote FROM comment_votes WHERE user_id = ?2 AND comment_id IN (SELECT value FROM json_each(?1))").bind(list, me?.user.id ?? ""),
     got
       ? // The scan behind each received comment: the bot's scan that lists it (this reads through the bot's scans).
         env.DB.prepare(
-          `SELECT j.value AS comment, s.target AS id, (SELECT title FROM papers WHERE id = s.target) AS title FROM scans s, json_each(s.posted) j
+          `SELECT j.value AS comment, s.target AS id, ${TITLE("s.target")} AS title FROM scans s, json_each(s.posted) j
             WHERE s.bot_id = ?1 AND s.posted IS NOT NULL AND s.target <> ?3 AND j.value IN (SELECT value FROM json_each(?2))
             ORDER BY COALESCE(s.finished_at, s.updated_at) DESC`,
         ).bind(botId, list, id)
       : // The papers the comments are on.
-        env.DB.prepare("SELECT id, title FROM papers WHERE id IN (SELECT target FROM comments WHERE id IN (SELECT value FROM json_each(?1)))").bind(list),
+        env.DB.prepare(`SELECT DISTINCT c.target AS id, ${TITLE("c.target")} AS title FROM comments c WHERE c.id IN (SELECT value FROM json_each(?1))`).bind(list),
   ]);
   const ok = (known.results as { paper: number; bot: number }[])[0];
   if (!ok?.paper) return new Response("No such paper.\n", { status: 404 });
@@ -496,7 +521,7 @@ function botJson(origin: string, target: string, c: BotScan) {
 /** A bot's own scan, as it gets it back. */
 function rowJson(origin: string, r: Row) {
   return {
-    paper: r.target,
+    ...named(r.target),
     version: { stamp: r.version, url: versionUrl(origin, r.target, r.version) },
     state: r.state,
     progress: r.progress,
@@ -532,7 +557,7 @@ async function report(req: Request, env: Env, origin: string, id: string): Promi
   const version = named ? findVersion(vs, f.version) : vs.current;
   if (!version)
     return named
-      ? err(400, "bad_version", '"version" is one of the paper\'s versions: a "url" from the paper\'s "versions", or its stamp.')
+      ? err(400, "bad_version", '"version" is one of the paper\'s versions: a "url" from its "versions", or its stamp (a manuscript\'s: its number).')
       : err(409, "no_version", 'We have no PDF of this paper to pin the scan to. Send the "version" you read.');
   const progress = state === "running" && typeof f.progress === "string" ? f.progress.replace(/\s+/g, " ").trim().slice(0, PROGRESS_MAX) || null : null;
   const given = f.report_url == null || f.report_url === "" ? null : String(f.report_url);
@@ -618,8 +643,9 @@ async function requests(req: Request, env: Env, origin: string): Promise<Respons
   return json(
     {
       requests: rows.map((x) => ({
-        paper: x.target,
-        paper_url: `${origin}/api/papers/${x.target}`,
+        ...(isManuscriptId(x.target)
+          ? { manuscript: x.target, manuscript_url: `${origin}/api/manuscripts/${x.target}` }
+          : { paper: x.target, paper_url: `${origin}/api/papers/${x.target}` }),
         version: { stamp: x.version, url: versionUrl(origin, x.target, x.version) },
         requested_at: x.requested_at,
       })),
@@ -671,19 +697,31 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
 // ---------------------------------------------------------------------------------------------
 // a bot's profile: the papers it scanned
 
-/** How many papers of each year a bot finished reading, any copy of them (only ePrint papers are
- *  scanned, so the year is in the target). None for a bot that isn't approved now. Kept a few
+/** How many ePrint papers of each year a bot finished reading, any copy of them (the year is in the
+ *  target; manuscripts are counted apart, below). None for a bot that isn't approved now. Kept a few
  *  minutes, as the homepage's counts are (years.ts). */
 const scannedYears = (env: Env, origin: string, botId: string): Promise<{ year: number; n: number }[]> =>
   cached(origin, `scanned-v1-${botId}`, 300, async () => {
     const r = await env.DB.prepare(
       `SELECT CAST(substr(s.target, 1, 4) AS INTEGER) AS year, count(DISTINCT s.target) AS n FROM scans s
-        WHERE s.bot_id = ?1 AND s.state = 'done' AND EXISTS (SELECT 1 FROM users u WHERE u.id = s.bot_id AND ${APPROVED})
+        WHERE s.bot_id = ?1 AND s.state = 'done' AND substr(s.target, 5, 1) = '/' AND EXISTS (SELECT 1 FROM users u WHERE u.id = s.bot_id AND ${APPROVED})
         GROUP BY 1`,
     )
       .bind(botId)
       .all<{ year: number; n: number }>();
     return r.results.map((y) => ({ year: Number(y.year), n: Number(y.n) }));
+  });
+
+/** How many original manuscripts there are, and how many of them the bot finished reading. */
+const scannedManuscripts = (env: Env, origin: string, botId: string): Promise<{ n: number; total: number }> =>
+  cached(origin, `scanned-ms-v1-${botId}`, 300, async () => {
+    const r = await env.DB.prepare(
+      `SELECT count(*) AS total, COALESCE(sum(EXISTS (SELECT 1 FROM scans s WHERE s.bot_id = ?1 AND s.target = m.id AND +s.state = 'done')), 0) AS n
+         FROM manuscripts m WHERE m.removed_at IS NULL`,
+    )
+      .bind(botId)
+      .first<{ n: number; total: number }>();
+    return { n: Number(r?.n ?? 0), total: Number(r?.total ?? 0) };
   });
 
 /** One paper of a year: 2 if the bot read the copy we serve (as targetVersions finds it: by its
@@ -752,7 +790,7 @@ function scannedGrid(botId: string, years: YearStat[], shown: YearStat, cells: S
 /** The card beside a bot's profile: how much of each year it scanned, and one year paper by paper
  *  (`want` is ?year=; else the newest year it scanned any of). "" for a bot with no finished scan. */
 export async function scannedCard(env: Env, origin: string, botId: string, want: number): Promise<Html | ""> {
-  const [mine, years] = await Promise.all([scannedYears(env, origin, botId), yearStats(env, origin)]);
+  const [mine, years, ms] = await Promise.all([scannedYears(env, origin, botId), yearStats(env, origin), scannedManuscripts(env, origin, botId)]);
   const n = new Map(mine.map((y) => [y.year, y.n]));
   const of = (y: YearStat) => Math.min(n.get(y.year) ?? 0, y.total);
   const scanned = years.reduce((s, y) => s + of(y), 0);
@@ -764,7 +802,8 @@ export async function scannedCard(env: Env, origin: string, botId: string, want:
     shown.year,
     "true",
   )}
-  ${scannedGrid(botId, years, shown, await scannedCells(env, origin, botId, shown.year))}`;
+  ${scannedGrid(botId, years, shown, await scannedCells(env, origin, botId, shown.year))}
+  ${ms.n > 0 && html`<p class="small mt-2 mb-0">${fmtInt(ms.n)} of ${fmtInt(ms.total)} <a href="/manuscripts">original manuscripts</a> scanned.</p>`}`;
   return card("ePrint papers scanned", content, "bot-scanned", "scanned");
 }
 

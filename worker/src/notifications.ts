@@ -17,7 +17,7 @@ import { isAuthFailure, publicUsers, redirect303, requireUser, safeNext, type Us
 import { json } from "./agentapi";
 import { commentPath } from "./comments";
 import { parseAuthors, type Env } from "./db";
-import { followButton, followsPost, followStates, OWN_SQL, setFollow, type FollowState } from "./follows";
+import { followButton, followsPost, followStates, isManuscriptId, OWN_SQL, setFollow, type FollowState } from "./follows";
 import { html, raw, type Html } from "./html";
 import { hasTex, messagePage, page } from "./layout";
 import type { NotificationKind } from "./notify";
@@ -111,7 +111,7 @@ function what(e: Entry): string {
     case "version":
       return d.first ? "PDF added" : "New version";
     case "withdrawn":
-      return "Withdrawn on ePrint";
+      return isManuscriptId(e.target) ? "Withdrawn" : "Withdrawn on ePrint";
     case "author":
       return d.linked ? "You’re now linked as an author" : "Your authorship request was declined";
   }

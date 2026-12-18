@@ -506,3 +506,75 @@ test("a finished run says what it found: the line under the row, with severity w
   b = await box(t);
   assert.doesNotMatch(b, /scan-summary/);
 });
+
+/** An original manuscript with `n` versions. */
+function manuscript(t: TestWorker, uploader: Who, id = "2026-11-15/3", n = 2) {
+  t.d1.run("INSERT INTO manuscripts (id, day, num, uploader_id, created_at) VALUES (?1, ?2, ?3, ?4, '2026-11-15T10:00:00Z')", id, id.slice(0, 10), Number(id.slice(11)), uploader.id);
+  for (let v = 1; v <= n; v++)
+    t.d1.run(
+      "INSERT INTO manuscript_versions (manuscript_id, v, title, authors, abstract, format, file_key, sha256, size, created_at) VALUES (?1, ?2, ?3, '[\"Ada\"]', 'An abstract.', 'pdf', ?4, ?5, 9, ?6)",
+      id, v, `A note, v${v}`, `manuscripts/${id}-${v}.pdf`, `sha-${v}`, `2026-11-${14 + v}T10:00:00Z`,
+    );
+}
+
+test("an original manuscript has the box too: scans by version number, Run now, requests named as manuscripts", async () => {
+  const t = await testWorker();
+  const MS = "2026-11-15/3";
+  const ada = await t.person();
+  manuscript(t, ada, MS, 10);
+  const bot = await approvedBot(t);
+  const report = (body: unknown, id = MS) => t.postJson(`/api/manuscripts/${id}/scans`, body, bot, "PUT");
+  assert.equal(await box(t, MS), "");
+  const r = await report({ state: "done", version: "https://opencryptology.test/2026-11-15/3/v9.pdf" });
+  assert.equal(r.status, 200, await r.clone().text());
+  const j = (await r.json()) as { manuscript: string; paper?: string; version: { stamp: string; url: string } };
+  assert.deepEqual([j.manuscript, j.paper, j.version], [MS, undefined, { stamp: "9", url: "https://opencryptology.test/2026-11-15/3/v9.pdf" }]);
+  assert.match(await box(t, MS), /data-state="older"[\s\S]*<a href="\/2026-11-15\/3\/v9\.pdf"/);
+  assert.equal(await errorOf(await report({ state: "done", version: "11" })), "bad_version");
+  assert.equal((await report({ state: "done" }, "2026-11-15/4")).status, 404);
+  assert.notEqual((await t.postJson(`/api/papers/${MS}/scans`, { state: "done" }, bot, "PUT")).status, 200, "a manuscript isn't a paper");
+
+  // Run now, and what the bot gets
+  await listen(t, bot);
+  assert.match(await box(t, MS), /action="\/2026-11-15\/3\/scans"/);
+  assert.equal((await runNow(t, ada, bot, MS)).headers.get("location"), `/${MS}?scan=asked#bot-scans`);
+  const q = (await (await listen(t, bot)).json()) as { requests: Record<string, unknown>[] };
+  assert.deepEqual(q.requests.map(({ requested_at: _, ...x }) => x), [
+    { manuscript: MS, manuscript_url: `https://opencryptology.test/api/manuscripts/${MS}`, version: { stamp: "10", url: `https://opencryptology.test/${MS}/v10.pdf` } },
+  ]);
+  assert.equal((await t.get(`/${MS}`)).headers.get("cache-control"), "no-store", "a run is on its way");
+  assert.equal((await report({ state: "done" })).status, 200);
+  assert.match(await box(t, MS), /data-state="current"/, "v10 is newer than v9");
+  assert.equal(((await (await t.get(`/api/manuscripts/${MS}/scans`)).json()) as { manuscript: string }).manuscript, MS);
+
+  // the bot's profile: counted apart from the ePrint papers of 2026
+  paper(t, "2026/100");
+  await put(t, bot, { state: "done" }, "2026/100");
+  const card = /<section class="eprintCard bot-scanned"[\s\S]*?<\/section>/.exec(await t.text(`/u/${bot.id}`))![0];
+  assert.match(card, /<strong>1 of 1 paper<\/strong> scanned\./);
+  assert.match(card, /1 of 1 <a href="\/manuscripts">original manuscripts<\/a> scanned\./);
+
+  t.d1.run("UPDATE manuscripts SET removed_at = '2026-12-01T00:00:00Z' WHERE id = ?1", MS);
+  assert.equal((await report({ state: "done" })).status, 404, "removed");
+});
+
+test("comments left across papers and manuscripts: each side's panel names the other", async () => {
+  const t = await testWorker();
+  paper(t);
+  manuscript(t, await t.person());
+  const MS = "2026-11-15/3";
+  const bot = await approvedBot(t);
+  const post = async (path: string, title: string) => ((await (await t.postJson(`${path}/comments`, { kind: "issue", severity: "high", title, body: "x" }, bot)).json()) as { id: number }).id;
+  const onMs = await post(`/api/manuscripts/${MS}`, "The bound fails");
+  const onPaper = await post(`/api/papers/${ID}`, "Broken by a note");
+  await put(t, bot, { state: "done", comments: [onMs] });
+  await t.postJson(`/api/manuscripts/${MS}/scans`, { state: "done", comments: [onPaper] }, bot, "PUT");
+  let b = await box(t);
+  assert.equal(line(b), `Left 1 comment on ${MS}`);
+  assert.match(await t.text(panelUrl(b)), /On<\/span> <a class="scan-card-paper" href="\/2026-11-15\/3">2026-11-15\/3<\/a><span class="scan-card-title">A note, v2</);
+  assert.match(await t.text(panelUrl(b, "got")), /From the scan of<\/span> <a class="scan-card-paper" href="\/2026-11-15\/3">/);
+  b = await box(t, MS);
+  assert.equal(line(b), `Left 1 comment on ${ID}`);
+  assert.equal(got(b), "Received 1 comment from other papers");
+  assert.match(await t.text(panelUrl(b, "got")), /From the scan of<\/span> <a class="scan-card-paper" href="\/2025\/542">/);
+});

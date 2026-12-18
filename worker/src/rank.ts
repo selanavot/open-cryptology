@@ -19,7 +19,7 @@ import { chunkExpr, ftsExpr, nearExpr, queryTerms, type Env, type ListItem, type
 import { porter } from "./stem";
 import { HL_CLOSE, HL_OPEN } from "./html";
 import { COMMON_META, COMMON_PAPER, FREQUENT_PAPER } from "./common";
-import { decodeRowid, pageRowid } from "./fulltext";
+import { decodeRowid, MS_MAX_ROWID, pageRowid } from "./fulltext";
 import { denseList } from "./dense";
 
 const LIST = 100; // results taken from each list
@@ -133,13 +133,14 @@ const paperRowid = (id: string): number => {
 
 /** The TEXT database's lists, in one batch: papers by bm25 over title/authors/abstract/text
  *  (`expr`), papers whose text has the query's words close together (`near`), and its runs of
- *  words as phrases (`chunk`). [] without it. */
+ *  words as phrases (`chunk`). [] without it. Papers only: manuscripts have their own list
+ *  (manuscripts.ts matchingManuscripts). */
 async function textList(env: Env, expr: string, near: string, chunk: string): Promise<{ ids: string[]; nearIds: string[]; chunkIds: string[]; meta?: D1Meta }> {
   const none = { ids: [], nearIds: [], chunkIds: [] };
   if (!env.TEXT || (!expr && !near)) return none;
   const T = env.TEXT;
   const list = (e: string) =>
-    T.prepare(`SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 ORDER BY bm25(paper_fts, 20.0, 10.0, 5.0, 1.0) LIMIT ${LIST}`).bind(e);
+    T.prepare(`SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 AND rowid > ${MS_MAX_ROWID} ORDER BY bm25(paper_fts, 20.0, 10.0, 5.0, 1.0) LIMIT ${LIST}`).bind(e);
   const ids = (r?: D1Result) => ((r?.results ?? []) as { r: number }[]).map((x) => decodeRowid(Number(x.r)).id);
   try {
     const exprs = [expr, near, chunk];

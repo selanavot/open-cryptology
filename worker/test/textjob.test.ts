@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
 import { makePdf } from "./makepdf";
-import { pageRowid } from "../src/fulltext";
+import { decodeRowid, pageRowid, textKey } from "../src/fulltext";
 import { publishUpload } from "../src/publish";
 import { checkStmts, extractPaper, handleBatch, sweepEvents, type Extract, type PaperRow, type TextMessage } from "../src/textjob";
 
@@ -169,4 +169,105 @@ test("the container and the scheduled job run the same OS, so they name the same
     assert.match(readFileSync(join(ROOT, "pipeline", "text.Dockerfile"), "utf8"), new RegExp(pkg));
     assert.match(job, new RegExp(pkg));
   }
+});
+
+// ---------------------------------------------------------------------------- manuscripts
+
+const MS_TITLE = "Notes on Lattices";
+async function post(t: Awaited<ReturnType<typeof setup>>["t"], who: Awaited<ReturnType<typeof t.person>>, line: string, of?: string) {
+  const fd = new FormData();
+  fd.set("file", new File([makePdf({ pages: [[MS_TITLE, line]] })], "p.pdf", { type: "application/pdf" }));
+  for (const [k, v] of Object.entries({ title: MS_TITLE, author: "Ada Lovelace", author_orcid: "", author_email: "", abstract: "A short note.", agree: "yes", ...(of ? { of } : {}) })) fd.set(k, v);
+  const r = await t.multipart("/submit", fd, who);
+  assert.equal(r.status, 303, await r.clone().text());
+  return r.headers.get("location")!.slice(1).split("?")[0];
+}
+
+test("a manuscript's rowids: before every paper, newest first, and back; the same in Python", { skip: !hasPython && "no python3" }, () => {
+  const ids = ["2026-12-31/9999", "2026-12-18/2", "2026-12-18/1", "2026-11-15/3", "2026-01-01/1"];
+  const r = ids.map((id) => pageRowid(...textKey(id)!, 7));
+  assert.deepEqual(r, [...r].sort((a, b) => a - b));
+  assert.ok(r[4] < pageRowid(2999, 99999, 0));
+  assert.deepEqual(r.map(decodeRowid), ids.map((id) => ({ id, page: 7 })));
+  assert.equal(textKey("2025-12-31/1"), null);
+  assert.equal(textKey("2026-99-99/1"), null);
+  const all = [...ids, "2116-02-29/12", "2025/542"];
+  const py = spawnSync("python3", ["-I", "-c", `import json, sys; sys.path.insert(0, ${JSON.stringify(join(ROOT, "pipeline"))}); import extract_text as x
+print(json.dumps([x.text_key(i) for i in json.load(sys.stdin)]))`], { input: JSON.stringify(all), encoding: "utf8" });
+  assert.deepEqual(JSON.parse(py.stdout), all.map(textKey), py.stderr);
+});
+
+test("a manuscript gets text: page, Markdown, search, and again for a new version", { skip: !hasPython && "no python3" }, async () => {
+  const { t, text, queue } = await setup();
+  const ada = await t.person({ name: "Ada Lovelace" });
+  await upload(t);
+  await extractPaper(t.env, ID, container(["An isogeny walk in a paper."]));
+  queue.sent.length = 0;
+  const id = await post(t, ada, "version one");
+  assert.deepEqual(queue.sent, [{ paper: id }]);
+  assert.equal((await t.get(`/${id}.md`)).status, 404);
+  assert.doesNotMatch(await t.text(`/${id}`), /\/text"/);
+  assert.match(await extractPaper(t.env, id, container(["An isogeny walk.", "Claptrap two."])), /^2 pages/);
+
+  const md = await t.get(`/${id}.md`);
+  assert.equal(md.status, 200);
+  const body = await md.text();
+  assert.match(body, /^---\nid: "/);
+  assert.match(body, /license: "CC BY 4\.0"/);
+  assert.match(body, /## Page 2\n\nClaptrap two\./);
+  assert.doesNotMatch(body, /from_current_pdf|ePrint/);
+  assert.doesNotMatch(await t.text(`/${id}.md?page=1`), /Claptrap/);
+  const page = await t.text(`/${id}/text`);
+  assert.match(page, /Text of original manuscript/);
+  assert.match(page, /Claptrap two\./);
+  assert.doesNotMatch(page, /ePrint ↗|eprint\.iacr\.org/);
+  assert.match(await t.text(`/${id}`), new RegExp(`href="/${id}/text"`));
+  assert.match(await t.text("/sitemap-text.xml"), new RegExp(`/${id}/text<`));
+  const j = JSON.parse(await t.text(`/api/manuscripts/${id}`));
+  assert.deepEqual([j.text.pages, j.text.from_current_pdf], [2, true]);
+
+  type Hits = { total: number; results: { id: string; title: string; api_url: string; license: string }[] };
+  const full = async (q: string) => JSON.parse(await t.text("/api/fulltext?q=" + encodeURIComponent(q))) as Hits;
+  const hits = await full("isogeny");
+  assert.deepEqual(hits.results.map((h) => h.id), [id, ID]);
+  assert.deepEqual([hits.results[0].title, hits.results[0].license], [MS_TITLE, "CC BY"]);
+  assert.match(hits.results[0].api_url, /\/api\/manuscripts\//);
+  assert.deepEqual((await full(`isogeny id:${id}`)).results.map((h) => h.id), [id]);
+  const year = new Date().getUTCFullYear();
+  assert.deepEqual((await full(`isogeny year:${year}`)).results.map((h) => h.id), [id]);
+  assert.deepEqual((await full("isogeny year:2025")).results.map((h) => h.id), [ID]);
+  assert.deepEqual((await full(`isogeny year:2025..${year}`)).results.map((h) => h.id), [id, ID]);
+  assert.equal((await full(`isogeny year:2010..2024`)).total, 0);
+  assert.equal((await full(`isogeny year:${year + 1}`)).total, 0);
+
+  // /api/search: found by its text, among the manuscripts and not the papers.
+  const s = JSON.parse(await t.text("/api/search?q=claptrap"));
+  assert.deepEqual(s.manuscript_matches.map((m: { id: string }) => m.id), [id]);
+  assert.deepEqual(s.results, []);
+  const both = JSON.parse(await t.text("/api/search?q=isogeny"));
+  assert.deepEqual([both.manuscript_matches.length, both.results.map((p: { id: string }) => p.id)], [1, [ID]]);
+
+  // A new version: the old text says so until the new one is in.
+  await post(t, ada, "version two", id);
+  assert.match(await t.text(`/${id}.md`), /from_current_pdf: false/);
+  await extractPaper(t.env, id, container(["Balderdash."]));
+  assert.match(await t.text(`/${id}.md`), /Balderdash/);
+  assert.equal((await full("claptrap")).total, 0);
+
+  // Removed: not shown at once, and the job deletes it.
+  t.d1.run("UPDATE manuscripts SET removed_at = '2026-12-18T00:00:00Z' WHERE id = ?1", id);
+  assert.equal((await t.get(`/${id}.md`)).status, 410);
+  assert.deepEqual((await full("balderdash")).results, []);
+  assert.doesNotMatch(await t.text("/sitemap-text.xml"), new RegExp(id));
+  assert.equal(await extractPaper(t.env, id, () => assert.fail("no container call")), "no PDF: text removed");
+  assert.equal(text.rows("SELECT * FROM docs WHERE paper_id = ?1", id).length, 0);
+});
+
+test("the sweep queues manuscripts that were posted, changed or removed", async () => {
+  const { t, queue } = await setup();
+  assert.equal(await sweepEvents(t.env), 0);
+  for (const [type, id] of [["manuscript.new", "2026-12-18/1"], ["manuscript.version", "2026-12-18/2"], ["manuscript.removed", "2026-12-18/3"], ["manuscript.withdrawn", "2026-12-18/4"]])
+    t.d1.run("INSERT INTO events (at, type, target) VALUES ('2026-12-18T00:00:00Z', ?1, ?2)", type, id);
+  await sweepEvents(t.env);
+  assert.deepEqual(queue.sent.map((m) => m.paper), ["2026-12-18/1", "2026-12-18/2", "2026-12-18/3"]);
 });

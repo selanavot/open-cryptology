@@ -14,7 +14,8 @@ export const EVENT_TYPES = [
   "paper.version", // a PDF copy went live (upload accepted or approved); version = its stamp
   "paper.withdrawn", // harvest: withdrawn on ePrint
   "manuscript.new", // version = 1
-  "manuscript.version", // a manuscript's new version (no code path posts one yet)
+  "manuscript.version", // a manuscript's new version
+  "manuscript.withdrawn", // by its uploader; its versions stay
   "manuscript.removed", // its files and text were deleted
   "comment.new", // posts and replies: reply_to, kind, version
   "comment.edited", // its text changed, or a hidden comment is shown again

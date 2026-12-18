@@ -14,7 +14,9 @@
 //
 // <paper> is an ePrint paper (2025/542) or an original manuscript (2026-11-15/3).
 //
-// An account becomes an author of a paper in one of four ways:
+// An account becomes an author of a paper in one of five ways:
+//   uploader          it uploaded the manuscript: always its author, whoever the author list names
+//                     (position NULL unless one listed name is the account's).
 //   orcid-work        its ORCID record lists the paper (by ePrint URL or title) and the record's name
 //                     matches an author in the paper's metadata (authormatch.ts). Checked at ORCID
 //                     sign-in, and when the person or a maintainer re-reads the record.
@@ -23,7 +25,7 @@
 //   orcid-name        the person added it themselves (the claim page, /authors/find): their ORCID
 //                     record's name matches an author in the paper's metadata.
 //   maintainer        a maintainer approved the person's request (no ORCID, or its name doesn't match).
-// Anyone can make an ORCID record with any name, so the first two are checked afterwards: the
+// Anyone can make an ORCID record with any name, so the ORCID ones are checked afterwards: the
 // maintainer is emailed the links on records that no publisher or university vouches for
 // (emailUnvouchedLinks), and can remove them.
 // Only a maintainer links a second account to an author someone is already linked as.
@@ -40,7 +42,7 @@ import { PROVIDER_ICON, providerButton } from "./login";
 import { fanOut } from "./notify";
 import { isMiss, matchingPositions, matchWork, parsePerson, parseWorks, recordName, recordNames, titleKeywords, eprintIdOf, vouched, workEvidence, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
 
-export type Via = "orcid-work" | "orcid-name" | "manuscript-orcid" | "maintainer";
+export type Via = "uploader" | "orcid-work" | "orcid-name" | "manuscript-orcid" | "maintainer";
 type Event =
   | "linked"
   | "removed"
@@ -344,7 +346,7 @@ export async function papersOf(env: Env, userId: string): Promise<PaperOf[]> {
 }
 
 /** One page of papersOf's list, in the same order, and how many there are in all. */
-export async function papersOfPage(env: Env, userId: string, offset: number, limit: number): Promise<{ total: number; papers: Pick<PaperOf, "target" | "title" | "authors">[] }> {
+export async function papersOfPage(env: Env, userId: string, offset: number, limit: number): Promise<{ total: number; papers: (Pick<PaperOf, "target" | "title" | "authors"> & { withdrawn: boolean })[] }> {
   const from = `FROM paper_authors a LEFT JOIN papers p ON p.id = a.target
       WHERE a.user_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1) AND a.removed_at IS NULL
         AND (p.id IS NOT NULL OR a.target IN (SELECT id FROM manuscripts WHERE removed_at IS NULL))`;
@@ -354,7 +356,8 @@ export async function papersOfPage(env: Env, userId: string, offset: number, lim
     env.DB.prepare(
       `SELECT a.target,
               COALESCE(p.title, (SELECT v.title FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS title,
-              COALESCE(p.authors, (SELECT v.authors FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS authors
+              COALESCE(p.authors, (SELECT v.authors FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS authors,
+              COALESCE(p.withdrawn <> 0, (SELECT withdrawn_at IS NOT NULL FROM manuscripts WHERE id = a.target)) AS withdrawn
          ${from}
         GROUP BY a.target
         ORDER BY CAST(substr(a.target, 1, 4) AS INTEGER) DESC, substr(a.target, 5, 1) = '-' DESC,
@@ -363,8 +366,8 @@ export async function papersOfPage(env: Env, userId: string, offset: number, lim
         LIMIT ?2 OFFSET ?3`,
     ).bind(userId, limit, offset),
   ]);
-  const rows = r.results as { target: string; title: string; authors: string | null }[];
-  return { total: (n.results[0] as { n: number }).n, papers: rows.map((x) => ({ target: x.target, title: x.title, authors: parseAuthors(x.authors) })) };
+  const rows = r.results as { target: string; title: string; authors: string | null; withdrawn: number }[];
+  return { total: (n.results[0] as { n: number }).n, papers: rows.map((x) => ({ target: x.target, title: x.title, authors: parseAuthors(x.authors), withdrawn: !!x.withdrawn })) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -533,11 +536,71 @@ async function syncManuscriptsFor(env: Env, userId: string, orcid: string): Prom
   for (const { id } of r.results) await syncManuscript(env, id);
 }
 
-/** Bring a manuscript's links in line with the iDs its uploader gave (latest version): link the
- *  accounts that signed in with them, remove links for iDs no longer given. */
+/** Statements for a manuscript's new version whose author list changed: accounts linked to (or asking
+ *  to be) an author keep that author, found by name in the new list; one whose name is gone keeps the
+ *  link with no position until they say which author they are. `only`: the condition they run under. */
+export function movePositions(env: Env, id: string, before: string[], after: string[], only: { sql: string; key: string }): D1PreparedStatement[] {
+  const free = after.map((name) => name.trim().toLowerCase());
+  const to = before.map((name) => {
+    const at = free.indexOf(name.trim().toLowerCase());
+    if (at >= 0) free[at] = "\0"; // two authors of the same name: in order
+    return at < 0 ? null : at;
+  });
+  if (to.every((p, i) => p === i)) return [];
+  // In one statement per table, so a position that moves is not moved again.
+  return ["paper_authors", "author_requests"].map((t) =>
+    env.DB.prepare(`UPDATE ${t} SET position = (SELECT value FROM json_each(?3) WHERE key = ${t}.position) WHERE target = ?2 AND position IS NOT NULL AND ${only.sql}`).bind(
+      only.key,
+      id,
+      JSON.stringify(to),
+    ),
+  );
+}
+
+/** The account a manuscript was uploaded from: always one of its authors. Null for a paper, or if it was deleted. */
+async function uploaderOf(env: Env, id: string): Promise<string | null> {
+  if (!isManuscript(id)) return null;
+  return env.DB.prepare(
+    `SELECT e.id FROM manuscripts m JOIN users u ON u.id = m.uploader_id JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
+      WHERE m.id = ?1 AND e.deleted_at IS NULL`,
+  )
+    .bind(id)
+    .first<string>("id");
+}
+
+/** Is `userId` this account, or merged into it? */
+const sameAccount = async (env: Env, userId: string, account: string): Promise<boolean> =>
+  !!(await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1 AND (id = ?2 OR merged_into = ?2)").bind(userId, account).first());
+
+/** Link the uploader, as the listed author who goes by the account's name if there is exactly one. */
+async function linkUploader(env: Env, t: Target, uploader: string): Promise<void> {
+  const l = { target: t.id, userId: uploader, via: "uploader", by: null, explicit: true } as const;
+  await link(env, { ...l, position: null });
+  const u = (await publicUsers(env, [uploader])).get(uploader);
+  if (!u) return;
+  const at = matchingPositions(t.authors, { given: "", family: "", credit: u.displayName, others: u.identities.map((i) => i.name).filter((n): n is string => !!n) });
+  if (at.length === 1) await link(env, { ...l, position: at[0], evidence: { author: t.authors[at[0]], rule: "name" } });
+}
+
+/** Link the uploaders of manuscripts that have no such link yet (posted before uploaders were linked,
+ *  or the link failed). Run every hour. Returns how many manuscripts. */
+export async function linkUploaders(env: Env): Promise<number> {
+  const { results } = await env.DB.prepare(
+    `SELECT m.id FROM manuscripts m JOIN users u ON u.id = m.uploader_id JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
+      WHERE m.removed_at IS NULL AND e.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM paper_authors a WHERE a.target = m.id AND a.user_id IN (SELECT id FROM users WHERE id = e.id OR merged_into = e.id))
+      ORDER BY m.created_at DESC LIMIT 100`,
+  ).all<{ id: string }>();
+  for (const { id } of results) await syncManuscript(env, id);
+  return results.length;
+}
+
+/** Bring a manuscript's links in line with its latest version: link its uploader and the accounts
+ *  that signed in with the iDs the uploader gave, remove links for iDs no longer given. */
 export async function syncManuscript(env: Env, id: string): Promise<void> {
   const t = await loadTarget(env, id);
   if (!t) return;
+  const uploader = await uploaderOf(env, id);
   const given = new Map<string, number>();
   t.orcids.forEach((o, i) => o && !given.has(o) && given.set(o, i));
   const owners = given.size
@@ -569,8 +632,11 @@ export async function syncManuscript(env: Env, id: string): Promise<void> {
   }
   const cur = await env.DB.prepare("SELECT user_id, orcid FROM paper_authors WHERE target = ?1 AND via = 'manuscript-orcid' AND removed_at IS NULL").bind(id).all<{ user_id: string; orcid: string }>();
   for (const c of cur.results) {
-    if (!given.has(c.orcid)) await unlink(env, id, c.user_id, t.uploader, "removed", "", { orcid: c.orcid, reason: "the uploader no longer gives this iD" });
+    if (given.has(c.orcid) || (uploader && (await sameAccount(env, c.user_id, uploader)))) continue;
+    await unlink(env, id, c.user_id, t.uploader, "removed", "", { orcid: c.orcid, reason: "the uploader no longer gives this iD" });
   }
+  // After the iDs: one the uploader gave for themselves says which author they are.
+  if (uploader) await linkUploader(env, t, uploader);
 }
 
 /** After an ORCID sign-in (or adding ORCID to an account): link what the record and manuscripts
@@ -766,6 +832,7 @@ export const isAuthorsPath = (path: string): boolean => PATH_RE.test(path) || pa
 export const claimHref = (target: string, position: number | null = null) => `/${target}/authors/claim${position === null ? "" : `?as=${position}`}`;
 
 const VIA_TEXT: Record<Via, string> = {
+  uploader: "as the uploader",
   "orcid-work": "through ORCID",
   "orcid-name": "by name, through ORCID",
   "manuscript-orcid": "through the uploader's ORCID iDs",
@@ -856,7 +923,7 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
       ? html`<span class="acct-label">${t.authors[mine.position]}</span>`
       : html`<form method="post" action="${action}" class="authors-pick"><input type="hidden" name="action" value="position">${authorSelect(as)}<button class="btn btn-sm btn-outline-dark">Save</button></form>`}
     <span class="acct-sub">${VIA_TEXT[mine.via]}, ${when(mine.created_at)}</span></span>
-    ${button("remove", "Remove me")}</li>`;
+    ${t.kind === "eprint" || (await uploaderOf(env, t.id)) !== u.id ? button("remove", "Remove me") : ""}</li>`;
 
   const orcidRow =
     !mine &&
@@ -938,6 +1005,7 @@ async function claimPost(env: Env, req: Request, url: URL, a: Actor, t: Target):
       return back("withdrawn");
     }
     case "remove": {
+      if ((await uploaderOf(env, t.id)) === u.id) return back(""); // always an author
       const ids = (await env.DB.prepare("SELECT id FROM users WHERE id = ?1 OR merged_into = ?1").bind(u.id).all<{ id: string }>()).results.map((x) => x.id);
       for (const id of ids) await unlink(env, t.id, id, u.id, "removed_self");
       return back("removed");
@@ -1064,10 +1132,16 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
   const found = q ? await findPapers(env, q) : [];
   const mine = await claimedBy(env, u.id);
   const own = await papersOf(env, u.id);
+  // Manuscripts they uploaded: always theirs, so no "Remove".
+  const uploads = new Set(
+    (await env.DB.prepare("SELECT id FROM manuscripts WHERE uploader_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1)").bind(u.id).all<{ id: string }>()).results.map((x) => x.id),
+  );
 
   const row = (p: PaperLite) => {
     const at = names ? matchingPositions(p.authors, names) : [];
-    const action = mine.linked.has(p.id)
+    const action = uploads.has(p.id)
+      ? ""
+      : mine.linked.has(p.id)
       ? html`<details class="cm-menu find-menu"><summary class="cm-act" aria-label="More options">${MORE_ICON}</summary><div class="cm-menu-list">
       <form method="post" action="${FIND}"><input type="hidden" name="action" value="remove"><input type="hidden" name="paper" value="${p.id}">${q && html`<input type="hidden" name="q" value="${q}">`}<button class="cm-menu-item" type="submit">Remove from my profile</button></form>
     </div></details>`
@@ -1164,7 +1238,7 @@ async function findPost(env: Env, req: Request, url: URL, a: Actor): Promise<Res
   if (field("action") === "remove") {
     // Unlinking needs no ORCID: a link a maintainer approved can go too.
     const id = normTarget(field("paper"));
-    if (!id) return back("");
+    if (!id || (await uploaderOf(env, id)) === u.id) return back("");
     const ids = (await env.DB.prepare("SELECT id FROM users WHERE id = ?1 OR merged_into = ?1").bind(u.id).all<{ id: string }>()).results.map((x) => x.id);
     for (const x of ids) await unlink(env, id, x, u.id, "removed_self");
     return back("removed");

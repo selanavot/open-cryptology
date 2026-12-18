@@ -152,8 +152,18 @@ test("manuscripts: their comments are found; a removed manuscript's are not", as
   assert.equal((await t.postJson(`/api/manuscripts/${MS}/comments`, { title: "Nice extension", body: "Works for silent OT too." }, agent)).status, 201);
   const r = await find(t, "q=silent");
   assert.deepEqual([r.total, r.comments[0].manuscript, r.comments[0].paper], [1, { id: MS, title: "A note on OT", url: `${ORIGIN}/${MS}`, api_url: `${ORIGIN}/api/manuscripts/${MS}` } as Hit["manuscript"], undefined]);
+  // and the manuscript itself, beside the papers: by every word of its title, authors or abstract, or by its id
+  type S = { id_match: { api_url: string } | null; manuscript_matches?: { id: string; api_url: string; comments: { total: number } }[] };
+  const search = async (q: string) => (await (await t.get(`/api/search?q=${q}`)).json()) as S;
+  const s = await search("a+note+on+OT");
+  assert.deepEqual(s.manuscript_matches!.map((x) => [x.id, x.api_url, x.comments.total]), [[MS, `${ORIGIN}/api/manuscripts/${MS}`, 1]]);
+  assert.deepEqual((await search("note+lattices")).manuscript_matches, []);
+  assert.equal("manuscript_matches" in (await search("note&page=2")), false);
+  assert.equal((await search(MS)).id_match?.api_url, `${ORIGIN}/api/manuscripts/${MS}`);
+  assert.equal((await t.get(`/search?q=${MS}`)).headers.get("location"), `${ORIGIN}/${MS}`);
   t.d1.run("UPDATE manuscripts SET removed_at = '2026-12-01T00:00:00Z' WHERE id = ?1", MS);
   assert.equal((await find(t, "q=silent")).total, 0);
+  assert.deepEqual((await search("note")).manuscript_matches, []);
 });
 
 test("without the index (before the schema is applied): search still answers, comment search says so", async () => {

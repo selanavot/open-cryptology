@@ -12,7 +12,7 @@ import type { Env } from "./db";
 import { html, type Html } from "./html";
 import { messagePage, page } from "./layout";
 import { authOrigin, currentUser, randomId, randomToken, redirect303, sameOrigin, sha256hex, loadUser, type User } from "./auth";
-import { latestManuscriptsJson, manuscriptJson, MAX_PDF, publishManuscript, type AuthorIn } from "./manuscripts";
+import { latestManuscriptsJson, manuscriptJson, MAX_PDF, publishManuscript, publishVersion, withdrawManuscript, type AuthorIn } from "./manuscripts";
 import { siteOrigin } from "./seo";
 import { avatar } from "./account";
 
@@ -179,8 +179,9 @@ async function readMetadata(form: FormData): Promise<Metadata | string> {
   };
 }
 
-/** POST /api/manuscripts. Checks the token, the rate and the size before reading the body. */
-async function postManuscript(env: Env, req: Request, origin: string): Promise<Response> {
+/** POST /api/manuscripts, and with `of` /api/manuscripts/<id>/versions (a new version of that one). Checks
+ *  the token, the rate and the size before reading the body. */
+async function postManuscript(env: Env, req: Request, origin: string, of?: string): Promise<Response> {
   const who = await tokenActor(env, req, origin, "manuscripts");
   if (who instanceof Response) return who;
   if (env.API_UPLOAD_LIMITER) {
@@ -195,7 +196,7 @@ async function postManuscript(env: Env, req: Request, origin: string): Promise<R
   const meta = await readMetadata(form);
   if (typeof meta === "string") return err(400, "bad_metadata", meta);
   const file = form.get("file") ?? form.get("pdf");
-  const r = await publishManuscript(env, who.user.id, {
+  const post = {
     title: meta.title,
     authors: meta.authors,
     abstract: meta.abstract,
@@ -205,12 +206,32 @@ async function postManuscript(env: Env, req: Request, origin: string): Promise<R
       message: `Set "license": "${LICENSE_ID}". It confirms that the person you post for agrees to the terms (${origin}/terms) and licenses this manuscript under CC BY 4.0.`,
     },
     viaToken: who.token.id,
-  });
+  };
+  const r = of ? await publishVersion(env, who.user.id, of, post) : await publishManuscript(env, who.user.id, post);
   if (!r.ok) return json({ error: r.code, message: r.message, ...(r.existing ? { id: r.existing, url: `${origin}/${r.existing}` } : {}) }, r.status);
   const ms = await manuscriptJson(env, origin, r.id);
   return json({ ...ms, duplicate: r.duplicate }, r.duplicate ? 200 : 201, r.duplicate ? {} : { location: `${origin}/${r.id}` });
 }
 
+/** POST /api/manuscripts/<id>/withdraw, with an optional {"reason": "..."}. */
+async function postWithdraw(env: Env, req: Request, origin: string, id: string): Promise<Response> {
+  const who = await tokenActor(env, req, origin, "manuscripts");
+  if (who instanceof Response) return who;
+  const body = await req.text();
+  let reason: unknown = "";
+  if (body.trim()) {
+    try {
+      reason = (JSON.parse(body) as { reason?: unknown } | null)?.reason ?? "";
+    } catch {
+      reason = null;
+    }
+    if (typeof reason !== "string") return err(400, "bad_json", 'Send JSON {"reason": "..."}, or nothing.');
+  }
+  const r = await withdrawManuscript(env, who.user.id, id, reason as string);
+  return r.ok ? json(await manuscriptJson(env, origin, id), 200) : err(r.status, r.code, r.message);
+}
+
+const API_MS_CHANGE_RE = /^\/api\/manuscripts\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})\/(versions|withdraw)\/?$/;
 const API_MS_RE = /^\/api\/manuscripts\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})\/?$/;
 const hasBearer = (req: Request) => /^Bearer\s/i.test(req.headers.get("authorization") ?? "");
 
@@ -219,6 +240,7 @@ const hasBearer = (req: Request) => /^Bearer\s/i.test(req.headers.get("authoriza
 export const isAgentApiPath = (path: string, req: Request): boolean =>
   path === "/api/manuscripts" ||
   API_MS_RE.test(path) ||
+  API_MS_CHANGE_RE.test(path) ||
   path === "/api/oauth/device" ||
   path === "/api/oauth/token" ||
   path === "/connect" ||
@@ -268,6 +290,12 @@ async function routeAgentApi(req: Request, env: Env, url: URL): Promise<Response
     if (!isGet) return err(405, "method_not_allowed", "GET lists the newest manuscripts; POST posts one.");
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 20));
     return json({ manuscripts: await latestManuscriptsJson(env, origin, limit) }, 200, pub);
+  }
+  const change = API_MS_CHANGE_RE.exec(path);
+  if (change) {
+    if (req.method !== "POST") return err(405, "method_not_allowed", "Use POST. A manuscript's versions are in its JSON.");
+    const id = `${change[1]}/${Number(change[2])}`;
+    return change[3] === "versions" ? postManuscript(env, req, origin, id) : postWithdraw(env, req, origin, id);
   }
   const mm = API_MS_RE.exec(path)!;
   if (!isGet) return err(405, "method_not_allowed", "Use GET.");
