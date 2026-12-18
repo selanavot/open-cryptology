@@ -35,8 +35,14 @@ export async function paperPage(
 ): Promise<Response> {
   const id = canonicalId(year, num);
   const orig = originalUrl(env.ORIGIN_BASE, id);
+  // Everything that needs only the id starts at once: with a coalesced DB (burst.ts) these
+  // queries go to D1 as one batch.
+  const parts = Promise.all([getVersions(env, id), loadThread(env, id), paperReads(env, id), linkedPositions(env, id)]);
+  parts.catch(() => {}); // awaited below; not left unhandled if getPaper fails first
   const p = await getPaper(env, id);
-  if (!p) return paperMissing(env, url.origin, id, orig, await holdable(env, year, num));
+  if (!p) {
+    return paperMissing(env, url.origin, id, orig, await holdable(env, year, num));
+  }
   const withdrawn = !!p.withdrawn;
   // We have a PDF, but ePrint changed the paper after it was captured: ask for the latest version.
   const outdated = !withdrawn && !!p.pdf_key && !!p.pdf_maybe_stale;
@@ -45,9 +51,8 @@ export async function paperPage(
   const authors = parseAuthors(p.authors);
   const affs = parseAffiliations(p.affiliations);
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
-  const [versions, doc] = await Promise.all([getVersions(env, id), pdfHref ? textDoc(env, id) : null]);
-  const [thread, reads] = await Promise.all([loadThread(env, id), paperReads(env, id)]);
-  const [linked, scans] = await Promise.all([linkedPositions(env, id), loadScans(env, thread, !withdrawn)]);
+  const [[versions, thread, reads, linked], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
+  const scans = await loadScans(env, thread, !withdrawn);
   const title = p.title || `Withdrawn paper ${id}`;
 
   const authorLink = (a: string, i: number): Html =>
