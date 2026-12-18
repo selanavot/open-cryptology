@@ -32,8 +32,9 @@ const post = async (t: TestWorker, who: Who, title: string, id = ID) => {
 const run = (t: TestWorker, ms = 10 * MIN) => sendDue(t.env, Date.now() + ms);
 const keyOf = (t: TestWorker, who: Who) => t.d1.rows<{ email_key: string }>("SELECT email_key FROM users WHERE id = ?1", who.id)[0].email_key;
 const isOff = (t: TestWorker, who: Who) => t.d1.rows<{ off: string | null }>("SELECT email_off_at AS off FROM users WHERE id = ?1", who.id)[0].off !== null;
-const settings = (t: TestWorker, who: Who, f: { to?: string; every?: string; types?: string[] }) => {
-  const b = new URLSearchParams({ action: "email", to: f.to ?? "ada@example.test", every: f.every ?? "1440" });
+const settings = (t: TestWorker, who: Who, f: { on?: boolean; to?: string; every?: string; types?: string[] }) => {
+  const b = new URLSearchParams({ action: "email", on: "0", to: f.to ?? "ada@example.test", every: f.every ?? "1440" });
+  if (f.on !== false) b.append("on", "1"); // as the page's form: its own 0, then the switch's 1
   for (const k of f.types ?? ["you", "papers", "following", "bots"]) b.append("type", k);
   return t.fetch("/account", { method: "POST", who, body: b, headers: { "content-type": "application/x-www-form-urlencoded" } });
 };
@@ -78,7 +79,7 @@ test("after an email, the next waits a day, and goes only if something is still 
   assert.equal(t.mail[2].subject, "Bob posted a comment: “Fourth”");
 });
 
-test("how often is theirs to choose: right away, hourly, weekly, never", async () => {
+test("how often is theirs to choose: right away, hourly, weekly; or no emails", async () => {
   const { t, ada, bob } = await setup();
   const later = async (title: string, every: string, waits: [number, number][]) => {
     await settings(t, ada, { every });
@@ -91,9 +92,16 @@ test("how often is theirs to choose: right away, hourly, weekly, never", async (
   await later("c", "10080", [[6 * DAY, 0], [7 * DAY + MIN, 1]]);
   assert.equal(t.mail.length, 3);
   assert.equal((await settings(t, ada, { every: "7" })).status, 400);
-  await settings(t, ada, { every: "off" });
+  assert.equal((await settings(t, ada, { every: "" })).status, 400);
+  const onSwitch = async () => /role="switch" name="on" value="1"( checked)?>/.exec(await t.text("/account/notifications", ada))![1] === " checked";
+  assert.equal(await onSwitch(), true);
+  await settings(t, ada, { on: false, every: "60", types: ["you"] });
   assert.equal(isOff(t, ada), true);
-  assert.match(await t.text("/account/notifications", ada), /<option value="off" selected>Never/);
+  assert.equal(await onSwitch(), false);
+  assert.match(await t.text("/account/notifications", ada), /<option value="60" selected>[^]*value="you" checked>[^]*value="papers">/, "the rest is kept for when they are on again");
+  const bare = new URLSearchParams({ action: "email", to: "ada@example.test", every: "0", type: "you" });
+  const r = await t.fetch("/account", { method: "POST", who: ada, body: bare, headers: { "content-type": "application/x-www-form-urlencoded" } });
+  assert.equal(r.status, 400, "a page from before the switch changes nothing");
   await post(t, bob, "while off");
   assert.equal(await run(t, 30 * DAY), 0);
   await settings(t, ada, { every: "0" });
@@ -216,7 +224,7 @@ test("the address: the first log-in method's, or the one they pick; without one,
   await run(t);
   t.d1.run("DELETE FROM identity_emails WHERE provider = 'github'");
   const one = await t.text("/account/notifications", ada);
-  assert.match(one, /Email address<\/span><span class="set-value">ada@example.test</, "one address: it is just shown");
+  assert.match(one, /Email me my notifications<\/span><span class="acct-sub">ada@example.test</, "one address: it is just shown");
   assert.doesNotMatch(one, /<select[^>]* name="to"/);
   await post(t, bob, "three");
   await run(t);
@@ -288,7 +296,7 @@ test("nobody: without a sender, deleted, suspended, or when it is old news", asy
   assert.equal(await run(t, 9 * DAY), 0, "old news");
   assert.equal(await run(t), 0, "and off the list for good");
   const { deleteAccount, mergeAccounts } = await import("../src/auth");
-  await settings(t, ada, { every: "off" });
+  await settings(t, ada, { on: false });
   await mergeAccounts(t.env, bob.id, ada.id, "");
   assert.equal(isOff(t, bob), true, "off on either account stays off when they merge");
   await deleteAccount(t.env, bob.id);

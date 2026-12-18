@@ -37,7 +37,7 @@ export const TYPES: [EmailType, string][] = [
   ["you", "Replies and mentions"],
   ["papers", "Your papers"],
   ["following", "Papers and conversations you follow"],
-  ["bots", "Comments from bots"],
+  ["bots", "Include comments from bots"],
 ];
 export type EmailType = "you" | "papers" | "following" | "bots";
 /** Older than this, it isn't news (longer than the longest wait). */

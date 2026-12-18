@@ -52,8 +52,9 @@ when the page shows it.
   Google, and the bell has a red dot until its panel has been opened once.
 - They go to the address of the person's log-in method. Only an account whose log-in methods have
   different addresses gets to pick one (the first method's until then).
-- On `/account/notifications` a person also picks what the emails are about: what is said to
-  them, their papers, what they follow, and what bots post. These choices are about emails only: the
+- `/account/notifications` has two groups: the emails (on or off, how often), and what they are
+  about: what is said to the person, their papers, what they follow, and whether to include what bots
+  post. Each change is saved as it is made. These choices are about emails only: the
   bell shows everything they follow. To hear nothing of a paper or a conversation, they unfollow it.
 - The end of a scan isn't emailed: the person asked for it and is likely watching. Nor are the
   earlier posts that fill a new author's bell: only what happens from then on is news.

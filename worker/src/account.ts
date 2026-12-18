@@ -234,21 +234,31 @@ async function notificationsSection(env: Env, u: User): Promise<Html> {
   ${google}
 </div></div>`;
   }
-  const every = c.to === null ? "off" : String(c.every);
-  return html`<form method="post" action="${here}" class="set-form">
-  <input type="hidden" name="action" value="email">
-  ${c.addresses.length > 1
-    ? field("Email address", html`<select class="form-select" name="to">${c.addresses.map((x) => html`<option value="${x}"${x === (c.to ?? c.addresses[0]) ? raw(" selected") : ""}>${x}</option>`)}</select>`)
-    : html`<div class="set-field"><span class="set-label">Email address</span><span class="set-value">${c.addresses[0]}</span><input type="hidden" name="to" value="${c.addresses[0]}"></div>`}
-  ${field(
-    "How often",
-    html`<select class="form-select" name="every">${EVERY.map(([m, label]) => html`<option value="${m}"${String(m) === every ? raw(" selected") : ""}>${label}</option>`)}<option value="off"${every === "off" ? raw(" selected") : ""}>Never</option></select>`,
-  )}
-  <fieldset class="set-field">
-    <legend class="set-label">Email me about</legend>
-    ${TYPES.map(([k, label]) => html`<label class="set-check"><input type="checkbox" name="type" value="${k}"${c.skip.has(k) ? "" : raw(" checked")}> ${label}</label>`)}
-  </fieldset>
-  ${saveButton}
+  // Saved as it is changed (setupAutosave in app.js); the button is for when JavaScript is off.
+  const row = (text: string, control: Html, under: Html | null = null): Html =>
+    html`<label class="acct-row"><span class="acct-main"><span class="acct-label">${text}</span>${under && html`<span class="acct-sub">${under}</span>`}</span>${control}</label>`;
+  const toggle = (name: string, value: string, on: boolean): Html => html`<input class="switch" type="checkbox" role="switch" name="${name}" value="${value}"${on ? raw(" checked") : ""}>`;
+  const select = (name: string, options: [string, string][], now: string): Html =>
+    html`<select class="form-select" name="${name}">${options.map(([v, label]) => html`<option value="${v}"${v === now ? raw(" selected") : ""}>${label}</option>`)}</select>`;
+  const to = c.to ?? c.addresses[0];
+  const several = c.addresses.length > 1;
+  return html`<form method="post" action="${here}" class="set-mail" data-autosave="email">
+  <input type="hidden" name="action" value="email"><input type="hidden" name="on" value="0">${several ? "" : html`<input type="hidden" name="to" value="${to}">`}
+  <section class="set-group">
+    <h3 class="acct-h">Emails</h3>
+    <div class="acct-card">
+      ${row("Email me my notifications", toggle("on", "1", c.to !== null), several ? null : html`${to}`)}
+      ${several ? row("Send emails to", select("to", c.addresses.map((x) => [x, x]), to)) : ""}
+      ${row("How often to send emails", select("every", EVERY.map(([m, label]) => [String(m), label]), String(c.every)))}
+    </div>
+  </section>
+  <section class="set-group">
+    <h3 class="acct-h">What to email me about</h3>
+    <div class="acct-card">
+      ${TYPES.map(([k, label]) => row(label, toggle("type", k, !c.skip.has(k))))}
+    </div>
+  </section>
+  <noscript>${saveButton}</noscript>
 </form>`;
 }
 
@@ -446,13 +456,15 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     return withCookie("profile");
   }
   if (action === "email") {
-    const every = form.get("every")?.toString() ?? "";
-    const { every: now } = await emailChoice(env, a.user.id);
-    const ok = await saveEmailChoice(env, a.user.id, {
-      to: every === "off" ? null : (form.get("to")?.toString() ?? ""),
-      every: every === "off" ? now : Number(every),
-      types: form.getAll("type").map(String),
-    });
+    // The switch's "1" comes after the form's own "0"; with neither, it isn't our form.
+    const on = form.getAll("on").at(-1)?.toString();
+    const ok =
+      (on === "0" || on === "1") &&
+      (await saveEmailChoice(env, a.user.id, {
+        to: on === "1" ? (form.get("to")?.toString() ?? "") : null,
+        every: Number(form.get("every")?.toString() || NaN),
+        types: form.getAll("type").map(String),
+      }));
     if (!ok) return back("notifications", { err: "Couldn’t save that. Try again." }, 400);
     return redirect303("/account/notifications?saved=email");
   }
