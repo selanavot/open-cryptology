@@ -384,9 +384,9 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
       return html`<span class="scan-issue">${l && html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short}">${l.label} issue</a> `}<a href="#comment-${i.id}">${i.title}</a>${i.by && html`<span class="scan-issue-by"> · first reported by ${i.by}</span>`}</span>`;
     };
     const more = c.issues.length - ISSUES_SHOWN;
-    const rest = (f.medium ?? 0) + (f.low ?? 0);
+    const rest = (f.medium ?? 0) + (f.low ?? 0); // said, not counted: "Lesser issues in the full report"
     const report = c.report && html`<a href="${c.report}" rel="noopener">${rest ? "full report" : "Full report"} ↗</a>`;
-    const tail = html`<span class="scan-tail">${c.model && html`${modelName(c.model)}${(rest || report) && " · "}`}${rest ? html`${rest} medium or low in the ${report || "full report"}` : report}</span>`;
+    const tail = html`<span class="scan-tail">${c.model && html`${modelName(c.model)}${(rest || report) && " · "}`}${rest ? html`Lesser issues in the ${report || "full report"}` : report}</span>`;
     const reviewLines = review && html`${c.issues.slice(0, ISSUES_SHOWN).map(issueLine)}${more > 0 && html`<span class="scan-issue">${toggle(`#comment-${c.issues[ISSUES_SHOWN].id}`, `${more} more`)}</span>`}${tail}`;
     // What the run says about the paper, under the row, each severity word a link to what it means.
     const summary = !review && c.summary && html`<span class="scan-summary">${severityLinks(c.summary)}</span>`;

@@ -534,15 +534,16 @@ test("a review's row: what it posted, each Issue on a line, the rest counted in 
   const row = async () => /<li class="scan[^"]*"[^>]*>(?:(?!<\/li>)[\s\S])*?AI Reviewer[\s\S]*?<\/li>/.exec(await box(t, on))?.[0] ?? "";
   const text = (r: string) => [...`>${r}<`.matchAll(/>([^<>]*)</g)].map((m) => m[1]).join(" ").replace(/\s+/g, " ").trim();
 
-  // nothing to post: one link to the scale, and the rest counted in the report; the date stands alone on the right
+  // nothing to post: one link to the scale, and the rest left to the report, uncounted; the date stands alone on the right
   await done({ critical: 0, high: 0, medium: 4, low: 3 });
   let r = await row();
   assert.equal(line(r), "No high or critical issues to post");
   assert.match(r, /^<li class="scan scan-review" data-state="current">/);
   assert.equal(r.match(/href="\/severity/g)?.length, 1);
-  assert.match(text(r), /Gemini 4 Carbon · 7 medium or low in the full report ↗$/);
+  assert.match(text(r), /Gemini 4 Carbon · Lesser issues in the full report ↗$/);
   assert.match(r, /<a href="https:\/\/review.example\/2025\/542" rel="noopener">full report ↗<\/a>/);
   assert.doesNotMatch(r, /Full report|Received|scan-summary/);
+  assert.doesNotMatch(text(r), /medium|low\b|\b7\b/, "no count of them");
 
   // an Issue it opened: the headline says it posted it, and the Issue's line goes to it
   const own = await post(bot, { kind: "issue", severity: "high", title: "Past session keys recoverable", body: "x" });
@@ -550,7 +551,7 @@ test("a review's row: what it posted, each Issue on a line, the rest counted in 
   r = await row();
   assert.equal(line(r), "Posted 1 high issue");
   assert.match(r, new RegExp(`<span class="scan-issue"><a class="cm-flair cm-flair-issue cm-sev cm-sev-high" href="/severity#high"[^>]*>High issue</a> <a href="#comment-${own}">Past session keys recoverable</a></span>`));
-  assert.match(text(r), /Gemini 4 Carbon · 5 medium or low in the full report ↗$/);
+  assert.match(text(r), /Gemini 4 Carbon · Lesser issues in the full report ↗$/);
 
   // an issue someone else reported first (on another paper): it answered in their thread, and the line goes to their Issue
   paper(t, (on = "2025/543"));
