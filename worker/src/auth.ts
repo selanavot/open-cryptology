@@ -983,7 +983,7 @@ export async function mergeAccounts(env: Env, keepId: string, goneId: string, of
     // A name someone typed beats any name from a log-in method: keep the kept account's own name,
     // else take the merged account's.
     // The same for the rest of the profile; the photo comes over only if the kept account has none.
-    // Whoever turned the daily email off on either account gets none.
+    // Whoever turned the emails off on either account gets none.
     env.DB.prepare(
       `UPDATE users SET custom_name = COALESCE(users.custom_name, g.custom_name), status = COALESCE(users.status, g.status), website = COALESCE(users.website, g.website),
          photo = COALESCE(users.photo, g.photo), photo_at = CASE WHEN users.bot_avatar IS NULL THEN g.photo_at ELSE users.photo_at END, bot_avatar = COALESCE(users.bot_avatar, g.bot_avatar),

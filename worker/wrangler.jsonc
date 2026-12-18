@@ -36,7 +36,8 @@
     { "pattern": "opencryptology.org", "custom_domain": true },
     { "pattern": "www.opencryptology.org", "custom_domain": true }
   ],
-  "triggers": { "crons": ["17 */4 * * *", "2 * * * *"] },
+  // Every 5 minutes: notifications from the harvest's events, and the emails that are due (src/notifymail.ts).
+  "triggers": { "crons": ["17 */4 * * *", "2 * * * *", "*/5 * * * *"] },
   // Workers Logs: keeps console output for 7 days, including the one line per request that
   // logRequest (src/reqlog.ts) writes. Cloudflare's automatic invocation logs stay off: they would
   // double the number of log events and add little that the request line doesn't already hold.
@@ -60,7 +61,7 @@
     "ISSUES_URL": "https://github.com/selanavot/open-cryptology/issues",
     "ORIGIN_BASE": "https://eprint.iacr.org",
     "CONTACT_FROM": "contact@opencryptology.org",
-    // The daily notification email's sender (src/notifymail.ts). It goes to people, not to verified
+    // The notification emails' sender (src/notifymail.ts). It goes to people, not to verified
     // destinations, so the domain must be onboarded in Cloudflare Email Sending. Remove it to stop them.
     "NOTIFY_FROM": "notifications@opencryptology.org",
     "TURNSTILE_SITEKEY": "0x4AAAAAAF8BmDcmx1GIL55a",

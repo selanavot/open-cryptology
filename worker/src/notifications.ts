@@ -4,11 +4,12 @@
 //   GET  /notifications              the list: ?show=unread | papers | conversations | following, ?page=
 //   GET  /notifications/<id>         marks it read and goes to what it is about; with the key from an
 //                                    email (notifymail.ts), goes there signed out too, marking nothing
-//   *    /notifications/email        the daily email's switch (notifymail.ts)
+//   *    /notifications/email        the emails' on/off switch (notifymail.ts)
 //   GET  /notifications/panel        the latest few, as a fragment for the bell (app.js)
 //   GET  /notifications/state?on=    JSON: how many are unread; what the person follows on one paper
-//   POST /notifications/read         id=, or all=1; answers {at}, which /unread takes to undo it. Or
-//                                    target=, bot=: the scan they asked for, seen on the paper's page
+//   POST /notifications/read         id=, or all=1; answers {at}, which /unread takes to undo it. Or,
+//                                    seen on the paper's page: target= with bot= (the scan they asked
+//                                    for) or seen= (comments' ids; 0 = what is about the paper itself)
 //   POST /notifications/unread       at=
 //   POST /notifications/follow       target=, post=, on=1 | 0 | "" (forget the choice)
 // The POSTs answer JSON to app.js (Accept: application/json) and otherwise go back to the page.
@@ -282,7 +283,7 @@ async function notificationsPage(env: Env, req: Request, url: URL, u: User): Pro
     width: "list",
     katex: tex,
     body: html`<div id="notifications">
-${pageTitle("Notifications", unread && show !== "following" ? markAll(link(show, n)) : "")}
+${pageTitle("Notifications", html`<span class="nt-actions">${unread && show !== "following" ? markAll(link(show, n)) : ""}<a class="nt-text" href="/account#email">Email settings</a></span>`)}
 <div class="nt-pills">${pills("Show", [pill("", "All"), pill("unread", "Unread", unread), pill("papers", "Your papers"), pill("conversations", "Conversations"), pill("following", "Following")])}</div>
 ${body.length ? body : html`<p class="mt-3 text-muted">${show === "unread" ? "All caught up." : "None yet."}</p>`}
 ${pager({ prev: n > 1 ? link(show, n - 1) : null, next: n < pages ? link(show, n + 1) : null, at: { page: n, pages }, label: "Notifications pages" })}
@@ -294,7 +295,7 @@ async function panel(env: Env, u: User): Promise<Response> {
   const list = await entries(env, u.id, "", IN_PANEL);
   const unread = await count(env, u.id, "unread");
   const body = html`<div class="nt-head"><h2>Notifications</h2>${unread ? markAll("/notifications") : ""}</div>
-<div class="nt-scroll">${list.length ? rows(await entryRows(env, list)) : html`<p class="nt-none">None yet.</p>`}</div>
+<div class="nt-scroll">${list.length ? rows(await entryRows(env, list, { states: await followStates(env, u.id, list.map((e) => e.target)), next: "/notifications" })) : html`<p class="nt-none">None yet.</p>`}</div>
 <a class="nt-foot" href="/notifications">See all</a>`;
   return new Response(body.value, { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", ...NO_STORE } });
 }
@@ -313,7 +314,20 @@ async function state(env: Env, userId: string, target: string | null): Promise<R
         .bind(userId, target)
         .all<{ bot: string; state: string }>()
     : { results: [] };
-  return { unread, ...s, scans: scans.results };
+  return { unread, ...s, scans: scans.results, news: unread ? await newsOn(env, userId, target) : [] };
+}
+
+/** What is unread about one paper, for its page to mark read as the person sees it: [the comment the
+ *  notification is about (0: about the paper itself), the comment that shows it]. A change to an
+ *  Issue shows on the Issue, whose thread may be folded. */
+async function newsOn(env: Env, userId: string, target: string): Promise<[number, number][]> {
+  const r = await env.DB.prepare(
+    `SELECT DISTINCT COALESCE(comment, 0) AS c, COALESCE(CASE WHEN kind = 'state' THEN post ELSE comment END, 0) AS shown
+       FROM notifications WHERE user_id = ?1 AND read_at IS NULL AND target = ?2 AND kind <> 'scan' LIMIT 500`,
+  )
+    .bind(userId, target)
+    .all<{ c: number; shown: number }>();
+  return r.results.map((x) => [x.c, x.shown]);
 }
 
 /** The paper (or manuscript) is there, and `post` is the first post of a conversation on it. */
@@ -386,6 +400,11 @@ export async function handleNotifications(req: Request, env: Env, url: URL): Pro
   if (part === "read") {
     if (field("all")) await markRead("");
     else if (field("bot")) await markRead("AND kind = 'scan' AND target = ?3 AND actor = ?4", target, field("bot"));
+    // Seen on the paper's page (app.js): these comments, or (0) what is about the paper itself.
+    else if (f.has("seen")) {
+      const seen = field("seen").split(",").map(Number).filter((n) => Number.isInteger(n) && n >= 0).slice(0, 500);
+      await markRead("AND kind <> 'scan' AND target = ?3 AND COALESCE(comment, 0) IN (SELECT value FROM json_each(?4))", target, JSON.stringify(seen));
+    }
     else await markRead(GROUP_OF, Number(field("id")));
     out = { at: now };
   } else if (part === "unread") {

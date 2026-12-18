@@ -36,7 +36,7 @@ import { apiComments, commentsPage } from "./commentsearch";
 import { settleHeld } from "./early";
 import { handleNotifications, isNotificationsPath } from "./notifications";
 import { fanOut } from "./notify";
-import { sendDigests } from "./notifymail";
+import { MAIL_CRON, sendDue } from "./notifymail";
 import { busy, coalesced, isOverloaded, noteOverload, pageCached, pageKey, shedding } from "./burst";
 
 // /YYYY/NNNN, optional trailing slash, .pdf, .md (the PDF's text; /text is the same as a web page),
@@ -366,6 +366,19 @@ export default {
     }
   },
   async scheduled(ctrl: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // Every five minutes: what the metadata harvest added to the event stream (notify.ts), then the
+    // emails that are due (notifymail.ts).
+    if (ctrl.cron === MAIL_CRON) {
+      ctx.waitUntil(
+        notifyPeople(env)
+          .then(() => sendDue(env))
+          .then(
+            (n) => n && console.log("notification emails sent", n),
+            (e) => console.error("notification emails failed", e instanceof Error ? e.stack : String(e)),
+          ),
+      );
+      return;
+    }
     // Every hour, just after it ends: count paper reads (reads.ts), so they are never an hour behind.
     if (ctrl.cron === READS_CRON) {
       ctx.waitUntil(
@@ -390,15 +403,6 @@ export default {
             (e) => console.error("author links email failed", e instanceof Error ? e.message : String(e)),
           ),
         );
-      // What the metadata harvest added to the event stream (notify.ts), then the day's emails.
-      ctx.waitUntil(
-        notifyPeople(env)
-          .then(() => sendDigests(env))
-          .then(
-            (n) => n && console.log("notification emails sent", n),
-            (e) => console.error("notification emails failed", e instanceof Error ? e.stack : String(e)),
-          ),
-      );
       // New and changed papers into the search vectors (dense.ts).
       ctx.waitUntil(
         syncVectors(env).then(

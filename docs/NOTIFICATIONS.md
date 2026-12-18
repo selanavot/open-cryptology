@@ -1,7 +1,7 @@
 # Notifications
 
 The bell in the navbar, `/notifications`, and the Follow buttons on papers, manuscripts and
-conversations, and a daily email. Code: `worker/src/follows.ts` (what people follow, the button),
+conversations, and emails. Code: `worker/src/follows.ts` (what people follow, the button),
 `notify.ts` (writes the notifications), `notifications.ts` (pages and routes), `notifymail.ts` (the
 email), `setupNotifications` in `app.js`. Tables: the `notifications` and `notification emails`
 sections of `db/schema.sql`. Tests: `worker/test/notifications.test.ts`, `notifymail.test.ts`.
@@ -30,27 +30,35 @@ notify nobody; a deleted or hidden comment takes its notifications with it (rest
 back). Uploads are anonymous, so someone who uploads a PDF to a paper they follow hears of it too. Everything
 that happens in one conversation shows as one entry, and opening it marks all of it read. A bot's posts
 on one paper on one day show as one entry too, as they come in bursts. Someone newly linked to a paper finds its earlier posts among
-their notifications. A scan's result is read once the person is on the paper's page and it shows there.
+their notifications. A notification is read when the person opens it, and also once they have seen what it is about on
+the paper's page: a comment when its first line has been on screen, a scan's result or a new version
+when the page shows it.
 
-## The daily email
+## Emails
 
-- One email a day at most, with what is new and still unread; nothing new, or all of it read in the
-  app, no email. It says what the list says (subject, who did what, the paper), not the comments' text.
-- Everyone with an email on a log-in method gets it until they turn it off: on `/account`, where they
-  can also pick among their addresses, or with the link in the email, which needs no log-in. Mail
-  apps' own unsubscribe button works too (RFC 8058).
-- The end of a scan isn't emailed: it takes minutes, and the email could come a day later.
+- Something new is emailed within minutes (it waits five, so a burst is one email and what the person
+  is looking at is read first). After an email the person gets no other for a while: a day, unless
+  they choose right away, an hour or a week on `/account`. When that is over, an email goes only if
+  something is still unread; after that, the next new thing is emailed within minutes again.
+- It says what the list says (subject, who did what, the paper), not the comments' text. What is said
+  to the person (a mention, a reply to them) comes first and makes the subject.
+- Everyone with an email on a log-in method gets them until they turn them off: on `/account`, or with
+  the link in the email, which needs no log-in. Mail apps' own unsubscribe button works too
+  (RFC 8058). Without an address, `/account` offers to connect Google or GitHub.
+- On `/account` a person also picks which address, and what the emails are about: what is said to
+  them, their papers, what they follow, and what bots post. These choices are about emails only: the
+  bell shows everything they follow. To hear nothing of a paper or a conversation, they unfollow it.
+- The end of a scan isn't emailed: the person asked for it and is likely watching.
 - Links go to `/notifications/<id>`, which marks the entry read. Each carries the person's key
   (`users.email_key`), so they also lead on when signed out, marking nothing. The key does only that
-  and the switch. Opening the switch's link changes nothing until its button is pressed, as some mail
-  systems open every link.
+  and the on/off switch. Opening the switch's link changes nothing until its button is pressed, as
+  some mail systems open every link.
 
-`sendDigests()` runs in the hourly cron. A day's emails come due at 14:00 UTC; later runs send what an
-earlier one couldn't. Notifications are claimed (`emailed_at`) before the email is sent, so none goes
-out twice; after a passing failure they are given back, and after three in a row the run stops.
-Nothing older than three days is emailed. Cloudflare stops sending to addresses that bounce or report
-us as spam. The sender is `NOTIFY_FROM` in `wrangler.jsonc`: without it nothing is sent, so removing
-it and deploying stops all emails.
+`sendDue()` runs every five minutes (its own cron). Notifications are taken (`emailed_at`) before the
+email is sent, so none goes out twice; after a passing failure they are given back, and after three
+in a row the run stops. Nothing older than eight days is emailed. Cloudflare stops sending to
+addresses that bounce or report us as spam. The sender is `NOTIFY_FROM` in `wrangler.jsonc`: without
+it nothing is sent, so removing it and deploying stops all emails.
 
 ## How it is written
 

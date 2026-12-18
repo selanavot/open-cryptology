@@ -30,7 +30,7 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   email (most are private, so many ORCID sign-ins have none). Refreshed at each sign-in; cleared
   when the provider no longer gives one; deleted with the account. Shown only to its owner on
   `/account`, and to maintainers reviewing that person's authorship requests
-  ([AUTHORSHIP.md](AUTHORSHIP.md)). Used for the daily notification email
+  ([AUTHORSHIP.md](AUTHORSHIP.md)). Used for the notification emails
   ([NOTIFICATIONS.md](NOTIFICATIONS.md)); kept for recognizing manuscript authors by email later.
 - **Sessions.** The `__Host-oc_session` cookie (HttpOnly, Secure, SameSite=Lax) holds 32
   bytes: the SHA-256 of a random secret kept in the sign-in's short-lived `__Host-oc_oauth` cookie
