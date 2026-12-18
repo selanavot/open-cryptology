@@ -41,6 +41,9 @@ export const QUIET_MS = 1000;
 /** When the Durable Object can't be reached: this many per second per isolate. */
 export const FALLBACK_PER_S = 2;
 const ASK_TIMEOUT_MS = 2000;
+/** How long a request waits for another one's ask before asking itself. */
+export const WAIT_MS = 500;
+const POLL_MS = 10;
 const MAX_WANT = 10;
 
 /** The region whose budget a request uses, from where Cloudflare received it. */
@@ -100,7 +103,9 @@ type Lease = {
   tokens: number;
   until: number;
   quietUntil: number;
-  asking: Promise<void> | null;
+  /** The ask under way, if any. Not its promise: the request that asks can end first (its visitor
+   *  left), and then that promise never settles, in any request (Workers). */
+  asking: object | null;
   /** Admissions asked for in the current second and the one before (sets the lease size). */
   demand: number;
   lastDemand: number;
@@ -133,11 +138,18 @@ export async function admit(env: Env, req: Request | null, cls: BudgetClass, now
       return true;
     }
     if (t < l.quietUntil) return false;
-    if (!l.asking) {
-      const lease = l;
-      lease.asking = ask(env, lease, cls, region, now).finally(() => (lease.asking = null));
+    const other = l.asking;
+    if (other) {
+      for (let ms = 0; l.asking === other && ms < WAIT_MS; ms += POLL_MS) await new Promise((r) => setTimeout(r, POLL_MS));
+      if (l.asking === other) l.asking = null; // no answer: that request has probably ended
+      continue;
     }
-    await l.asking;
+    const mine = (l.asking = {});
+    try {
+      await ask(env, l, cls, region, now);
+    } finally {
+      if (l.asking === mine) l.asking = null;
+    }
   }
   return false;
 }

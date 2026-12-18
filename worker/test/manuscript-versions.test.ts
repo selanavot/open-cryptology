@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testWorker, type TestWorker, type Who } from "./harness";
 import { makePdf } from "./makepdf";
+import { phraseLikes } from "../src/manuscripts";
 
 const pdf = (text: string) => new File([makePdf({ pages: [[text, "Ada Lovelace"]] })], "paper.pdf", { type: "application/pdf" });
 const day = () => new Date().toISOString().slice(0, 10);
@@ -148,4 +149,31 @@ test("an agent withdraws, with or without a reason", async () => {
   const r = await t.postJson(`/api/manuscripts/${id}/withdraw`, {}, agent);
   assert.equal(r.status, 200);
   assert.deepEqual(((await r.json()) as Ms).withdrawn?.reason, null);
+});
+
+test("search finds a manuscript by its whole long title in quotes", async () => {
+  const t = await testWorker();
+  const ada = await t.person({ name: "Ada Lovelace" });
+  const title = "Scalable Verification of Zero-Knowledge Protocols with Worst-Case Logarithmic Overhead";
+  const id = await posted(t, ada, { title });
+  const found = async (q: string) => {
+    const r = await t.get(`/search?q=${encodeURIComponent(q)}`);
+    assert.equal(r.status, 200, q);
+    return (await r.text()).includes(`href="/${id}"`);
+  };
+  assert.equal(await found(`"${title}"`), true);
+  assert.equal(await found(`title:"${title}"`), true);
+  assert.equal(await found(`"${title.replace("Worst", "Best")}"`), false);
+  assert.equal(await found(`"${title.replace("of Zero", "Zero")}"`), false);
+  assert.equal(await found("a".repeat(120)), false);
+  const api = await t.get(`/api/search?q=${encodeURIComponent(`title:"${title}"`)}&sort=new`);
+  assert.equal(api.status, 200);
+  assert.match(await api.text(), new RegExp(id));
+});
+
+test("a long phrase becomes short patterns that overlap by a word", () => {
+  assert.deepEqual(phraseLikes(["zero", "knowledge"]), ["%zero_knowledge%"]);
+  const ws = "scalable verification of zero knowledge protocols with worst case overhead".split(" ");
+  assert.deepEqual(phraseLikes(ws), ["%scalable_verification_of_zero_knowledge%", "%knowledge_protocols_with_worst_case_overhead%"]);
+  for (const l of phraseLikes(["é".repeat(40), "b", "c".repeat(60), "d"])) assert.ok(new TextEncoder().encode(l).length <= 50, l);
 });

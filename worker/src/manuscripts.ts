@@ -17,6 +17,7 @@ import { commentCount, pageTitle, pager } from "./ui";
 import { followButton } from "./follows";
 import { citeControl, icons, messagePage, page, versionsLine } from "./layout";
 import { avatar, identityChip, websiteChip } from "./account";
+import { likeCut } from "./people";
 import { currentUser, isAuthFailure, publicUsers, redirect303, requireUser, type User } from "./auth";
 import { siteOrigin } from "./seo";
 import { inspectPdf } from "./verify";
@@ -468,26 +469,52 @@ async function inText(env: Env, q: string, limit: number): Promise<string[]> {
   }
 }
 
+const LIKE_BYTES = 48; // D1 refuses LIKE patterns over 50 bytes; two are the %
+
+/** LIKE patterns that together find `words` in a row, with any one character between them. A long
+ *  phrase is cut into patterns that each start with the last word of the one before. */
+export function phraseLikes(words: string[]): string[] {
+  const fits = (ws: string[]) => new TextEncoder().encode(ws.join("_")).length <= LIKE_BYTES;
+  const runs: string[][] = [];
+  let run: string[] = [];
+  for (const w of words) {
+    const cut = likeCut(w, LIKE_BYTES);
+    if (!fits([...run, cut])) {
+      runs.push(run);
+      run = run.slice(-1);
+      if (!fits([...run, cut])) run = [];
+    }
+    run.push(cut);
+    if (cut !== w) {
+      runs.push(run); // only the start of a very long word: nothing comes right after it
+      run = [];
+    }
+  }
+  if (run.length) runs.push(run);
+  return runs.map((ws) => `%${ws.join("_")}%`);
+}
+
 async function matchingManuscripts(env: Env, q: string, limit: number): Promise<Row[]> {
   const cols: Record<string, string> = { title: "v.title", author: "v.authors", authors: "v.authors", abstract: "v.abstract" };
-  const terms: { col: string; like: string }[] = [];
+  let terms: { col: string; likes: string[] }[] = [];
   const re = /(?:(title|authors?|abstract):)?(?:"([^"]*)"|(\S+))/gi;
   for (let m: RegExpExecArray | null; (m = re.exec(q.toLowerCase())) && terms.length < 8; ) {
     const col = m[1] ? cols[m[1]]! : "v.title || ' ' || v.authors || ' ' || v.abstract";
     const words = (m[2] ?? m[3] ?? "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     // A phrase stays together (any one separator between its words); loose words each must appear.
     if (m[2] !== undefined) {
-      if (words.length) terms.push({ col, like: `%${words.join("_")}%` });
-    } else for (const w of words) if (w.length > 1) terms.push({ col, like: `%${w}%` });
+      if (words.length) terms.push({ col, likes: phraseLikes(words) });
+    } else for (const w of words) if (w.length > 1) terms.push({ col, likes: phraseLikes([w]) });
   }
-  terms.splice(8);
+  terms = terms.slice(0, 8);
   if (!terms.length) return [];
-  const where = terms.map((t, i) => `lower(${t.col}) LIKE ?${i + 1}`).join(" AND ");
-  const byText = `?${terms.length + 1}`;
+  const likes = terms.flatMap((t) => t.likes.map((like) => ({ col: t.col, like }))).slice(0, 24);
+  const where = likes.map((t, i) => `lower(${t.col}) LIKE ?${i + 1}`).join(" AND ");
+  const byText = `?${likes.length + 1}`;
   const r = await env.DB.prepare(
     `${LIST_SQL} AND ((${where}) OR m.id IN (SELECT value FROM json_each(${byText}))) ORDER BY (${where}) DESC, m.created_at DESC LIMIT ${Math.floor(limit)}`,
   )
-    .bind(...terms.map((t) => t.like), JSON.stringify(await inText(env, q, limit)))
+    .bind(...likes.map((t) => t.like), JSON.stringify(await inText(env, q, limit)))
     .all<Row>();
   return r.results;
 }

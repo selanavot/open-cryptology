@@ -63,7 +63,8 @@ class Stmt {
 }
 
 export class FakeD1 {
-  readonly db = new DatabaseSync(":memory:");
+  // D1's own limit: a longer LIKE pattern is refused ("pattern too complex").
+  readonly db = new DatabaseSync(":memory:", { limits: { likePatternLength: 50 } });
   constructor(schema = SCHEMA) {
     this.db.exec(readFileSync(schema, "utf8"));
   }
