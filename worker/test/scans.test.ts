@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deleteAccount } from "../src/auth";
-import { runsDailyFor } from "../src/scans";
+import { REVIEWERS, runsDailyFor } from "../src/scans";
 import { MAINTAINER_ID, testWorker, type TestWorker, type Who } from "./harness";
 
 const ID = "2025/542";
@@ -425,6 +425,29 @@ test("a request nobody picked up lapses, and a run that goes quiet has failed", 
   assert.equal(asker(t).length, 1);
 });
 
+test("a reviewer's row doesn't say what it received from other papers, running or not", async () => {
+  const t = await testWorker();
+  paper(t);
+  const bot = await approvedBot(t, "AI Reviewer");
+  REVIEWERS.add(bot.id);
+  try {
+    await listen(t, bot);
+    await put(t, bot, { state: "running", progress: "Reading the paper" });
+    let b = await box(t);
+    assert.match(b, /Reading the paper/);
+    assert.doesNotMatch(b, /Received/);
+    await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no issues found" });
+    b = await box(t);
+    assert.doesNotMatch(b, /Received/);
+    // Future Work, which links papers, still says it at zero
+    const fw = await approvedBot(t);
+    await put(t, fw, { state: "done" });
+    assert.match(await box(t), /Received no comments from other papers yet/);
+  } finally {
+    REVIEWERS.delete(bot.id);
+  }
+});
+
 test("deleting an account forgets that it asked", async () => {
   const t = await testWorker();
   paper(t);
@@ -444,6 +467,11 @@ test("a bot's profile shows the papers it scanned: a tile per year and a square 
   t.paper("2025/544", ["Cy"]);
   paper(t, "2024/007");
   const bot = await approvedBot(t);
+  // its bio: each line a paragraph, links kept; the page's description runs them together
+  t.d1.run("UPDATE users SET bot_bio = ?2 WHERE id = ?1", bot.id, "Reads papers. Full reviews at [our site](https://bot.example/).\r\n\r\n[Contact us](https://bot.example/contact) with feedback.");
+  const profile = await t.text(`/u/${bot.id}`);
+  assert.match(profile, /<p class="bot-bio">Reads papers\. Full reviews at <a href="https:\/\/bot\.example\/" rel="ugc noopener">our site<\/a>\.<\/p>\s*<p class="bot-bio"><a href="https:\/\/bot\.example\/contact" rel="ugc noopener">Contact us<\/a> with feedback\.<\/p>/);
+  assert.match(profile, /<meta name="description" content="Reads papers\. Full reviews at our site\. Contact us with feedback\.">/);
   const card = async (q = "") => /<section class="eprintCard bot-scanned"[\s\S]*?<\/section>/.exec(await t.text(`/u/${bot.id}${q}`))?.[0] ?? "";
   assert.equal(await card(), "", "no card before it has finished a scan");
   assert.equal((await t.get(`/u/${bot.id}/scanned/2025`)).status, 404);
@@ -482,7 +510,7 @@ test("a finished run says what it found: its counts make the row a review's, and
   paper(t);
   paper(t, "2025/543");
   const bot = await approvedBot(t, "AI Reviewer");
-  const line = "Scan complete (Carbon): 1 high issue, already reported by Future Work; 3 medium or below in the full report";
+  const line = "Scan complete (Carbon): 1 high issue, already reported by Future Work; lesser issues in the full report";
   const found = { critical: 0, high: 1, medium: 1, low: 2 };
 
   // while running, the fields are ignored; a done report keeps them
@@ -498,11 +526,16 @@ test("a finished run says what it found: its counts make the row a review's, and
 
   // the profile's square takes the worst severity's colour and the line as its tooltip; the legend links the word
   await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no issues found", found: { critical: 0, high: 0, medium: 0, low: 0 } }, "2025/543");
+  // medium and low are one colour, "lesser issues", never told apart
+  paper(t, "2025/544");
+  await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no high or critical issues; lesser issues in the full report", found: { critical: 0, high: 0, medium: 2, low: 1 } }, "2025/544");
   const card = /<section class="eprintCard bot-scanned"[\s\S]*?<\/section>/.exec(await t.text(`/u/${bot.id}`))?.[0] ?? "";
-  assert.match(card, /<a class="sev-high" href="\/2025\/542" title="2025\/542 · scanned · Scan complete \(Carbon\): 1 high issue, already reported by Future Work; 3 medium or below in the full report"/);
+  assert.match(card, /<a class="sev-high" href="\/2025\/542" title="2025\/542 · scanned · Scan complete \(Carbon\): 1 high issue, already reported by Future Work; lesser issues in the full report"/);
   assert.match(card, /<a href="\/2025\/543" title="2025\/543 · scanned · Scan complete \(Carbon\): no issues found"/);
   assert.match(card, /<li><i class="sev-high"><\/i>found a <a href="\/severity#high"[^>]*>high<\/a> issue<\/li>/);
-  assert.doesNotMatch(card, /sev-medium"><\/i>/);
+  assert.match(card, /<a class="sev-lesser" href="\/2025\/544" title="2025\/544 · scanned · Scan complete \(Carbon\): no high or critical issues; lesser issues in the full report"/);
+  assert.match(card, /<li><i class="sev-lesser"><\/i>found <a href="\/severity">lesser issues<\/a><\/li>/);
+  assert.doesNotMatch(card, /sev-medium|sev-low|medium|\blow\b/);
 
   // bad values are refused; a new run starts without them
   assert.equal(await errorOf(await put(t, bot, { state: "done", found: { high: "one" } })), "bad_found");
@@ -518,7 +551,7 @@ test("a finished run says what it found: its counts make the row a review's, and
   // a line with no counts is shown under the row as the bot wrote it, each severity word linked
   await put(t, bot, { state: "done", summary: line });
   b = await box(t);
-  assert.match(b, /<span class="scan-summary">Scan complete \(Carbon\): 1 <a class="scan-sev" href="\/severity#high" title="High: [^"]+">high<\/a> issue, already reported by Future Work; 3 <a class="scan-sev" href="\/severity#medium"[^>]*>medium<\/a> or below in the full report<\/span>/);
+  assert.match(b, /<span class="scan-summary">Scan complete \(Carbon\): 1 <a class="scan-sev" href="\/severity#high" title="High: [^"]+">high<\/a> issue, already reported by Future Work; lesser issues in the full report<\/span>/);
 });
 
 test("a review's row: what it posted, each Issue on a line, the rest counted in its full report", async () => {
@@ -534,15 +567,16 @@ test("a review's row: what it posted, each Issue on a line, the rest counted in 
   const row = async () => /<li class="scan[^"]*"[^>]*>(?:(?!<\/li>)[\s\S])*?AI Reviewer[\s\S]*?<\/li>/.exec(await box(t, on))?.[0] ?? "";
   const text = (r: string) => [...`>${r}<`.matchAll(/>([^<>]*)</g)].map((m) => m[1]).join(" ").replace(/\s+/g, " ").trim();
 
-  // nothing to post: one link to the scale, and the rest counted in the report; the date stands alone on the right
+  // nothing to post: one link to the scale, and the rest left to the report, uncounted; the date stands alone on the right
   await done({ critical: 0, high: 0, medium: 4, low: 3 });
   let r = await row();
   assert.equal(line(r), "No high or critical issues to post");
   assert.match(r, /^<li class="scan scan-review" data-state="current">/);
   assert.equal(r.match(/href="\/severity/g)?.length, 1);
-  assert.match(text(r), /Gemini 4 Carbon · 7 medium or low in the full report ↗$/);
+  assert.match(text(r), /Gemini 4 Carbon · Lesser issues in the full report ↗$/);
   assert.match(r, /<a href="https:\/\/review.example\/2025\/542" rel="noopener">full report ↗<\/a>/);
   assert.doesNotMatch(r, /Full report|Received|scan-summary/);
+  assert.doesNotMatch(text(r), /medium|low\b|\b7\b/, "no count of them");
 
   // an Issue it opened: the headline says it posted it, and the Issue's line goes to it
   const own = await post(bot, { kind: "issue", severity: "high", title: "Past session keys recoverable", body: "x" });
@@ -550,7 +584,7 @@ test("a review's row: what it posted, each Issue on a line, the rest counted in 
   r = await row();
   assert.equal(line(r), "Posted 1 high issue");
   assert.match(r, new RegExp(`<span class="scan-issue"><a class="cm-flair cm-flair-issue cm-sev cm-sev-high" href="/severity#high"[^>]*>High issue</a> <a href="#comment-${own}">Past session keys recoverable</a></span>`));
-  assert.match(text(r), /Gemini 4 Carbon · 5 medium or low in the full report ↗$/);
+  assert.match(text(r), /Gemini 4 Carbon · Lesser issues in the full report ↗$/);
 
   // an issue someone else reported first (on another paper): it answered in their thread, and the line goes to their Issue
   paper(t, (on = "2025/543"));

@@ -472,11 +472,10 @@ a.year-tile.sel { outline: 3px solid var(--link); outline-offset: 1px; }
 .paper-grid .m { background: #ddd4bf; }
 .paper-grid .o { background: #ffc72c; }
 .paper-grid .p { background: #79b8ff; }
-/* a bot's profile grid (scans.ts): the worst severity a read found, in the Issue chips' reds */
-.paper-grid .sev-critical { background: #c0503c; }
-.paper-grid .sev-high { background: #d9705c; }
-.paper-grid .sev-medium { background: #eaa391; }
-.paper-grid .sev-low { background: #cbbfa6; }
+/* a bot's profile grid (scans.ts): the worst a read found, in the Issue chips' reds; medium and low are one, "lesser" */
+.paper-grid .sev-critical, .grid-legend i.sev-critical { background: #c0503c; }
+.paper-grid .sev-high, .grid-legend i.sev-high { background: #d9705c; }
+.paper-grid .sev-lesser, .grid-legend i.sev-lesser { background: #eaa391; }
 .paper-grid a:hover, .paper-grid a:focus-visible { background: var(--link-hover); outline: none; }
 .grid-head { display: flex; align-items: center; justify-content: center; gap: .25rem; }
 .grid-nav { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; color: var(--muted); transition: background-color .15s, color .15s; }

@@ -50,6 +50,9 @@ export const RUNS_DAILY = 10;
 const RUNS_DAILY_ALL = 200;
 const RUNS_DAILY_BOT: Record<string, number> = { "bot-ai-reviewer": 100 }; // a review costs its operator about $5
 export const runsDailyFor = (botId: string): number => RUNS_DAILY_BOT[botId] ?? RUNS_DAILY_ALL;
+/** Bots that review the paper they read rather than link it to others: nothing is expected to come to them from
+ *  other papers, so their rows don't say "Received no comments from other papers yet". */
+export const REVIEWERS = new Set(["bot-ai-reviewer"]);
 const LISTENING_MS = 5 * 60_000; // a bot takes requests while it asked for them this recently
 const PICKUP_MS = 10 * 60_000; // a request the bot hasn't started by then lapses: Run now comes back
 const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts as failed
@@ -99,8 +102,11 @@ const foundCounts = (json: string | null | undefined): Record<string, number> | 
     return null;
   }
 };
-/** The worst severity a run found, by its counts. */
-const worstFound = (found: Record<string, number> | null): string | null => SEVERITY.find((l) => (found?.[l.key] ?? 0) > 0)?.key ?? null;
+/** The worst a run found, by its counts: critical or high, or "lesser" for medium and low (never told apart, nor counted). */
+const worstFound = (found: Record<string, number> | null): string | null => {
+  const k = SEVERITY.find((l) => (found?.[l.key] ?? 0) > 0)?.key ?? null;
+  return k === "medium" || k === "low" ? "lesser" : k;
+};
 
 /** Orders two copies of one paper or manuscript, newest first: stamps are all one length and sort as
  *  dates, and a manuscript's versions are numbers ("10" is after "9"). */
@@ -384,9 +390,9 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
       return html`<span class="scan-issue">${l && html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short}">${l.label} issue</a> `}<a href="#comment-${i.id}">${i.title}</a>${i.by && html`<span class="scan-issue-by"> · first reported by ${i.by}</span>`}</span>`;
     };
     const more = c.issues.length - ISSUES_SHOWN;
-    const rest = (f.medium ?? 0) + (f.low ?? 0);
+    const rest = (f.medium ?? 0) + (f.low ?? 0); // said, not counted: "Lesser issues in the full report"
     const report = c.report && html`<a href="${c.report}" rel="noopener">${rest ? "full report" : "Full report"} ↗</a>`;
-    const tail = html`<span class="scan-tail">${c.model && html`${modelName(c.model)}${(rest || report) && " · "}`}${rest ? html`${rest} medium or low in the ${report || "full report"}` : report}</span>`;
+    const tail = html`<span class="scan-tail">${c.model && html`${modelName(c.model)}${(rest || report) && " · "}`}${rest ? html`Lesser issues in the ${report || "full report"}` : report}</span>`;
     const reviewLines = review && html`${c.issues.slice(0, ISSUES_SHOWN).map(issueLine)}${more > 0 && html`<span class="scan-issue">${toggle(`#comment-${c.issues[ISSUES_SHOWN].id}`, `${more} more`)}</span>`}${tail}`;
     // What the run says about the paper, under the row, each severity word a link to what it means.
     const summary = !review && c.summary && html`<span class="scan-summary">${severityLinks(c.summary)}</span>`;
@@ -402,7 +408,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
         ${c.read !== "none" && step}
         ${reviewLines}
         ${summary}
-        ${c.reports && !(review && !c.ids.got.length) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
+        ${c.reports && (c.ids.got.length > 0 || (!review && !REVIEWERS.has(c.bot.id))) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
         ${c.failed && !said && html`<span class="scan-note">Last run failed</span>`}
         ${said && html`<span class="scan-note scan-refused" role="alert">${said}</span>`}
@@ -769,7 +775,7 @@ interface ScanCell {
   num: number;
   read: number;
   summary: string | null; // what its newest finished read says about the paper
-  worst: string | null; // the worst severity that read found, by its counts
+  worst: string | null; // the worst that read found, by its counts: critical, high or lesser
 }
 const scannedCells = (env: Env, origin: string, botId: string, year: number): Promise<ScanCell[]> =>
   cached(origin, `scanned-cells-v2-${botId}-${year}`, 300, async () => {
@@ -820,6 +826,7 @@ function scannedGrid(botId: string, years: YearStat[], shown: YearStat, cells: S
   <li><i class="m"></i>not scanned</li>
   ${older > 0 && html`<li><i class="o"></i>older version</li>`}
   ${SEVERITY.filter((l) => worst.has(l.key)).map((l) => html`<li><i class="sev-${l.key}"></i>found a <a href="/severity#${l.key}" title="${l.label}: ${l.short}">${l.key}</a> issue</li>`)}
+  ${worst.has("lesser") && html`<li><i class="sev-lesser"></i>found <a href="/severity">lesser issues</a></li>`}
 </ul>
 </div>`;
 }
