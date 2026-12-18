@@ -567,7 +567,7 @@ ul.versions small { display: block; }
 .acct-link:hover { background: #fbf9f3; color: var(--text); text-decoration: none; }
 .acct-chevron { width: 1rem; height: 1rem; color: var(--muted); flex: none; }
 .acct-link:hover .acct-chevron { color: var(--text); }
-.acct-row .btn-sm { border-radius: .4rem; }
+.acct-row .btn-sm, .find-page .find-head .btn-sm { border-radius: .4rem; }
 .danger-confirm > summary { list-style: none; white-space: nowrap; }
 .danger-confirm > summary::-webkit-details-marker { display: none; }
 .danger-confirm[open] > summary { display: none; }
@@ -1378,7 +1378,7 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 .nt-text { border: 0; padding: 0; background: none; font: inherit; font-size: .84rem; color: var(--muted); cursor: pointer; }
 .nt-text:hover { color: var(--text); text-decoration: underline; }
 .nt-settings { display: inline-flex; align-items: center; gap: .35rem; align-self: center; text-decoration: none; }
-.nt-settings .icon { width: 1.15rem; height: 1.15rem; }
+.nt-settings .icon { width: 1.15rem; height: 1.15rem; margin-right: 0; }
 /* a notification is a list row: its subject, then what happened and where; its buttons in the corner */
 .nt { position: relative; }
 .nt .result-title, .nt .result-title:visited { color: #5f594d; font-weight: 500; text-decoration: none; }

@@ -1206,7 +1206,7 @@ export async function papersPost(env: Env, req: Request, url: URL): Promise<Resp
   const form = await req.formData().catch(() => new FormData());
   const field = (k: string) => String(form.get(k) ?? "").trim();
   const q = field("q").slice(0, 200);
-  const back = (code: string) => redirect303(`${PAPERS}?${new URLSearchParams(q ? { q, n: code } : { n: code }).toString()}${q ? "#find" : ""}`);
+  const back = (code: string) => redirect303(`${PAPERS}?${new URLSearchParams(q ? { q, n: code } : { n: code }).toString()}${q && (code === "added" || code === "removed") ? "#find" : ""}`);
   const u = a.user;
   if (field("action") === "remove") {
     // Unlinking needs no ORCID: a link a maintainer approved can go too.

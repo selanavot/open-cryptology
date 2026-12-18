@@ -34,6 +34,12 @@ their notifications. A notification is read when the person opens it, and also o
 the paper's page: a comment when its first line has been on screen, a scan's result or a new version
 when the page shows it.
 
+What to hear about is a switch each in the settings (`/account/notifications`): what is said to the
+person, their papers, what they follow, and whether to include what bots do. One that is off makes no
+notification at all, so the bell and the emails always show the same (`wants()` in `notify.ts`; kept
+in `users.email_skip`). How their scan or authorship request ended they always hear. Turned on again,
+it starts from then.
+
 ## Emails
 
 - Something new is emailed within minutes (it waits five, so a burst is one email and what the person
@@ -52,12 +58,8 @@ when the page shows it.
   Google, and the bell has a red dot until its panel has been opened once.
 - They go to the address of the person's log-in method. Only an account whose log-in methods have
   different addresses gets to pick one (the first method's until then).
-- `/account/notifications` has two groups: the emails (on or off, how often), and what they are
-  about: what is said to the person, their papers, what they follow, and whether to include what bots
-  post. Each change is saved as it is made. These choices are about emails only: the
-  bell shows everything they follow. To hear nothing of a paper or a conversation, they unfollow it.
-- The end of a scan isn't emailed: the person asked for it and is likely watching. Nor are the
-  earlier posts that fill a new author's bell: only what happens from then on is news.
+- Every notification is emailed; the only choices about emails are on or off, and how often. Earlier
+  posts that fill a new author's bell are not: only what happens from then on is news.
 - Links go to `/notifications/<id>`, which marks the entry read. Each carries the person's key
   (`users.email_key`), so they also lead on when signed out, marking nothing. The key does only that
   and the on/off switch. Opening the switch's link changes nothing until its button is pressed, as
