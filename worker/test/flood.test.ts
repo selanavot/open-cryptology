@@ -5,8 +5,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testWorker, ORIGIN, type TestWorker } from "./harness";
 import { admit, Budget, BudgetDenied, credentialOf, forgetKnownCredentials, gateEnv, isBudgetDenied, QUIET_MS, regionOf, resetLeases, takeTokens } from "../src/budget";
-import { kvStore, MISSING_COUNTS, refreshFromEvents, sweep } from "../src/prebuilt";
+import { decodePage, encodePage, kvStore, MISSING_COUNTS, refreshFromEvents, sweep } from "../src/prebuilt";
 import { L1_MS, resetRebuilds, resetShedding } from "../src/burst";
+import { ASSET_VER } from "../src/layout";
 import worker from "../src/index";
 
 // ---------------------------------------------------------------------------------------------
@@ -107,6 +108,9 @@ function countD1(t: TestWorker) {
   return c;
 }
 
+/** The statements that reached D1, however they were batched. */
+const statements = (c: { sql: string[] }) => c.sql.reduce((n, s) => n + Number(/^batch(\d+)$/.exec(s)?.[1] ?? 1), 0);
+
 /** The Cache API as a Map (the harness's is always a miss). */
 function fakeCaches() {
   const m = new Map<string, Response>();
@@ -137,6 +141,20 @@ const withPdf = async (t: TestWorker, id: string) => {
   t.d1.run("UPDATE papers SET pdf_key = ?1, pdf_size = 8, pdf_sha256 = 'abc' WHERE id = ?2", `pdf/${id}.pdf`, id);
   await t.r2.put(`pdf/${id}.pdf`, "%PDF-1.7");
 };
+
+/** Turns a page's copy into the one a deploy before left: made when ASSET_VER was `ver` (with
+ *  `ver` null, before copies carried a version), its HTML linking the script and styles by it. */
+async function madeBefore(kv: FakeKV, key: string, ver: string | null) {
+  const e = kv.m.get(key)!;
+  const { v: _now, ...meta } = e.metadata as { a: number; x: string; v?: string };
+  const p = await decodePage(e.value, meta);
+  const html = new TextDecoder().decode(p.body).replaceAll(`?v=${ASSET_VER}`, `?v=${ver ?? "0"}`);
+  const { value } = await encodePage(new Response(html, { status: p.status, headers: p.headers }));
+  kv.m.set(key, { value, metadata: ver === null ? meta : { ...meta, v: ver } });
+}
+
+/** The version a page links the site's script by. */
+const scriptVer = (html: string) => /\/static\/app\.js\?v=(\w+)/.exec(html)?.[1];
 
 const ctx = () => {
   const bg: Promise<unknown>[] = [];
@@ -315,6 +333,75 @@ test("a copy older than an hour is still served, and made again in the backgroun
   assert.match(await t.text("/2026/350"), /Retitled/); // made again behind it
 });
 
+test("after a deploy changes the script or styles, a page's copy is served once more and made again: one build", async () => {
+  const caches = fakeCaches();
+  try {
+    const { t, kv } = await setup();
+    for (const id of ["2026/360", "2026/361", "2026/362"]) {
+      t.paper(id, ["Ada Lovelace"]);
+      assert.equal(scriptVer(await t.text(`/${id}`)), ASSET_VER);
+    }
+    await t.settle();
+    assert.equal((kv.m.get("pg:/2026/360")!.metadata as { v?: string }).v, ASSET_VER);
+    const c = countD1(t);
+    // What one build costs: a lone reader of a page whose copy is from the version before.
+    await madeBefore(kv, "pg:/2026/361", "1");
+    caches.m.clear();
+    assert.equal(scriptVer(await t.text("/2026/361")), "1");
+    await t.settle();
+    const one = statements(c);
+    assert.ok(one > 0);
+    // Readers at once, as in a flood right after the deploy: each gets the copy there is, and
+    // the page is made once.
+    await madeBefore(kv, "pg:/2026/360", "1");
+    caches.m.clear();
+    const puts = kv.puts;
+    for (const r of await Promise.all(Array.from({ length: 8 }, () => t.get("/2026/360")))) {
+      assert.equal(r.status, 200);
+      assert.match(r.headers.get("server-timing") ?? "", /kv|hit/);
+      assert.equal(scriptVer(await r.text()), "1");
+    }
+    await t.settle();
+    assert.equal(statements(c), 2 * one, c.sql.join(" | "));
+    assert.equal(kv.puts - puts, 1);
+    // The next readers, from KV (a data center with no Cache API copy) and then from the Cache
+    // API: the new version, and nothing more for D1.
+    caches.m.clear();
+    for (const from of [/kv/, /hit/]) {
+      const next = await t.get("/2026/360");
+      assert.match(next.headers.get("server-timing") ?? "", from);
+      assert.equal(scriptVer(await next.text()), ASSET_VER);
+      await t.settle();
+    }
+    assert.equal(statements(c), 2 * one, c.sql.join(" | "));
+    assert.equal(kv.puts - puts, 1);
+    // A copy from before copies carried a version could be from any: made again too.
+    await madeBefore(kv, "pg:/2026/362", null);
+    caches.m.clear();
+    assert.equal(scriptVer(await t.text("/2026/362")), "0");
+    await t.settle();
+    caches.m.clear();
+    assert.equal(scriptVer(await t.text("/2026/362")), ASSET_VER);
+    await t.settle();
+    assert.equal(statements(c), 3 * one, c.sql.join(" | "));
+  } finally {
+    caches.restore();
+  }
+});
+
+test("a deploy leaves copies that link no script or styles (JSON) alone", async () => {
+  const { t, kv } = await setup();
+  t.paper("2026/370", ["Ada Lovelace"]);
+  assert.equal((await t.get("/api/papers/2026/370")).status, 200);
+  await t.settle();
+  assert.equal((kv.m.get("pg:/api/papers/2026/370")!.metadata as { v?: string }).v, undefined);
+  const c = countD1(t);
+  const again = await t.get("/api/papers/2026/370");
+  assert.match(again.headers.get("server-timing") ?? "", /kv/);
+  await t.settle();
+  assert.equal(c.n, 0, c.sql.join(" | "));
+});
+
 test("the sweep makes copies of papers nobody opened, a year at a time, and carries on next run", async () => {
   const { t, kv } = await setup();
   for (let i = 1; i <= 5; i++) t.paper(`2026/${String(i).padStart(3, "0")}`, ["Ada Lovelace"]);
@@ -326,6 +413,12 @@ test("the sweep makes copies of papers nobody opened, a year at a time, and carr
   assert.equal(two.made, 3); // the other two of 2026, then 2025
   for (const id of ["2026/001", "2026/005", "2025/001"]) assert.ok(kv.m.has(`pg:/${id}`), id);
   assert.equal((await sweep(t.env, ORIGIN, 10)).made, 0); // all fresh
+  // Copies from before a deploy changed the script or styles are made again, opened or not.
+  await madeBefore(kv, "pg:/2026/003", "1");
+  await madeBefore(kv, "pg:/2025/001", null);
+  assert.equal((await sweep(t.env, ORIGIN, 10)).made, 2);
+  assert.equal(scriptVer(new TextDecoder().decode((await kvStore(t.env)!.get(`${ORIGIN}/2026/003`))!.body)), ASSET_VER);
+  assert.equal((await sweep(t.env, ORIGIN, 10)).made, 0);
 });
 
 test("query parameters don't make pre-built copies (a flood of made-up ones can't fill KV)", async () => {

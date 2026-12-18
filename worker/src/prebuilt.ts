@@ -15,12 +15,18 @@
 //     withdrawals and versions) and makes those papers, their year pages and the home page again;
 //   - anything without an event (the reads chart, a title the harvest corrected, an author link)
 //     is made again in the background when a copy older than MAX_AGE_MS is served;
-//   - the sweep (every five minutes) makes the copies no one has asked for, a year at a time, and those older
-//     than SWEEP_AGE_MS, so a flood over papers nobody opened is still served from KV.
+//   - a deploy that changes app.js or style.css bumps ASSET_VER (layout.ts), which every HTML page
+//     links them by. A page's copy from another version is served once more and made again in the
+//     background at once (burst.ts), so a deploy costs one build per page as it is asked for,
+//     within the budget, and never a 503 for a page that has a copy;
+//   - the sweep (every five minutes) makes the copies no one has asked for, a year at a time, those
+//     older than SWEEP_AGE_MS and those from another version, so a flood over papers nobody opened
+//     is still served from KV, and within about a day of a deploy no paper page is from before it.
 // KV keeps a value at the edge for up to 30 s, and the Cache API copy lives 30 s (L1_MS), so a new
 // comment shows everywhere within about a minute.
 import { coalesced, type PageStore, type StoredPage, responseFacts } from "./burst";
 import { canonicalId, type CommentStats, type Env } from "./db";
+import { ASSET_VER } from "./layout";
 import { paperPage } from "./paper";
 import { yearPage } from "./years";
 import { homePage } from "./pages";
@@ -73,9 +79,13 @@ interface Meta {
   a: number;
   /** body digest */
   x: string;
+  /** ASSET_VER it was made under: HTML pages only, as only they link the script and styles */
+  v?: string;
   /** facts for other routes (pdfFacts) */
   f?: unknown;
 }
+
+const isHtml = (contentType: string | null | undefined): boolean => /^text\/html\b/i.test(contentType ?? "");
 
 /** A copy's stored form: gzip of one JSON line {status, headers}, a newline, then the body. */
 export async function encodePage(res: Response): Promise<{ value: Uint8Array; hash: string }> {
@@ -95,7 +105,9 @@ export async function decodePage(value: ArrayBuffer | Uint8Array, meta: Meta): P
   const all = await gunzip(value instanceof Uint8Array ? value : new Uint8Array(value));
   const nl = all.indexOf(10);
   const head = JSON.parse(new TextDecoder().decode(all.subarray(0, nl))) as { s: number; h: [string, string][] };
-  return { status: head.s, headers: head.h, body: all.slice(nl + 1), at: meta.a, hash: meta.x, facts: meta.f };
+  // A copy with no version is from before copies carried one: any ASSET_VER, so out of date too.
+  const outdated = meta.v !== ASSET_VER && isHtml(head.h.find(([k]) => k.toLowerCase() === "content-type")?.[1]);
+  return { status: head.s, headers: head.h, body: all.slice(nl + 1), at: meta.a, hash: meta.x, facts: meta.f, ...(outdated ? { outdated } : {}) };
 }
 
 /** The pre-built pages in KV, or null without the binding. */
@@ -112,8 +124,9 @@ export function kvStore(env: Env): PageStore | null {
       const facts = responseFacts.get(res);
       const { value, hash } = await encodePage(res);
       if (unchangedFrom && unchangedFrom === hash) return;
-      let metadata: Meta = { a: now, x: hash, ...(facts !== undefined ? { f: facts } : {}) };
-      if (JSON.stringify(metadata).length > META_MAX) metadata = { a: now, x: hash };
+      const plain: Meta = { a: now, x: hash, ...(isHtml(res.headers.get("content-type")) ? { v: ASSET_VER } : {}) };
+      let metadata: Meta = facts !== undefined ? { ...plain, f: facts } : plain;
+      if (JSON.stringify(metadata).length > META_MAX) metadata = plain;
       await kv.put(kvKey(key), value, { metadata });
     },
     async drop(key) {
@@ -281,7 +294,7 @@ export async function refreshAfterWrite(env: Env, origin: string, paper: string,
   return refreshPapers(env, [...(PAPER_ID.test(paper) ? [paper] : []), ...t.papers], origin);
 }
 
-/** Paper numbers of a year that have a copy, with when it was made. */
+/** Paper numbers of a year that have a copy made under this ASSET_VER, with when it was made. */
 async function copiesOfYear(kv: KVNamespace, year: number): Promise<Map<number, number>> {
   const have = new Map<number, number>();
   let cursor: string | undefined;
@@ -289,7 +302,7 @@ async function copiesOfYear(kv: KVNamespace, year: number): Promise<Map<number, 
     const r = await kv.list<Meta>({ prefix: `${PREFIX}/${year}/`, cursor });
     for (const k of r.keys) {
       const m = /^pg:\/\d{4}\/(\d+)$/.exec(k.name);
-      if (m && k.metadata && typeof k.metadata.a === "number") have.set(Number(m[1]), k.metadata.a);
+      if (m && k.metadata && typeof k.metadata.a === "number" && k.metadata.v === ASSET_VER) have.set(Number(m[1]), k.metadata.a);
     }
     if (r.list_complete) break;
     cursor = r.cursor;
@@ -297,8 +310,9 @@ async function copiesOfYear(kv: KVNamespace, year: number): Promise<Map<number, 
   return have;
 }
 
-/** Every five minutes (cron): makes copies of papers that have none, or one older than SWEEP_AGE_MS, a year at a
- *  time from the newest, at most `limit` per run; carries on where it stopped next time. */
+/** Every five minutes (cron): makes copies of papers that have none, or one older than SWEEP_AGE_MS
+ *  or from another ASSET_VER, a year at a time from the newest, at most `limit` per run; carries on
+ *  where it stopped next time. */
 export async function sweep(env: Env, origin: string, limit = SWEEP_LIMIT, deadline = Date.now() + 25_000): Promise<{ made: number; year: number }> {
   if (!env.PAGES) return { made: 0, year: 0 };
   const kv = env.PAGES;
