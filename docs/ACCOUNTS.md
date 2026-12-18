@@ -251,6 +251,10 @@ const people = await publicUsers(env, userIds); // names, photos and log-ins for
 | `AUTH_ORIGIN` | `.dev.vars` only | `http://localhost:8788`: wrangler dev rewrites URLs to the production host |
 | `AUTH_DEV_LOGIN` | `.dev.vars` only | `1` enables made-up accounts, but only with a localhost `AUTH_ORIGIN`: `/auth/dev-login?login=<x>&ghid=<n>`, `/auth/dev-google?sub=<n>&email=<a@b>&name=<n>`, `/auth/dev-orcid?orcid=<iD>&name=<n>` (the GitHub and ORCID ones take an optional `email=`). With `link=1` (and a same-origin click) they add to the signed-in account. Never in production. |
 
+With the ORCID client set, records are read with a token of its own (`/read-public`, asked for once and
+kept in `meta`; `orcidRead` in `auth.ts`). Without one, ORCID counts our requests together with those of
+other sites on Cloudflare, and refuses them all (429) once their daily quota is gone.
+
 Sign-in shows up in the navbar once any provider's client id is set; the sign-in page offers the
 configured ones. Register one GitHub OAuth app for localhost and one for production.
 

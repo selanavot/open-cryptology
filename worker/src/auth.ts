@@ -874,8 +874,8 @@ const PROVIDERS: Record<Provider, ProviderConfig> = {
       if (!j?.orcid || !ORCID_RE.test(j.orcid)) return null;
       const v = orcidVerified(j.orcid, j.name ?? "", orcidBase(env));
       // The /authenticate scope reads only public data: the record's public emails, if any.
-      const er = await fetch(`${orcidPub(env)}/v3.0/${j.orcid}/email`, { headers: { accept: "application/json", "user-agent": UA } }).catch(() => null);
-      if (er?.ok) v.email = orcidEmail(await er.json().catch(() => null));
+      const emails = await orcidRead(env, j.orcid, "email").catch(() => null);
+      if (emails) v.email = orcidEmail(emails);
       return v;
     },
   },
@@ -896,8 +896,47 @@ const githubVerified = (gh: { id: number; login: string; name: string; avatar: s
 
 export const ORCID_RE = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/;
 const orcidBase = (env: Env) => (env.ORCID_BASE || "https://orcid.org").replace(/\/$/, "");
-/** ORCID's public API: pub.orcid.org, or pub.sandbox.orcid.org for the sandbox. */
-export const orcidPub = (env: Env) => orcidBase(env).replace("://", "://pub.");
+
+/** Our own token for reading public records: it can read only what anyone can, and lasts 20 years.
+ *  ORCID asks apps to get one and keep it (here in meta). Without one we are anonymous to ORCID, which
+ *  counts those requests by address: ours are Cloudflare's, shared with other sites, and their daily
+ *  quota runs out. `refused`: a token ORCID no longer takes. Null: none to be had. */
+async function orcidToken(env: Env, refused: string | null = null): Promise<string | null> {
+  if (!env.ORCID_CLIENT_ID || !env.ORCID_CLIENT_SECRET) return null;
+  const key = `orcid_token ${orcidBase(env)} ${env.ORCID_CLIENT_ID}`;
+  const kept = await env.DB.prepare("SELECT value FROM meta WHERE key = ?1").bind(key).first<string>("value");
+  if (kept && kept !== refused) return kept;
+  try {
+    const ask = form({ client_id: env.ORCID_CLIENT_ID, client_secret: env.ORCID_CLIENT_SECRET, grant_type: "client_credentials", scope: "/read-public" });
+    const r = await fetch(`${orcidBase(env)}/oauth/token`, { ...ask, signal: AbortSignal.timeout(8000) });
+    const token = ((await r.json().catch(() => null)) as { access_token?: string } | null)?.access_token;
+    if (!r.ok || !token) {
+      console.error("ORCID gave no read token", r.status);
+      return null;
+    }
+    await env.DB.prepare("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(key, token).run();
+    return token;
+  } catch (e) {
+    console.error("ORCID gave no read token", e instanceof Error ? e.message : String(e));
+    return null;
+  }
+}
+
+/** A part of a public ORCID record (pub.orcid.org, or pub.sandbox.orcid.org for the sandbox), or null
+ *  when ORCID has no such record or won't give it. Throws when ORCID can't be reached. */
+export async function orcidRead(env: Env, orcid: string, part: "person" | "works" | "email"): Promise<unknown> {
+  const get = (token: string | null) =>
+    fetch(`${orcidBase(env).replace("://", "://pub.")}/v3.0/${orcid}/${part}`, {
+      headers: { accept: "application/json", "user-agent": UA, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      signal: AbortSignal.timeout(8000),
+    });
+  const token = await orcidToken(env);
+  let r = await get(token);
+  if (r.status === 401 && token) r = await get(await orcidToken(env, token));
+  if (r.ok) return r.json();
+  if (r.status !== 404) console.error("ORCID refused a read", part, r.status);
+  return null;
+}
 
 /** GitHub's primary email, if verified (GET /user/emails). */
 export function githubEmail(list: unknown): string | null {

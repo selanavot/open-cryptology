@@ -19,8 +19,10 @@ function fakeOrcid(delayMs = 0) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const u = String(input instanceof Request ? input.url : input);
     if (u === "https://orcid.org/oauth/token") {
+      const asked = new URLSearchParams(String(init?.body));
+      if (asked.get("grant_type") === "client_credentials") return Response.json({ access_token: "read" });
       exchanges++;
-      const code = new URLSearchParams(String(init?.body)).get("code")!;
+      const code = asked.get("code")!;
       if (spent.has(code)) return Response.json({ error: "invalid_grant" }, { status: 400 });
       spent.add(code);
       await new Promise((r) => setTimeout(r, delayMs));
