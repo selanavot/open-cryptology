@@ -47,6 +47,7 @@ import {
 } from "./auth";
 import { AVATAR_MAX } from "./bots";
 import { loginButtons, PROVIDER_ICON, PROVIDERS, providerButton } from "./login";
+import { emailChoice, EVERY, saveEmailChoice, TYPES } from "./notifymail";
 import { CLAIM_LOGIN, CLAIM_NOTE, FIND, papersOf, pendingRequestsOf } from "./authors";
 
 export const isAccountPath = (path: string): boolean => path === "/account" || path === "/account/merge";
@@ -138,6 +139,7 @@ const SAVED: Record<string, string> = {
   "name-reset": "Name reset.",
   "photo-removed": "Photo removed.",
   linked: "Connected.",
+  email: "Saved.",
 };
 
 const SUSPENDED = "Your account is suspended.";
@@ -213,6 +215,57 @@ function profileCard(u: User, d: { name: string; status: string; website: string
 </section>`;
 }
 
+/** Emails about notifications: where they go (a choice only for an account whose log-in methods
+ *  have different addresses), how often, and about what. Without an address on a
+ *  log-in method: how to add one. Google always gives one, also when it is connected already (from
+ *  before addresses were kept); GitHub gives its primary one. */
+async function emailCard(env: Env, u: User): Promise<Html> {
+  const c = await emailChoice(env, u.id);
+  if (!c.addresses.length) {
+    const google = providerButton(env, "google", "/account#email", true, "btn btn-sm hm-primary email-connect", html`${PROVIDER_ICON.google}Connect Google`);
+    const github = u.identities.some((i) => i.provider === "github") ? null : providerButton(env, "github", "/account#email", true, "settings-link", "connect GitHub");
+    return html`<section class="acct-section" id="email">
+  <h2 class="acct-h">Email notifications</h2>
+  <div class="acct-card"><div class="acct-row">
+    <span class="acct-main"><span class="acct-label">Connect Google to get email notifications</span>${github && html`<span class="acct-sub email-or">or ${github}</span>`}</span>
+    ${google}
+  </div></div>
+</section>`;
+  }
+  const every = c.to === null ? "off" : String(c.every);
+  return html`<section class="acct-section" id="email">
+  <h2 class="acct-h">Email notifications</h2>
+  <form method="post" action="/account" class="acct-card profile-form">
+    <input type="hidden" name="action" value="email">
+    ${c.addresses.length > 1
+      ? html`<label class="acct-row">
+      <span class="acct-field">Send to</span>
+      <span class="acct-input"><select class="form-select form-select-sm" name="to">
+        ${c.addresses.map((x) => html`<option value="${x}"${x === (c.to ?? c.addresses[0]) ? raw(" selected") : ""}>${x}</option>`)}
+      </select></span>
+    </label>`
+      : html`<div class="acct-row">
+      <span class="acct-field">Send to</span>
+      <span class="acct-input">${c.addresses[0]}<input type="hidden" name="to" value="${c.addresses[0]}"></span>
+    </div>`}
+    <label class="acct-row">
+      <span class="acct-field">How often</span>
+      <span class="acct-input"><select class="form-select form-select-sm" name="every">
+        ${EVERY.map(([m, label]) => html`<option value="${m}"${String(m) === every ? raw(" selected") : ""}>${label}</option>`)}
+        <option value="off"${every === "off" ? raw(" selected") : ""}>Never</option>
+      </select></span>
+    </label>
+    <div class="acct-row acct-row-top">
+      <span class="acct-field">About</span>
+      <span class="acct-input">${TYPES.map(
+        ([k, label]) => html`<label class="acct-check"><input type="checkbox" name="type" value="${k}"${c.skip.has(k) ? "" : raw(" checked")}> ${label}</label>`,
+      )}</span>
+    </div>
+    <div class="acct-row acct-row-end"><button class="btn btn-sm btn-outline-dark" type="submit">Save</button></div>
+  </form>
+</section>`;
+}
+
 async function accountPage(env: Env, a: Actor, notice: Notice, status = 200): Promise<Response> {
   const u = a.user;
   const emails = await accountEmails(env, u.id);
@@ -261,6 +314,8 @@ ${u.botBio === null && profileCard(u, notice.draft ?? { name: u.displayName, sta
     })}
   </ul>
 </section>
+
+${u.botBio === null && (await emailCard(env, u))}
 
 ${u.botBio === null &&
 html`<section class="acct-section">
@@ -395,6 +450,17 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     if (jpeg) await setPhoto(env, u.id, "upload", jpeg);
     else if (PHOTO_CHOICES.includes(choice) && choice !== shownPhoto(u) && photoOptions(u).some((o) => o.value === choice)) await setPhoto(env, u.id, choice);
     return withCookie("profile");
+  }
+  if (action === "email") {
+    const every = form.get("every")?.toString() ?? "";
+    const { every: now } = await emailChoice(env, a.user.id);
+    const ok = await saveEmailChoice(env, a.user.id, {
+      to: every === "off" ? null : (form.get("to")?.toString() ?? ""),
+      every: every === "off" ? now : Number(every),
+      types: form.getAll("type").map(String),
+    });
+    if (!ok) return accountPage(env, a, { err: "Couldn’t save that. Try again." }, 400);
+    return redirect303("/account?saved=email#email");
   }
   if (action === "photo-remove") {
     await removePhoto(env, a.user.id);

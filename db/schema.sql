@@ -688,3 +688,21 @@ CREATE TRIGGER IF NOT EXISTS comments_fts_update AFTER UPDATE OF title, body ON 
 CREATE TRIGGER IF NOT EXISTS comments_fts_delete AFTER DELETE ON comments BEGIN DELETE FROM comments_fts WHERE rowid = old.id; END;
 -- The comments from before the triggers.
 INSERT INTO comments_fts (rowid, title, body) SELECT id, coalesce(title, ''), body FROM comments WHERE id NOT IN (SELECT rowid FROM comments_fts);
+
+-- notification emails (2026-12): worker/src/notifymail.ts, docs/NOTIFICATIONS.md. Run once on an
+-- existing database, before the code that needs it, with:
+--   sed -n '/^-- notification emails (2026-12)/,$p' db/schema.sql
+-- (the ALTERs fail with "duplicate column" if run twice).
+-- When a notification was taken for an email: sent in one, or left out of it (too old, or of a kind
+-- the person doesn't want). What was there before the emails never goes out.
+ALTER TABLE notifications ADD COLUMN emailed_at TEXT;
+UPDATE notifications SET emailed_at = at WHERE emailed_at IS NULL;
+CREATE INDEX IF NOT EXISTS notifications_to_email ON notifications(user_id, at) WHERE read_at IS NULL AND emailed_at IS NULL AND kind <> 'scan';
+-- A person's choices for the emails (the Notifications card on /account).
+ALTER TABLE users ADD COLUMN email_off_at TEXT;    -- set while they want none
+ALTER TABLE users ADD COLUMN email_every INTEGER;  -- minutes after an email before the next; NULL = a day, 0 = none
+ALTER TABLE users ADD COLUMN email_skip TEXT;      -- what they left out, space-separated: you | papers | following | bots
+ALTER TABLE users ADD COLUMN email_to TEXT;        -- which of their log-in methods' emails; NULL = the first one's
+ALTER TABLE users ADD COLUMN email_sent_at TEXT;   -- when their last email went out
+ALTER TABLE users ADD COLUMN email_key TEXT;       -- in the links of their emails: turns the emails off, no log-in needed
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users(email_key) WHERE email_key IS NOT NULL;

@@ -36,6 +36,7 @@ import { apiComments, commentsPage } from "./commentsearch";
 import { settleHeld } from "./early";
 import { handleNotifications, isNotificationsPath } from "./notifications";
 import { fanOut } from "./notify";
+import { MAIL_CRON, sendDue } from "./notifymail";
 import { busy, coalesced, fromCopy, isOverloaded, MAX_AGE_MS, noteOverload, pageCached, pageKey, shedding } from "./burst";
 import { Budget, credentialKnown, credentialOf, gateEnv, isBudgetDenied, sha256hex, verifyCredential, withoutSession } from "./budget";
 import { kvStore, MINUTE_CRON, MISSING_COUNTS_MS, pdfFacts, refreshAfterWrite, refreshFromEvents, sweep } from "./prebuilt";
@@ -478,6 +479,19 @@ export default {
       );
       return;
     }
+    // Every five minutes: what the metadata harvest added to the event stream (notify.ts), then the
+    // emails that are due (notifymail.ts).
+    if (ctrl.cron === MAIL_CRON) {
+      ctx.waitUntil(
+        notifyPeople(env)
+          .then(() => sendDue(env))
+          .then(
+            (n) => n && console.log("notification emails sent", n),
+            (e) => console.error("notification emails failed", e instanceof Error ? e.stack : String(e)),
+          ),
+      );
+      return;
+    }
     // Every hour, just after it ends: count paper reads (reads.ts), so they are never an hour behind.
     if (ctrl.cron === READS_CRON) {
       ctx.waitUntil(
@@ -502,8 +516,6 @@ export default {
             (e) => console.error("author links email failed", e instanceof Error ? e.message : String(e)),
           ),
         );
-      // What the metadata harvest added to the event stream (notify.ts).
-      ctx.waitUntil(notifyPeople(env));
       // Pre-built pages nobody asked for yet, and old ones, a year at a time (prebuilt.ts).
       ctx.waitUntil(
         sweep(env, origin).then(

@@ -1001,10 +1001,12 @@ export async function mergeAccounts(env: Env, keepId: string, goneId: string, of
     // A name someone typed beats any name from a log-in method: keep the kept account's own name,
     // else take the merged account's.
     // The same for the rest of the profile; the photo comes over only if the kept account has none.
+    // Whoever turned the emails off on either account gets none.
     env.DB.prepare(
       `UPDATE users SET custom_name = COALESCE(users.custom_name, g.custom_name), status = COALESCE(users.status, g.status), website = COALESCE(users.website, g.website),
-         photo = COALESCE(users.photo, g.photo), photo_at = CASE WHEN users.bot_avatar IS NULL THEN g.photo_at ELSE users.photo_at END, bot_avatar = COALESCE(users.bot_avatar, g.bot_avatar)
-       FROM (SELECT custom_name, status, website, photo, photo_at, bot_avatar FROM users WHERE id = ?2) AS g WHERE users.id = ?1`,
+         photo = COALESCE(users.photo, g.photo), photo_at = CASE WHEN users.bot_avatar IS NULL THEN g.photo_at ELSE users.photo_at END, bot_avatar = COALESCE(users.bot_avatar, g.bot_avatar),
+         email_off_at = COALESCE(users.email_off_at, g.email_off_at)
+       FROM (SELECT custom_name, status, website, photo, photo_at, bot_avatar, email_off_at FROM users WHERE id = ?2) AS g WHERE users.id = ?1`,
     ).bind(keepId, goneId),
     env.DB.prepare("UPDATE identities SET user_id = ?1 WHERE user_id = ?2").bind(keepId, goneId),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(goneId),
@@ -1035,6 +1037,6 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     env.DB.prepare("DELETE FROM comment_votes WHERE user_id = ?1").bind(userId),
     env.DB.prepare("UPDATE scans SET requested_by = NULL WHERE requested_by = ?1").bind(userId),
     ...deleteFollows(env, userId),
-    env.DB.prepare(`UPDATE users SET custom_name = NULL, ${CLEAR_PROFILE}, deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL`).bind(userId, nowIso()),
+    env.DB.prepare(`UPDATE users SET custom_name = NULL, ${CLEAR_PROFILE}, email_to = NULL, email_key = NULL, deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL`).bind(userId, nowIso()),
   ]);
 }

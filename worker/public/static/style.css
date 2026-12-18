@@ -533,7 +533,9 @@ ul.versions small { display: block; }
 .acct-field { flex: 0 0 5.5rem; font-weight: 600; font-size: .9rem; }
 .acct-row-top > .acct-field { padding-top: .35rem; }
 .acct-input { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; }
-.acct-input .form-control { max-width: 26rem; }
+.acct-input .form-control, .acct-input .form-select { max-width: 26rem; }
+.acct-section[id] { scroll-margin-top: calc(var(--nav-h) + 1rem); }
+.profile-form .acct-check { white-space: normal; }
 .acct-row-end { justify-content: flex-end; gap: 1rem; }
 .profile-form .acct-row-top { flex-wrap: wrap; }
 .photo-pick { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: .9rem; }
@@ -1379,6 +1381,14 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 @media (hover: none) { .ib { padding: .55rem; } .nt .nt-tools { margin: 0 -.55rem -.45rem 0; } } /* fingers */
 .nt-day { margin: 1.4rem 0 .4rem; font-size: .84rem; font-weight: 600; color: var(--muted); }
 .nt-pills + .nt-day { margin-top: 1rem; }
+/* for someone with no email address: how to get notifications by email (the yellow invitation) */
+.nt-invite { display: block; width: 100%; margin: 1rem 0 0; font: inherit; font-size: .9rem; line-height: 1.35; text-align: left; cursor: pointer; }
+.nt-panel .nt-invite { width: calc(100% - 1.6rem); margin: .7rem .8rem; }
+.email-or { display: flex; align-items: baseline; gap: .3rem; }
+.email-connect { display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.email-connect .provider-icon { background: #fff; border-radius: 50%; padding: .12rem; width: 1.3rem; height: 1.3rem; }
+.nt-actions { display: inline-flex; align-items: baseline; gap: 1.1rem; }
+.nt-actions form { display: contents; }
 .nt-pills .pills a:last-child { margin-left: auto; }
 .nt-panel ol.rows > li { margin: 0; padding: .6rem 1rem .6rem 1.15rem; gap: 0 .9rem; }
 .nt-panel .result-title, .nt-panel .row-sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

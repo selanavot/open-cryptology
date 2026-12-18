@@ -20,6 +20,8 @@ export interface Env {
   CONTACT_TO?: string;
   CONTACT_FORM_TO?: string;
   CONTACT_FROM?: string;
+  /** The notification emails' sender (notifymail.ts); without it none is sent. */
+  NOTIFY_FROM?: string;
   /** "1" = only serve requests that passed Cloudflare Access (pre-launch / maintenance mode). */
   REQUIRE_ACCESS?: string;
   /** Turnstile (CAPTCHA) on upload/contact forms; secret is a Worker secret. */

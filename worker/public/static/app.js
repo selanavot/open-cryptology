@@ -237,7 +237,7 @@
   //   log in, like /report): it is what works without JS, on a modifier- or middle-click, for
   //   people already logged in, and on /account itself.
   // - Clicks are delegated from the document, so elements added later work too.
-  // - From script: window.ocLogin(heading, next) opens it (both optional); it returns false when
+  // - From script: window.ocLogin(heading, next, note) opens it (all optional); it returns false when
   //   there is no pop-up on the page (logging in isn't switched on).
   function setupLoginDialog() {
     var dlg = document.getElementById("login-dialog");
@@ -262,7 +262,7 @@
       dlg.showModal();
       return true;
     }
-    window.ocLogin = function (heading, next) { return open(heading, next); };
+    window.ocLogin = function (heading, next, line) { return open(heading, next, line); };
 
     document.addEventListener("click", function (ev) {
       if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
@@ -797,7 +797,7 @@
       done();
       var next = f.post ? "/comments/" + f.post : "/" + f.target;
       remember(f);
-      if (!(window.ocLogin && window.ocLogin("Log in or create an account to follow " + f.what, next))) location.assign("/account?next=" + encodeURIComponent(next));
+      if (!(window.ocLogin && window.ocLogin("Log in or create an account to follow " + f.what, next, "Log in with Google to get email notifications too."))) location.assign("/account?next=" + encodeURIComponent(next));
     });
     var dlg = document.getElementById("login-dialog");
     if (dlg) dlg.addEventListener("close", function () { try { sessionStorage.removeItem(PENDING); } catch (x) { /* none */ } });
@@ -805,7 +805,7 @@
     if (!signedIn) return;
     bell.hidden = false;
     bell.addEventListener("toggle", function () { if (bell.open) loadPanel(); });
-    document.addEventListener("click", function (e) { if (bell.open && !bell.contains(e.target)) bell.open = false; });
+    document.addEventListener("click", function (e) { if (bell.open && !bell.contains(e.target) && !(toastEl && toastEl.contains(e.target))) bell.open = false; });
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape" || !bell.open) return;
       bell.open = false;
@@ -820,6 +820,56 @@
       var row = bot && bot.closest(".scan");
       return !!row && (scan.state === "done" ? row.getAttribute("data-state") === "current" : !!row.querySelector(".scan-note:not(.scan-refused)"));
     }
+    // What is unread about this paper is read once the person has seen it: a comment when its first
+    // line has been on screen (an Issue's, for a change to it), news of the paper itself when its
+    // page is. `news` pairs each notification's comment (0: the paper itself) with the one that shows it.
+    var watched = {}, shownBy = {}, sawQueue = [], sawTimer = 0, io = null;
+    function sendSaw() {
+      var ids = sawQueue.splice(0);
+      if (!ids.length) return;
+      fetch("/notifications/read", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" }, body: new URLSearchParams({ target: target, seen: ids.join(",") }) })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || d.error) return;
+          show(d);
+          if (bell.open) loadPanel();
+        })
+        .catch(ignore);
+    }
+    function saw(ids) {
+      sawQueue = sawQueue.concat(ids);
+      clearTimeout(sawTimer);
+      sawTimer = setTimeout(sendSaw, 600);
+    }
+    function watch(news) {
+      (news || []).forEach(function (n) {
+        var key = n[0] + ":" + n[1];
+        if (watched[key]) return;
+        if (document.hidden) { unseen = true; return; }
+        if (!n[1]) { watched[key] = 1; return saw([n[0]]); }
+        var el = document.getElementById("comment-" + n[1]);
+        var head = el && el.querySelector(":scope > .cm-content > .cm-head");
+        if (!head || !window.IntersectionObserver) return;
+        watched[key] = 1;
+        if (shownBy[n[1]]) return void shownBy[n[1]].push(n[0]);
+        shownBy[n[1]] = [n[0]];
+        if (!io) {
+          var nav = document.getElementById("topNavbar");
+          io = new IntersectionObserver(function (es) {
+            es.forEach(function (e) {
+              if (!e.isIntersecting) return;
+              var id = e.target.parentElement.parentElement.id.slice(8), ids = shownBy[id] || [];
+              io.unobserve(e.target);
+              delete shownBy[id];
+              // In a tab nobody is looking at: when they come back.
+              if (document.hidden) { ids.forEach(function (c) { delete watched[c + ":" + id]; }); unseen = true; return; }
+              saw(ids);
+            });
+          }, { threshold: 1, rootMargin: "-" + (nav ? nav.offsetHeight : 0) + "px 0px 0px 0px" });
+        }
+        io.observe(head);
+      });
+    }
     var asked = 0, unseen = false;
     function load() {
       asked = Date.now();
@@ -829,6 +879,7 @@
           if (!d) return;
           var seen = (d.scans || []).filter(shows);
           unseen = document.hidden && seen.length > 0;
+          watch(d.news);
           if (unseen || !seen.length) return show(d);
           return Promise.all(seen.map(function (s) { return post("/notifications/read", { target: target, bot: s.bot }); })).catch(function () { show(d); });
         }).catch(function () { /* no count */ });
