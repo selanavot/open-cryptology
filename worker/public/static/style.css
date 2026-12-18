@@ -473,10 +473,11 @@ a.year-tile.sel { outline: 3px solid var(--link); outline-offset: 1px; }
 .paper-grid .m { background: #ddd4bf; }
 .paper-grid .o { background: #ffc72c; }
 .paper-grid .p { background: #79b8ff; }
-/* a bot's profile grid (scans.ts): the worst a read found, in the Issue chips' reds; medium and low are one, "lesser" */
-.paper-grid .sev-critical, .grid-legend i.sev-critical { background: #c0503c; }
-.paper-grid .sev-high, .grid-legend i.sev-high { background: #d9705c; }
-.paper-grid .sev-lesser, .grid-legend i.sev-lesser { background: #eaa391; }
+/* a bot's profile grid (scans.ts): the worst a read found. Only critical and high are warm; medium and low are one,
+   "lesser", a quiet green beside the green of a read that found nothing */
+.paper-grid .sev-critical, .grid-legend i.sev-critical { background: #bd6452; }
+.paper-grid .sev-high, .grid-legend i.sev-high { background: #dd9a86; }
+.paper-grid .sev-lesser, .grid-legend i.sev-lesser { background: #9ccfa8; }
 .paper-grid a:hover, .paper-grid a:focus-visible { background: var(--link-hover); outline: none; }
 .grid-head { display: flex; align-items: center; justify-content: center; gap: .25rem; }
 .grid-nav { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; color: var(--muted); transition: background-color .15s, color .15s; }
