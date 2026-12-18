@@ -479,7 +479,7 @@ test("a bot's profile shows the papers it scanned: a tile per year and a square 
   assert.equal(await card(), "");
 });
 
-test("a finished run says what it found: the line under the row, with severity words linked, and the profile's squares", async () => {
+test("a finished run says what it found: its counts make the row a review's, and the profile's squares", async () => {
   const t = await testWorker();
   paper(t);
   paper(t, "2025/543");
@@ -492,7 +492,9 @@ test("a finished run says what it found: the line under the row, with severity w
   let r = (await (await put(t, bot, { state: "done", summary: ` ${line}\n`, found, model: "gemini-4-carbon" })).json()) as { summary: string; found: Record<string, number>; model: string };
   assert.deepEqual([r.summary, r.found, r.model], [line, found, "gemini-4-carbon"]);
   let b = await box(t);
-  assert.match(b, /<span class="scan-summary">Scan complete \(Carbon\): 1 <a class="scan-sev" href="\/severity#high" title="High: [^"]+">high<\/a> issue, already reported by Future Work; 3 <a class="scan-sev" href="\/severity#medium"[^>]*>medium<\/a> or below in the full report<\/span>/);
+  // counts but nothing posted: it found the issue, it didn't post it (a review's row: reviewRow below)
+  assert.match(b, /<span class="scan-line">Found 1 high issue<\/span>/);
+  assert.doesNotMatch(b, /scan-summary/);
   const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { summary: string; found: Record<string, number>; model: string }[] };
   assert.deepEqual([pub.scans[0].summary, pub.scans[0].found, pub.scans[0].model], [line, found, "gemini-4-carbon"]);
 
@@ -514,6 +516,69 @@ test("a finished run says what it found: the line under the row, with severity w
   assert.deepEqual([r.summary, r.found, r.model], [null, null, null]);
   b = await box(t);
   assert.doesNotMatch(b, /scan-summary/);
+
+  // a line with no counts is shown under the row as the bot wrote it, each severity word linked
+  await put(t, bot, { state: "done", summary: line });
+  b = await box(t);
+  assert.match(b, /<span class="scan-summary">Scan complete \(Carbon\): 1 <a class="scan-sev" href="\/severity#high" title="High: [^"]+">high<\/a> issue, already reported by Future Work; 3 <a class="scan-sev" href="\/severity#medium"[^>]*>medium<\/a> or below in the full report<\/span>/);
+});
+
+test("a review's row: what it posted, each Issue on a line, the rest counted in its full report", async () => {
+  const t = await testWorker();
+  paper(t);
+  const fw = await approvedBot(t, "Future Work");
+  const bot = await approvedBot(t, "AI Reviewer");
+  const post = async (who: Who, f: Record<string, unknown>) => ((await (await t.postJson(`/api/papers/${on}/comments`, f, who)).json()) as { id: number }).id;
+  let on = ID;
+  const done = (found: Record<string, number>, comments: number[] = []) =>
+    put(t, bot, { state: "done", found, comments, model: "gemini-4-carbon", report_url: "https://review.example/2025/542" }, on);
+  // the reviewer's row, and its text
+  const row = async () => /<li class="scan[^"]*"[^>]*>(?:(?!<\/li>)[\s\S])*?AI Reviewer[\s\S]*?<\/li>/.exec(await box(t, on))?.[0] ?? "";
+  const text = (r: string) => [...`>${r}<`.matchAll(/>([^<>]*)</g)].map((m) => m[1]).join(" ").replace(/\s+/g, " ").trim();
+
+  // nothing to post: one link to the scale, and the rest counted in the report; the date stands alone on the right
+  await done({ critical: 0, high: 0, medium: 4, low: 3 });
+  let r = await row();
+  assert.equal(line(r), "No high or critical issues to post");
+  assert.match(r, /^<li class="scan scan-review" data-state="current">/);
+  assert.equal(r.match(/href="\/severity/g)?.length, 1);
+  assert.match(text(r), /Gemini 4 Carbon · 7 medium or low in the full report ↗$/);
+  assert.match(r, /<a href="https:\/\/review.example\/2025\/542" rel="noopener">full report ↗<\/a>/);
+  assert.doesNotMatch(r, /Full report|Received|scan-summary/);
+
+  // an Issue it opened: the headline says it posted it, and the Issue's line goes to it
+  const own = await post(bot, { kind: "issue", severity: "high", title: "Past session keys recoverable", body: "x" });
+  await done({ critical: 0, high: 1, medium: 2, low: 3 }, [own]);
+  r = await row();
+  assert.equal(line(r), "Posted 1 high issue");
+  assert.match(r, new RegExp(`<span class="scan-issue"><a class="cm-flair cm-flair-issue cm-sev cm-sev-high" href="/severity#high"[^>]*>High issue</a> <a href="#comment-${own}">Past session keys recoverable</a></span>`));
+  assert.match(text(r), /Gemini 4 Carbon · 5 medium or low in the full report ↗$/);
+
+  // an issue someone else reported first (on another paper): it answered in their thread, and the line goes to their Issue
+  paper(t, (on = "2025/543"));
+  const theirs = await post(fw, { kind: "issue", severity: "high", title: "First-order leak in the refresh gadget", body: "x" });
+  const reply = await post(bot, { body: "Found independently.", reply_to: theirs });
+  await done({ critical: 0, high: 1, medium: 0, low: 0 }, [reply]);
+  r = await row();
+  assert.equal(line(r), "Posted 1 high issue");
+  assert.match(r, new RegExp(`<a href="#comment-${theirs}">First-order leak in the refresh gadget</a><span class="scan-issue-by"> · first reported by Future Work[^<]*</span>`));
+  assert.match(text(r), /Gemini 4 Carbon · Full report ↗$/);
+
+  // many: three lines, then the rest open in place
+  paper(t, (on = "2025/544"));
+  const ids = [];
+  for (const n of [1, 2, 3, 4]) ids.push(await post(bot, { kind: "issue", severity: "critical", title: `Break ${n}`, body: "x" }));
+  await done({ critical: 4, high: 0, medium: 0, low: 0 }, ids);
+  r = await row();
+  assert.equal(line(r), "Posted 4 critical issues");
+  assert.equal(r.match(/<span class="scan-issue">/g)?.length, 4);
+  assert.match(r, new RegExp(`<span class="scan-issue"><a class="scan-toggle" href="#comment-${ids[3]}"[^>]*>1 more</a></span>`));
+  assert.doesNotMatch(r, /Break 4/);
+
+  // a run on a new copy is not a review of the one we serve: back to the usual row
+  t.d1.run("UPDATE scans SET version = ?1 WHERE target = ?2", OLD, on);
+  r = await row();
+  assert.doesNotMatch(r, /scan-issue|scan-tail|scan-review/);
 });
 
 /** An original manuscript with `n` versions. */

@@ -146,6 +146,9 @@ export interface BotScan {
   summary: string | null; // the shown read's line about the paper, if its run sent one
   found: Record<string, number> | null; // and its counts of findings by severity
   model: string | null; // and the model that made it
+  /** What its read's run posted here as Issues: its own, or another's Issue it answered (found independently), with
+   *  that Issue's title and severity and who opened it. A review's row lists them. */
+  issues: { id: number; title: string; severity: string | null; by: string | null }[];
 }
 export interface Scans {
   target: string;
@@ -238,6 +241,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
       summary: byScan?.summary ?? null,
       found: foundCounts(byScan?.found),
       model: byScan?.model ?? null,
+      issues: [],
     };
     out.push(row);
     left.set(row, postedIds(byScan));
@@ -271,6 +275,19 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
       row.ids = { own, away, got: row.ids.got.filter((id) => !own.includes(id)) };
       row.own = own.length;
       row.first = own[0] ?? null;
+    }
+  }
+  // A review's Issues: what its run posted here, as an Issue or as a reply in someone else's.
+  const byId = new Map(t.rows.map((r) => [r.id, r]));
+  for (const row of out) {
+    const seen = new Set<number>();
+    for (const id of row.ids.own) {
+      const c = byId.get(id);
+      const issue = c?.kind === "issue" && c.reply_to === null ? c : c?.reply_to != null ? byId.get(c.reply_to) : undefined;
+      if (!issue || issue.kind !== "issue" || issue.state !== "visible" || seen.has(issue.id)) continue;
+      seen.add(issue.id);
+      const by = issue.user_id === row.bot.id ? null : ((t.people.get(issue.user_id) ?? others.get(issue.user_id))?.displayName ?? null);
+      row.issues.push({ id: issue.id, title: issue.title ?? "", severity: issue.severity, by });
     }
   }
   const order = ["current", "older", "none"];
@@ -312,6 +329,12 @@ const soonRow = (bot: User): Html => html`<li class="scan scan-soon">
         <a class="scan-bot" href="/u/${bot.id}">${avatar(bot, "avatar-xs")}${bot.displayName}</a>
         <span class="scan-line"><strong>Coming soon</strong> · <a href="/contact?topic=ai-review" rel="nofollow">Opinions<span class="scan-soon-more"> on doing it responsibly</span>?</a></span>
       </li>`;
+
+/** A model's name as people say it: "gemini-4-carbon" is "Gemini 4 Carbon"; any other is shown as the bot sent it. */
+export const modelName = (m: string): string =>
+  m.replace(/^gemini-(\d+(?:\.\d+)?)-([a-z]+)$/i, (_, v: string, n: string) => `Gemini ${v} ${n[0].toUpperCase()}${n.slice(1)}`);
+/** A review's row lists this many of its Issues; the rest are "N more". */
+const ISSUES_SHOWN = 3;
 
 /** A run's summary line with each severity word ("critical", "high", "medium", "low") linked to what it means on
  *  /severity: the bot's text is plain and the links are the page's. */
@@ -360,20 +383,40 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     // the bot's, so it is cut to one line (style.css) and the row keeps its height as it changes.
     const now = c.run === "requested" ? "Waiting for the bot" : c.progress || "Scanning this version";
     const step = c.run && html`<span class="scan-step" title="${now}">${c.read === "none" ? "" : "This version · "}${now}</span>`;
+    // A review (a read of this copy that counted its findings by severity) says what it posted: its high and critical
+    // issues, each on a line of its own; the rest are only counted, in its full report. One link to the scale at most:
+    // the headline's when there is nothing to list, otherwise each Issue's tag.
+    const review = !!c.found && c.read === "current" && !c.run;
+    const f = c.found ?? {};
+    const big = SEVERITY.filter((l) => l.key === "critical" || l.key === "high").filter((l) => (f[l.key] ?? 0) > 0);
+    const many = big.reduce((k, l) => k + f[l.key], 0) === 1 ? "issue" : "issues";
+    const headline = !big.length
+      ? html`No <a class="scan-sev" href="/severity" title="How severity is rated">high or critical</a> issues to post`
+      : html`${c.issues.length ? "Posted" : "Found"} ${big.map((l, i) => html`${i ? " and " : ""}${f[l.key]} ${l.key}`)} ${many}`;
+    const issueLine = (i: BotScan["issues"][number]): Html => {
+      const l = SEVERITY.find((x) => x.key === i.severity);
+      return html`<span class="scan-issue">${l && html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short}">${l.label} issue</a> `}<a href="#comment-${i.id}">${i.title}</a>${i.by && html`<span class="scan-issue-by"> · first reported by ${i.by}</span>`}</span>`;
+    };
+    const more = c.issues.length - ISSUES_SHOWN;
+    const rest = (f.medium ?? 0) + (f.low ?? 0);
+    const report = c.report && html`<a href="${c.report}" rel="noopener">${rest ? "full report" : "Full report"} ↗</a>`;
+    const tail = html`<span class="scan-tail">${c.model && html`${modelName(c.model)}${(rest || report) && " · "}`}${rest ? html`${rest} medium or low in the ${report || "full report"}` : report}</span>`;
+    const reviewLines = review && html`${c.issues.slice(0, ISSUES_SHOWN).map(issueLine)}${more > 0 && html`<span class="scan-issue">${toggle(`#comment-${c.issues[ISSUES_SHOWN].id}`, `${more} more`)}</span>`}${tail}`;
     // What the run says about the paper, under the row, each severity word a link to what it means.
-    const summary = c.summary && html`<span class="scan-summary">${severityLinks(c.summary)}</span>`;
-    return html`<li class="scan" data-state="${mark}">
+    const summary = !review && c.summary && html`<span class="scan-summary">${severityLinks(c.summary)}</span>`;
+    return html`<li class="scan${review ? " scan-review" : ""}" data-state="${mark}">
         ${ICON[mark]}
         <a class="scan-bot" href="/u/${c.bot.id}">${avatar(c.bot, "avatar-xs")}${c.bot.displayName}</a>
         <span class="scan-line">${c.read === "none"
           ? step || "Not scanned yet"
           : c.read === "current"
-            ? left
+            ? review ? headline : left
             : html`${old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
-        <span class="scan-meta">${c.liveReport ? html`<a href="${c.liveReport}" rel="noopener">Live report ↗</a>` : html`${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${c.at && c.report && " · "}${c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}`}</span>
+        <span class="scan-meta">${c.liveReport ? html`<a href="${c.liveReport}" rel="noopener">Live report ↗</a>` : html`${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${!review && c.at && c.report && " · "}${!review && c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}`}</span>
         ${c.read !== "none" && step}
+        ${reviewLines}
         ${summary}
-        ${c.reports && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
+        ${c.reports && !(review && !c.ids.got.length) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
         ${c.failed && !said && html`<span class="scan-note">Last run failed</span>`}
         ${said && html`<span class="scan-note scan-refused" role="alert">${said}</span>`}

@@ -858,6 +858,11 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .scan-summary { grid-column: 3 / -1; margin-top: .15rem; font-size: .875rem; }
 .scan-summary .scan-sev, .scan-summary .scan-sev:visited { color: #7a1f12; text-decoration: underline dotted; }
 /* its second line: the comments scans of other papers left on this page */
+.scan-issue { grid-column: 3 / -1; margin-top: .3rem; font-size: .9rem; }
+.scan-issue .cm-flair { margin-right: .15rem; vertical-align: .08em; }
+.scan-issue-by { color: var(--muted); }
+.scan-tail { grid-column: 3 / -1; margin-top: .3rem; color: var(--muted); font-size: .85rem; }
+.scan-line .scan-sev, .scan-line .scan-sev:visited { color: inherit; text-decoration: underline dotted; }
 .scan-got { grid-column: 3 / -1; margin-top: .15rem; color: var(--muted); font-size: .875rem; }
 .scan-meta { grid-column: 4; color: var(--muted); font-size: .85rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Run now: on the row's first line, beside what it would change. A light tint of the green of
@@ -908,7 +913,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
   .scan-run-form { grid-column: 4; grid-row: 1; }
   .scan-line { grid-column: 2 / -1; grid-row: 2; }
   .scan-step, .scan-note { grid-column: 2 / -1; }
-  .scan-summary, .scan-got { grid-column: 2 / -1; margin-top: 0; }
+  .scan-summary, .scan-got, .scan-issue, .scan-tail { grid-column: 2 / -1; margin-top: 0; }
   .scan-comments { grid-row: auto; }
   .scan-refused { margin-top: 0; text-align: left; }
   .scan-soon .scan-bot { flex: none; }
@@ -918,6 +923,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
   .scan, .scans.has-run .scan { grid-template-columns: 1rem minmax(0, 1fr) auto; }
   .scan-run-form { grid-column: 3; }
   .scan-meta { grid-column: 2 / -1; grid-row: 4; }
+  .scan-review .scan-meta { grid-row: auto; order: 1; } /* a review's date goes under its lines */
   .scan[data-state="running"] .scan-meta { grid-column: 3; grid-row: 1; } /* where Run now was */
   .scan-soon { column-gap: .45rem; padding-right: .5rem; }
   .scan-soon .scan-line { font-size: .85rem; }
