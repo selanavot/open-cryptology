@@ -916,7 +916,7 @@ async function withdrawPage(env: Env, req: Request, url: URL): Promise<Response>
     <input type="hidden" name="id" value="${id}">
     <label class="form-label" for="wd-reason">Reason <span class="sb-sub">shown on the page, optional</span></label>
     <textarea class="form-control" id="wd-reason" name="reason" rows="3" maxlength="${MAX_REASON}"></textarea>
-    <div><button type="submit" class="btn btn-outline-dark">Withdraw</button></div>
+    <div class="mt-3"><button type="submit" class="btn btn-outline-dark">Withdraw</button></div>
   </form>
 </div>`,
   });
