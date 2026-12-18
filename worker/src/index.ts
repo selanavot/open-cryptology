@@ -480,8 +480,15 @@ export default {
       return;
     }
     // Every five minutes: what the metadata harvest added to the event stream (notify.ts), then the
-    // emails that are due (notifymail.ts).
+    // emails that are due (notifymail.ts); and pre-built pages nobody asked for yet, and old ones,
+    // a year at a time (prebuilt.ts). A run makes ~150 in its 25 s, so all papers in about a day.
     if (ctrl.cron === MAIL_CRON) {
+      ctx.waitUntil(
+        sweep(env, origin).then(
+          (r) => console.log("pre-built sweep", JSON.stringify(r)),
+          (e) => console.error("pre-built sweep failed", e instanceof Error ? e.message : String(e)),
+        ),
+      );
       ctx.waitUntil(
         notifyPeople(env)
           .then(() => sendDue(env))
@@ -516,13 +523,6 @@ export default {
             (e) => console.error("author links email failed", e instanceof Error ? e.message : String(e)),
           ),
         );
-      // Pre-built pages nobody asked for yet, and old ones, a year at a time (prebuilt.ts).
-      ctx.waitUntil(
-        sweep(env, origin).then(
-          (r) => console.log("pre-built sweep", JSON.stringify(r)),
-          (e) => console.error("pre-built sweep failed", e instanceof Error ? e.message : String(e)),
-        ),
-      );
       // New and changed papers into the search vectors (dense.ts).
       ctx.waitUntil(
         syncVectors(env).then(
