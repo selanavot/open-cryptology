@@ -50,6 +50,9 @@ export const RUNS_DAILY = 10;
 const RUNS_DAILY_ALL = 200;
 const RUNS_DAILY_BOT: Record<string, number> = { "bot-ai-reviewer": 100 }; // a review costs its operator about $5
 export const runsDailyFor = (botId: string): number => RUNS_DAILY_BOT[botId] ?? RUNS_DAILY_ALL;
+/** Bots that review the paper they read rather than link it to others: nothing is expected to come to them from
+ *  other papers, so their rows don't say "Received no comments from other papers yet". */
+export const REVIEWERS = new Set(["bot-ai-reviewer"]);
 const LISTENING_MS = 5 * 60_000; // a bot takes requests while it asked for them this recently
 const PICKUP_MS = 10 * 60_000; // a request the bot hasn't started by then lapses: Run now comes back
 const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts as failed
@@ -405,7 +408,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
         ${c.read !== "none" && step}
         ${reviewLines}
         ${summary}
-        ${c.reports && !(review && !c.ids.got.length) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
+        ${c.reports && (c.ids.got.length > 0 || (!review && !REVIEWERS.has(c.bot.id))) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
         ${c.failed && !said && html`<span class="scan-note">Last run failed</span>`}
         ${said && html`<span class="scan-note scan-refused" role="alert">${said}</span>`}

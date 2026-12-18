@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deleteAccount } from "../src/auth";
-import { runsDailyFor } from "../src/scans";
+import { REVIEWERS, runsDailyFor } from "../src/scans";
 import { MAINTAINER_ID, testWorker, type TestWorker, type Who } from "./harness";
 
 const ID = "2025/542";
@@ -423,6 +423,29 @@ test("a request nobody picked up lapses, and a run that goes quiet has failed", 
   assert.match(b, /Last run failed/);
   assert.match(b, /Run now/);
   assert.equal(asker(t).length, 1);
+});
+
+test("a reviewer's row doesn't say what it received from other papers, running or not", async () => {
+  const t = await testWorker();
+  paper(t);
+  const bot = await approvedBot(t, "AI Reviewer");
+  REVIEWERS.add(bot.id);
+  try {
+    await listen(t, bot);
+    await put(t, bot, { state: "running", progress: "Reading the paper" });
+    let b = await box(t);
+    assert.match(b, /Reading the paper/);
+    assert.doesNotMatch(b, /Received/);
+    await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no issues found" });
+    b = await box(t);
+    assert.doesNotMatch(b, /Received/);
+    // Future Work, which links papers, still says it at zero
+    const fw = await approvedBot(t);
+    await put(t, fw, { state: "done" });
+    assert.match(await box(t), /Received no comments from other papers yet/);
+  } finally {
+    REVIEWERS.delete(bot.id);
+  }
 });
 
 test("deleting an account forgets that it asked", async () => {
