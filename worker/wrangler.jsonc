@@ -21,6 +21,12 @@
   "r2_buckets": [
     { "binding": "PDFS", "bucket_name": "open-cryptology-pdfs" }
   ],
+  // Pre-built pages for signed-out visitors (src/prebuilt.ts) and remembered credentials
+  // (src/budget.ts): pages are served from here without D1.
+  "kv_namespaces": [{ "binding": "PAGES", "id": "934f5901c4a5475f8a9680f8a1b6879a" }],
+  // The global work budget for D1 (src/budget.ts): token buckets in memory, 2 objects per region.
+  "durable_objects": { "bindings": [{ "name": "BUDGET", "class_name": "Budget" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Budget"] }],
   // A paper whose PDF changed (publishUpload) goes on this queue; the open-cryptology-text Worker
   // (wrangler.text.jsonc) makes its text again (src/textjob.ts).
   "queues": { "producers": [{ "binding": "TEXT_QUEUE", "queue": "paper-text" }] },
@@ -36,7 +42,9 @@
     { "pattern": "opencryptology.org", "custom_domain": true },
     { "pattern": "www.opencryptology.org", "custom_domain": true }
   ],
-  "triggers": { "crons": ["17 */4 * * *", "2 * * * *"] },
+  // Every minute: pre-built pages of papers the events stream says changed (src/prebuilt.ts); the
+  // hourly run also sweeps pages nobody has asked for yet.
+  "triggers": { "crons": ["17 */4 * * *", "2 * * * *", "* * * * *"] },
   // Workers Logs: keeps console output for 7 days, including the one line per request that
   // logRequest (src/reqlog.ts) writes. Cloudflare's automatic invocation logs stay off: they would
   // double the number of log events and add little that the request line doesn't already hold.
@@ -46,12 +54,15 @@
   "analytics_engine_datasets": [{ "binding": "TRAFFIC", "dataset": "open_cryptology_requests" }],
   "send_email": [{ "name": "MAILER" }],
   // Upload rate limits per (salted) IP: web form 60/min, agent API 120/min. Daily caps: src/uploadguard.ts.
-  // Agent feedback reports (POST /api/feedback): 5/min per salted IP.
+  // Agent feedback reports (POST /api/feedback): 5/min per salted IP. Logged-in people and agent
+  // tokens: 300/min each.
   "ratelimits": [
     { "name": "UPLOAD_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
     { "name": "API_UPLOAD_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } },
     { "name": "CONNECT_LIMITER", "namespace_id": "1003", "simple": { "limit": 60, "period": 60 } },
-    { "name": "FEEDBACK_LIMITER", "namespace_id": "1004", "simple": { "limit": 5, "period": 60 } }
+    { "name": "FEEDBACK_LIMITER", "namespace_id": "1004", "simple": { "limit": 5, "period": 60 } },
+    // Each logged-in person or agent token (src/budget.ts): they skip the signed-out work budget.
+    { "name": "MEMBER_LIMITER", "namespace_id": "1005", "simple": { "limit": 300, "period": 60 } }
   ],
   "vars": {
     "SITE_NAME": "Open Cryptology",

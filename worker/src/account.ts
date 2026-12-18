@@ -46,7 +46,7 @@ import {
   setCustomName,
 } from "./auth";
 import { AVATAR_MAX } from "./bots";
-import { loginButtons, PROVIDER_ICON, PROVIDERS, providerHref } from "./login";
+import { loginButtons, PROVIDER_ICON, PROVIDERS, providerButton } from "./login";
 import { CLAIM_LOGIN, CLAIM_NOTE, FIND, papersOf, pendingRequestsOf } from "./authors";
 
 export const isAccountPath = (path: string): boolean => path === "/account" || path === "/account/merge";
@@ -252,11 +252,11 @@ ${u.botBio === null && profileCard(u, notice.draft ?? { name: u.displayName, sta
     </li>`,
     )}
     ${missing.map((p) => {
-      const h = providerHref(env, p, "/account", true);
+      const b = providerButton(env, p, "/account", true, "btn btn-sm btn-outline-dark", "Connect");
       return html`<li class="acct-row">
       <span class="acct-tile">${PROVIDER_ICON[p]}</span>
       <span class="acct-main"><span class="acct-label">${PROVIDER_LABEL[p]}</span><span class="acct-sub">Not connected</span></span>
-      ${h ? html`<a class="btn btn-sm btn-outline-dark" href="${h}">Connect</a>` : html`<span class="acct-sub">Not available yet</span>`}
+      ${b ?? html`<span class="acct-sub">Not available yet</span>`}
     </li>`;
     })}
   </ul>

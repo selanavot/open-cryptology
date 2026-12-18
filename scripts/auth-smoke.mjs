@@ -121,8 +121,13 @@ test("a forged session cookie is rejected", async () => {
   check("401", (await c.json("/api/me")).status === 401);
 });
 
+test("an old GET link to a sign-in goes to the log-in page (crawlers don't start sign-ins)", async () => {
+  const r = await new Client().req("/auth/github?next=/2024/1");
+  check("303 to /account?next=", r.status === 303 && r.headers.get("location") === "/account?next=%2F2024%2F1", `${r.status} ${r.headers.get("location")}`);
+});
+
 test("GitHub sign-in without a configured app explains itself", async () => {
-  const r = await new Client().req("/auth/github?next=/");
+  const r = await new Client().req("/auth/github", { method: "POST", form: { next: "/" } });
   // 303 to github.com when GITHUB_CLIENT_ID is set locally, else a 503 page.
   const loc = r.headers.get("location") ?? "";
   const ok = r.status === 503 || (r.status === 303 && loc.startsWith("https://github.com/login/oauth/authorize?") && /code_challenge_method=S256/.test(loc));
@@ -333,7 +338,7 @@ test("any first sign-in, then add the others; each one signs in to the same acco
 test("sign-in page offers all three providers", async () => {
   const t = await (await new Client().req("/account")).text();
   check("GitHub, Google, ORCID buttons", /Continue with GitHub/.test(t) && /Continue with Google/.test(t) && /Continue with ORCID/.test(t));
-  const r = await new Client().req("/auth/google?next=/");
+  const r = await new Client().req("/auth/google", { method: "POST", form: { next: "/" } });
   const loc = r.headers.get("location") ?? "";
   check("Google: 503 page or PKCE redirect", r.status === 503 || (loc.startsWith("https://accounts.google.com/") && /code_challenge_method=S256/.test(loc)), `${r.status} ${loc}`);
 });

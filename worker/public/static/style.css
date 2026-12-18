@@ -605,6 +605,7 @@ ul.versions small { display: block; }
 /* log in */
 .settings-login { max-width: 26rem; margin: 1rem auto; padding: 1.5rem; }
 .login-buttons { display: flex; flex-direction: column; gap: .6rem; margin: 1rem 0; }
+.login-buttons form, .provider-form { display: contents; }
 .login-buttons .btn {
   display: flex; align-items: center; justify-content: center; gap: .65rem;
   padding: .6rem 1rem; background: #fff; border-color: var(--border); border-radius: .45rem;
