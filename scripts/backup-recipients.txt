@@ -1,0 +1,4 @@
+# Who can read the nightly database dump (scripts/backup.sh, docs/BACKUP.md): one age public key
+# per line, "age1..." from `age-keygen`, with a comment line above it saying whose it is. The dump
+# is encrypted to all of them; each person opens it with their own private key, which never comes
+# near this repository. A key added here reads the dumps made from then on, not the earlier ones.
