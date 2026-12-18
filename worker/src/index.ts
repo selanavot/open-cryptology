@@ -36,6 +36,7 @@ import { apiComments, commentsPage } from "./commentsearch";
 import { settleHeld } from "./early";
 import { handleNotifications, isNotificationsPath } from "./notifications";
 import { fanOut } from "./notify";
+import { busy, coalesced, isOverloaded, noteOverload, pageCached, pageKey, shedding } from "./burst";
 
 // /YYYY/NNNN, optional trailing slash, .pdf, .md (the PDF's text; /text is the same as a web page),
 // /upload, or /versions/<stamp>.pdf (one stored version, stamp = capture time YYYYMMDDThhmmssZ).
@@ -181,7 +182,12 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return servePdf(env, req, year, num, ctx);
     }
     if (path !== `/${id}`) return redirect(url, `/${id}`);
-    return paperPage(env, url, year, num);
+    // The same page for every signed-out visitor: kept at the edge for a minute, read from the
+    // nearest replica in one or a few batches (burst.ts). Signed in, or right after an upload or a
+    // comment: made fresh from the primary, so a visitor sees their own change.
+    const key = pageKey(req, url);
+    const db = key ? nearestReplica(env, req) : env;
+    return pageCached(env, ctx, key, path, () => paperPage({ ...db, DB: coalesced(db.DB) }, url, year, num));
   }
 
   if (req.method === "OPTIONS" && path.startsWith("/api/")) {
@@ -327,12 +333,26 @@ export default {
       const res = bodyTooLarge(req, u.pathname) ?? (await route(req, env, ctx));
       const ms = Date.now() - t0;
       const line = logRequest(env, req, u, res.status, ms, res);
-      ctx.waitUntil(recordPaperRead(env, line).catch((e) => console.error("paper read", e instanceof Error ? e.message : String(e))));
+      // Reads logging can wait out an overload (burst.ts): skipped while this isolate sheds load.
+      if (!shedding())
+        ctx.waitUntil(
+          recordPaperRead(env, line).catch((e) => {
+            if (isOverloaded(e)) noteOverload();
+            console.error("paper read", e instanceof Error ? e.message : String(e));
+          }),
+        );
       // Something may have changed: tell the people who follow it (notify.ts).
       if (req.method !== "GET" && req.method !== "HEAD" && res.status < 400) ctx.waitUntil(notifyPeople(env));
       if (req.method === "HEAD" && res.body) return withBaseHeaders(new Response(null, res), https, ms);
       return withBaseHeaders(res, https, ms);
     } catch (e) {
+      // D1 turning work away under load: a short 503 the client can retry, not a 500 (burst.ts).
+      if (isOverloaded(e)) {
+        noteOverload();
+        console.error("overloaded", req.method, req.url, e instanceof Error ? e.message : String(e));
+        logRequest(env, req, u, 503, Date.now() - t0);
+        return withBaseHeaders(busy(env, u.pathname), https);
+      }
       console.error("unhandled", req.method, req.url, e instanceof Error ? e.stack : String(e));
       logRequest(env, req, u, 500, Date.now() - t0);
       return withBaseHeaders(messagePage(

@@ -176,16 +176,17 @@ export async function botCommentFeed(env: Env, userId: string, url: URL): Promis
 
 /** Everything on one page, with the people who wrote it. */
 export async function loadThread(env: Env, target: string): Promise<Thread> {
-  const r = await env.DB.prepare(`${ROW_SQL} WHERE c.target = ?1 ORDER BY c.created_at, c.id`).bind(target).all<Row>();
-  const t = await targetInfo(env, target);
-  return {
-    target,
-    uploader: t?.uploader ?? null,
-    rows: r.results,
-    people: await publicUsers(env, [...r.results.map((x) => x.user_id), ...r.results.flatMap((x) => (x.state === "visible" ? mentionHandles(x.body) : []))]),
-    authors: r.results.length ? await authorIds(env, target) : new Set(),
-    versions: await targetVersions(env, target),
-  };
+  // In parallel, so a coalesced DB (burst.ts) sends each round as one batch.
+  const [r, t, versions] = await Promise.all([
+    env.DB.prepare(`${ROW_SQL} WHERE c.target = ?1 ORDER BY c.created_at, c.id`).bind(target).all<Row>(),
+    targetInfo(env, target),
+    targetVersions(env, target),
+  ]);
+  const [people, authors] = await Promise.all([
+    publicUsers(env, [...r.results.map((x) => x.user_id), ...r.results.flatMap((x) => (x.state === "visible" ? mentionHandles(x.body) : []))]),
+    r.results.length ? authorIds(env, target) : new Set<string>(),
+  ]);
+  return { target, uploader: t?.uploader ?? null, rows: r.results, people, authors, versions };
 }
 
 /** The versions of a paper or manuscript. On an ePrint paper the current version is the PDF we
