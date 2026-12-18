@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deleteAccount } from "../src/auth";
-import { REVIEWERS, runsDailyFor } from "../src/scans";
+import { REVIEWERS, RUNS_PERSON, runsDailyFor } from "../src/scans";
 import { MAINTAINER_ID, testWorker, type TestWorker, type Who } from "./harness";
 
 const ID = "2025/542";
@@ -135,7 +135,7 @@ test("an older copy: a grey tick, with Run now once the bot listens", async () =
   assert.doesNotMatch(b, /Run now/, "no button for a bot that isn't taking requests");
   assert.equal((await listen(t, bot)).status, 200);
   b = await box(t);
-  assert.match(b, /<button class="btn btn-sm scan-run" type="submit" title="Up to 5 runs a day"/);
+  assert.match(b, /<button class="btn btn-sm scan-run" type="submit" title="Up to 20 runs a day"/);
 
   // a run on the copy we serve: its step is a line under what the older read left
   await put(t, bot, { state: "running", progress: "Reading 2024/123" });
@@ -191,27 +191,35 @@ test("Run now: a listening bot gets the request, and who asked is never sent", a
   assert.deepEqual(asker(t), [{ requested_by: me.id, state: "done" }], "a read copy can't be asked for again");
 });
 
-test("five runs a day for an account", async () => {
+test("runs a day for an account, per bot", async () => {
   const t = await testWorker();
   const bot = await approvedBot(t);
-  const ids = Array.from({ length: 6 }, (_, i) => `2025/${700 + i}`);
-  for (const id of ids) paper(t, id);
-  await listen(t, bot);
-  const me = await t.person();
-  for (const id of ids.slice(0, 5)) assert.equal((await runNow(t, me, bot, id)).headers.get("location"), `/${id}?scan=asked#bot-scans`);
-  const last = ids[5];
-  const refused = await runNow(t, me, bot, last);
-  assert.equal(refused.headers.get("location"), `/${last}?scan=limit&bot=${bot.id}#bot-scans`);
-  const page = await t.get(`/${last}?scan=limit&bot=${bot.id}`);
-  assert.equal(page.headers.get("cache-control"), "no-store");
-  const b = /<section id="bot-scans"[\s\S]*?<\/section>/.exec(await page.text())![0];
-  assert.match(b, /type="submit" disabled /);
-  assert.match(b, /That’s 5 runs in 24 hours\. Try again tomorrow\./);
-  assert.equal(asker(t).length, 5);
-  // someone else still can
-  assert.equal((await runNow(t, await t.person(), bot, last)).headers.get("location"), `/${last}?scan=asked#bot-scans`);
+  const other = await approvedBot(t, "Other Bot");
+  RUNS_PERSON[bot.id] = 3;
+  try {
+    const ids = Array.from({ length: 4 }, (_, i) => `2025/${700 + i}`);
+    for (const id of ids) paper(t, id);
+    await listen(t, bot);
+    await listen(t, other);
+    const me = await t.person();
+    for (const id of ids.slice(0, 3)) assert.equal((await runNow(t, me, bot, id)).headers.get("location"), `/${id}?scan=asked#bot-scans`);
+    const last = ids[3];
+    const refused = await runNow(t, me, bot, last);
+    assert.equal(refused.headers.get("location"), `/${last}?scan=limit&bot=${bot.id}#bot-scans`);
+    const page = await t.get(`/${last}?scan=limit&bot=${bot.id}`);
+    assert.equal(page.headers.get("cache-control"), "no-store");
+    const b = /<section id="bot-scans"[\s\S]*?<\/section>/.exec(await page.text())![0];
+    assert.match(b, /type="submit" disabled /);
+    assert.match(b, /That’s 3 runs in 24 hours\. Try again tomorrow\./);
+    assert.match(b, /title="Up to 20 runs a day"/, "the other bot keeps its own limit");
+    assert.equal(asker(t).length, 3);
+    // the same person can still ask another bot, and someone else can ask this one
+    assert.equal((await runNow(t, me, other, last)).headers.get("location"), `/${last}?scan=asked#bot-scans`);
+    assert.equal((await runNow(t, await t.person(), bot, last)).headers.get("location"), `/${last}?scan=asked#bot-scans`);
+  } finally {
+    delete RUNS_PERSON[bot.id];
+  }
 });
-
 test("each bot has a daily cap for everyone together; a maintainer has no limit and doesn't count", async () => {
   const t = await testWorker();
   const bot = await approvedBot(t);
