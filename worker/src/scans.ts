@@ -46,7 +46,7 @@ import { cached, gridHead, papersWord, tiles, yearStats, type YearStat } from ".
 import { scanEnded } from "./notify";
 
 /** Runs one account may ask for in 24 hours, over all papers and bots (as comments.ts counts DAILY). */
-export const RUNS_DAILY = 10;
+export const RUNS_DAILY = 5;
 /** And everyone together, for each bot (its operator pays for every run), not counting maintainers' runs. */
 const RUNS_DAILY_ALL = 200;
 const RUNS_DAILY_BOT: Record<string, number> = { "bot-ai-reviewer": 100 }; // a review costs its operator about $5
