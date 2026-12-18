@@ -528,16 +528,18 @@
 
   // Bot scans on a paper's page (scans.ts): while a bot is running, fetch the box again every few
   // seconds so its progress and its result show without a reload. When the run ends the page is
-  // loaded again for the bot's new comments, unless that would lose something being typed.
+  // loaded again for the bot's new comments, unless that would lose something being typed. A review
+  // can run for hours (AI Reviewer's limit is 4), so it keeps going that long, less often after a while.
   function setupScans() {
     var sec = document.getElementById("bot-scans");
     if (!sec || !window.fetch || !sec.replaceWith) return;
     var url = sec.getAttribute("data-url");
-    var until = Date.now() + 30 * 60000;
+    var start = Date.now();
+    var until = start + 5 * 3600000;
     var timer = null;
     function plan() {
       if (timer || document.hidden || Date.now() > until || !sec.querySelector('.scan[data-state="running"]')) return;
-      timer = setTimeout(refresh, 4000);
+      timer = setTimeout(refresh, Date.now() - start < 10 * 60000 ? 4000 : 15000);
     }
     // Show the box as it is now. With the same rows as before only the parts that changed are
     // swapped, so the spinner keeps turning and nothing else on the page moves.
