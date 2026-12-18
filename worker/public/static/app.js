@@ -1400,6 +1400,8 @@
       var me = d && d.user;
       if (!me) return;
       var mod = me.role === "maintainer";
+      // A manuscript's uploader gets its New version and Withdraw links.
+      document.querySelectorAll("[data-uploader]").forEach(function (el) { el.hidden = el.getAttribute("data-uploader") !== me.id; });
       var author = (sec.getAttribute("data-authors") || "").split(" ").indexOf(me.id) >= 0;
       sec.querySelectorAll(".cm[data-owner]").forEach(function (c) {
         var own = c.getAttribute("data-owner") === me.id;

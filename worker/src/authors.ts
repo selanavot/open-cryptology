@@ -533,6 +533,27 @@ async function syncManuscriptsFor(env: Env, userId: string, orcid: string): Prom
   for (const { id } of r.results) await syncManuscript(env, id);
 }
 
+/** Statements for a manuscript's new version whose author list changed: accounts linked to (or asking
+ *  to be) an author keep that author, found by name in the new list; one whose name is gone keeps the
+ *  link with no position until they say which author they are. `only`: the condition they run under. */
+export function movePositions(env: Env, id: string, before: string[], after: string[], only: { sql: string; key: string }): D1PreparedStatement[] {
+  const free = after.map((name) => name.trim().toLowerCase());
+  const to = before.map((name) => {
+    const at = free.indexOf(name.trim().toLowerCase());
+    if (at >= 0) free[at] = "\0"; // two authors of the same name: in order
+    return at < 0 ? null : at;
+  });
+  if (to.every((p, i) => p === i)) return [];
+  // In one statement per table, so a position that moves is not moved again.
+  return ["paper_authors", "author_requests"].map((t) =>
+    env.DB.prepare(`UPDATE ${t} SET position = (SELECT value FROM json_each(?3) WHERE key = ${t}.position) WHERE target = ?2 AND position IS NOT NULL AND ${only.sql}`).bind(
+      only.key,
+      id,
+      JSON.stringify(to),
+    ),
+  );
+}
+
 /** Bring a manuscript's links in line with the iDs its uploader gave (latest version): link the
  *  accounts that signed in with them, remove links for iDs no longer given. */
 export async function syncManuscript(env: Env, id: string): Promise<void> {

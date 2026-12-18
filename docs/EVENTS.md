@@ -23,7 +23,8 @@ has `paper` (`2025/542`) or `manuscript` (`2026-11-15/3`).
 | `paper.version` | `version` (stamp) | a PDF copy goes live: a verified upload, or one a maintainer approved |
 | `paper.withdrawn` | | ePrint withdraws a paper we hold |
 | `manuscript.new` | `version` (1) | an original manuscript is posted |
-| `manuscript.version` | `version` | a new version of a manuscript (not possible yet) |
+| `manuscript.version` | `version` | a new version of a manuscript |
+| `manuscript.withdrawn` | | its uploader withdraws it (its versions stay) |
 | `manuscript.removed` | | a maintainer removed it (its files and text are deleted) |
 | `comment.new` | `comment`, `reply_to`, `kind`, `version` | a post or reply |
 | `comment.edited` | `comment` | its text changed, or a hidden comment is shown again |
