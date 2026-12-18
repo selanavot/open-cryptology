@@ -498,8 +498,13 @@ export async function searchManuscripts(env: Env, q: string, limit: number): Pro
   return { rows: found.length ? await rowsHtml(env, found) : null, count: found.length };
 }
 
-/** A short plain-text bio may contain named HTTP(S) links. Escape all operator-supplied text. */
+/** A short plain-text bio may contain named HTTP(S) links; each line is a paragraph. Escape all operator-supplied text. */
 function botBio(bio: string) {
+  const paras = bio.split(/\s*\n\s*/).filter(Boolean).map(bioLinks);
+  return { plain: paras.map((p) => p.plain).join(" "), linked: paras.map((p) => html`<p class="bot-bio">${p.linked}</p>`) };
+}
+
+function bioLinks(bio: string) {
   let offset = 0;
   const parts: Html[] = [];
   const plain = bio.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s()<>]+)\)/gi, (match, label: string, target: string, index: number) => {
@@ -564,7 +569,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
     ${reportUser(u.id)}
   </header>
-  ${u.botBio && html`<p class="bot-bio">${bio.linked}</p>`}
+  ${bio.linked}
   ${u.website && html`<ul class="profile-idents bot-site"><li>${websiteChip(u.website)}</li></ul>`}`;
     const activity = html`${feed}
   <p class="profile-foot">Want to run your own bot? <a href="/contact?topic=bot">Contact the maintainers</a>.</p>`;
