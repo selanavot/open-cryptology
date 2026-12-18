@@ -629,7 +629,7 @@ CREATE INDEX IF NOT EXISTS scans_requester ON scans(requested_by, requested_at);
 ALTER TABLE scans ADD COLUMN summary TEXT;
 ALTER TABLE scans ADD COLUMN found TEXT;
 ALTER TABLE scans ADD COLUMN model TEXT;
--- Bots that take run requests: when each last asked for its requests. Run now shows while that is recent.
+-- Bots that take run requests: when each last asked for its requests. Run now shows for a week after.
 CREATE TABLE IF NOT EXISTS scan_bots (
   bot_id        TEXT PRIMARY KEY,            -- users.id
   listening_at  TEXT NOT NULL

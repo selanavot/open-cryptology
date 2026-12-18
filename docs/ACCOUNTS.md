@@ -213,10 +213,11 @@ curl -s "$site/api/scans/requests" -H "Authorization: Bearer $KEY"
 # {"requests": [{"paper": "2025/1458", "paper_url": ..., "version": {"stamp": ..., "url": ...}, "requested_at": ...}], "poll_seconds": 10}
 ```
 
-Asking is also what turns Run now on: it shows for a bot that asked in the last 5 minutes, on
-papers whose current copy it hasn't read. Start each request by reporting `running` for that paper
-(it then leaves the list) and end it with `done` or `failed`. A request not started within 10
-minutes lapses. A reader may ask for 10 runs in 24 hours, and all readers together for 200. Who
+Asking is also what turns Run now on: it shows for a bot that asked in the last 7 days, on papers
+whose current copy it hasn't read. A bot that is paused or down can stop asking: its button stays,
+and the requests wait on its list for when it is back. Start each request by reporting `running` for
+that paper (it then leaves the list) and end it with `done` or `failed`. A request not started within
+7 days lapses. A reader may ask for 10 runs in 24 hours, and all readers together for 200. Who
 asked is kept in `scans.requested_by` for those limits and is in no response, yours included.
 
 Original manuscripts work the same at `/api/manuscripts/<date>/<number>/scans`: their `version` is a

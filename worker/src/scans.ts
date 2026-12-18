@@ -20,8 +20,9 @@
 // from other papers yet"): together they say what the bot does.
 //
 // Run now (POST /<id>/scans, bot=<id>): a signed-in person asks a bot for a run on the copy we
-// serve. It shows while the bot is listening (it asked for its requests in the last few minutes)
-// and hasn't read that copy. RUNS_DAILY a day per account, and runsDailyFor(bot) a day for each bot from
+// serve. It shows for a bot that takes requests (it asked for them in the last week) and hasn't read
+// that copy. A bot that is paused or down keeps its row and its button: the request waits on its list
+// ("Waiting for the bot") until it is back. RUNS_DAILY a day per account, and runsDailyFor(bot) a day for each bot from
 // everyone together; maintainers have neither. Who asked is kept (scans.requested_by)
 // for that limit and for maintainers; no page or API shows it, not even to the bot.
 //   GET  /<id>/scans              the box alone, for app.js to refresh during a run
@@ -53,8 +54,9 @@ export const runsDailyFor = (botId: string): number => RUNS_DAILY_BOT[botId] ?? 
 /** Bots that review the paper they read rather than link it to others: nothing is expected to come to them from
  *  other papers, so their rows don't say "Received no comments from other papers yet". */
 export const REVIEWERS = new Set(["bot-ai-reviewer"]);
-const LISTENING_MS = 5 * 60_000; // a bot takes requests while it asked for them this recently
-const PICKUP_MS = 10 * 60_000; // a request the bot hasn't started by then lapses: Run now comes back
+/** How long a bot may be away (paused, down) before we take it as gone: until then it keeps its row and Run now on
+ *  every page, and a request waits for it. After that its button goes, and a request it never started lapses. */
+const AWAY_MS = 7 * 86400_000;
 const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts as failed
 const POLL_SECONDS = 10; // what we tell a bot: how often to ask for its requests
 const PROGRESS_MAX = 120;
@@ -127,7 +129,7 @@ const APPROVED = "u.bot_bio IS NOT NULL AND u.bot_approved_at IS NOT NULL AND u.
 /** What a row means now: a request the bot never started is as if nobody asked (null), and a run
  *  that went quiet has failed. */
 function live(r: Row, now: number): State | null {
-  if (r.state === "requested") return now - Date.parse(r.requested_at ?? r.updated_at) > PICKUP_MS ? null : "requested";
+  if (r.state === "requested") return now - Date.parse(r.requested_at ?? r.updated_at) > AWAY_MS ? null : "requested";
   if (r.state === "running") return now - Date.parse(r.updated_at) > QUIET_MS ? "failed" : "running";
   return r.state;
 }
@@ -170,7 +172,7 @@ const rank = (sev: string | null): number => {
   return i < 0 ? SEVERITY.length : i;
 };
 
-/** The box for a paper: every approved bot that scanned it, posted on it, or is listening.
+/** The box for a paper: every approved bot that scanned it, posted on it, or takes requests.
  *  `runnable` is false where a run makes no sense (a withdrawn paper). */
 export async function loadScans(env: Env, t: Thread, runnable = true): Promise<Scans> {
   const now = Date.now();
@@ -192,7 +194,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
               EXISTS (SELECT 1 FROM scans s WHERE s.bot_id = u.id AND s.state <> 'requested') AS reports FROM users u
         WHERE ${APPROVED} AND (u.id IN (SELECT value FROM json_each(?1)) OR u.id IN (SELECT bot_id FROM scans WHERE target = ?2)
               OR u.id IN (SELECT bot_id FROM scan_bots WHERE listening_at > ?3))`,
-    ).bind(JSON.stringify([...posted.keys()]), t.target, new Date(now - LISTENING_MS).toISOString()),
+    ).bind(JSON.stringify([...posted.keys()]), t.target, new Date(now - AWAY_MS).toISOString()),
   ]);
   const rows = scanned.results as Row[];
   const bots = approved.results as { id: string; listening_at: string | null; reports: number }[];
@@ -218,8 +220,8 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
     const read = version ? (version === cur ? "current" : "older") : byPost ? "older" : "none";
     const byScan = done && done.version === version ? done : undefined;
     const run = st === "requested" || st === "running" ? st : null;
-    const listening = !!b.listening_at && now - Date.parse(b.listening_at) < LISTENING_MS;
-    const canRun = runnable && listening && !!cur && read !== "current" && !run;
+    const takes = !!b.listening_at && now - Date.parse(b.listening_at) < AWAY_MS;
+    const canRun = runnable && takes && !!cur && read !== "current" && !run;
     if (read === "none" && !run && !canRun && st !== "failed" && !p) continue;
     const row: BotScan = {
       bot,
@@ -316,11 +318,13 @@ const NOTES: Record<string, string> = {
 const badge = (label: string, inner: Html): Html =>
   html`<svg class="scan-badge" viewBox="0 0 16 16" role="img" aria-label="${label}"><title>${label}</title>${inner}</svg>`;
 const DISC = html`<circle cx="8" cy="8" r="8" fill="currentColor"/>`;
-const BADGE: Record<BotScan["read"] | "running", Html> = {
+const DOTS = html`${DISC}<g fill="#212529"><circle cx="4.4" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="11.6" cy="8" r="1.25"/></g>`;
+const BADGE: Record<BotScan["read"] | "running" | "requested", Html> = {
   current: badge("Scanned this version", html`${DISC}<path d="M4.4 8.3l2.4 2.4 4.8-5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`),
   older: badge("Scanned an older version", html`${DISC}<path d="M8 4v4.2l2.7 1.7" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`),
   none: badge("Not scanned yet", html`<circle cx="8" cy="8" r="7.3" fill="#eaf5ec" stroke="currentColor" stroke-width="1.4"/><path d="M6.2 4.9v6.2l5-3.1z" fill="currentColor"/>`),
-  running: badge("Scanning now", html`${DISC}<g fill="#212529"><circle cx="4.4" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="11.6" cy="8" r="1.25"/></g>`),
+  running: badge("Scanning now", DOTS),
+  requested: badge("Waiting for the bot", DOTS),
 };
 
 /** A model's name as people say it: "gemini-4-carbon" is "Gemini 4 Carbon"; any other is shown as the bot sent it. */
@@ -398,7 +402,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     // What the run says about the paper, under the row, each severity word a link to what it means.
     const summary = !review && c.summary && html`<span class="scan-summary">${severityLinks(c.summary)}</span>`;
     return html`<li class="scan${review ? " scan-review" : ""}" data-state="${mark}">
-        <span class="scan-pic"><a href="/u/${c.bot.id}" tabindex="-1" aria-hidden="true">${avatar(c.bot)}</a>${(mark !== "none" || c.canRun) && BADGE[mark]}</span>
+        <span class="scan-pic"><a href="/u/${c.bot.id}" tabindex="-1" aria-hidden="true">${avatar(c.bot)}</a>${(mark !== "none" || c.canRun) && BADGE[c.run ?? c.read]}</span>
         <a class="scan-bot" href="/u/${c.bot.id}">${c.bot.displayName}</a>
         <span class="scan-line">${c.read === "none"
           ? step || "Not scanned yet"
@@ -663,7 +667,7 @@ async function report(req: Request, env: Env, origin: string, id: string): Promi
 }
 
 /** GET /api/scans/requests: the runs people asked this bot for and it hasn't started, oldest first.
- *  Asking is also how a bot says it takes requests: Run now shows while it keeps asking. */
+ *  Asking is also how a bot says it takes requests: Run now shows until it has been away for AWAY_MS. */
 async function requests(req: Request, env: Env, origin: string): Promise<Response> {
   const bot = await botActor(env, req, origin);
   if (bot instanceof Response) return bot;
@@ -675,7 +679,7 @@ async function requests(req: Request, env: Env, origin: string): Promise<Respons
     ).bind(bot.id, new Date(now).toISOString(), new Date(now - 60_000).toISOString()),
     env.DB.prepare("SELECT target, version, requested_at FROM scans WHERE bot_id = ?1 AND state = 'requested' AND requested_at > ?2 ORDER BY requested_at LIMIT 50").bind(
       bot.id,
-      new Date(now - PICKUP_MS).toISOString(),
+      new Date(now - AWAY_MS).toISOString(),
     ),
   ]);
   const rows = r.results as { target: string; version: string; requested_at: string }[];
@@ -727,7 +731,7 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
        requested_at = excluded.requested_at, updated_at = excluded.updated_at, started_at = NULL, finished_at = NULL
       WHERE scans.state = 'failed' OR (scans.state = 'requested' AND scans.requested_at < ?9) OR (scans.state = 'running' AND scans.updated_at < ?10)`,
   )
-    .bind(botId, id, t.versions.current, a.user.id, iso(now), since, RUNS_DAILY, runsDailyFor(botId), iso(now - PICKUP_MS), iso(now - QUIET_MS), free, maintainers)
+    .bind(botId, id, t.versions.current, a.user.id, iso(now), since, RUNS_DAILY, runsDailyFor(botId), iso(now - AWAY_MS), iso(now - QUIET_MS), free, maintainers)
     .run();
   if (r.meta.changes || free) return back("asked");
   const n = await env.DB.prepare(
