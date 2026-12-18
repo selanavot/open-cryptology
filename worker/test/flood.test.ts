@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testWorker, ORIGIN, type TestWorker } from "./harness";
-import { admit, Budget, BudgetDenied, credentialOf, forgetKnownCredentials, gateEnv, isBudgetDenied, QUIET_MS, regionOf, resetLeases, takeTokens } from "../src/budget";
+import { admit, Budget, BudgetDenied, credentialOf, forgetKnownCredentials, gateEnv, isBudgetDenied, QUIET_MS, regionOf, resetLeases, takeTokens, WAIT_MS } from "../src/budget";
 import { decodePage, encodePage, kvStore, MISSING_COUNTS, refreshFromEvents, sweep } from "../src/prebuilt";
 import { L1_MS, resetRebuilds, resetShedding } from "../src/burst";
 import { ASSET_VER } from "../src/layout";
@@ -209,6 +209,22 @@ test("an isolate asks once for a lease, and after a no stays quiet for a while",
   f.deny = false;
   clock += 2000;
   assert.equal(await admit(env, null, "anon", now), true);
+});
+
+test("a request that ends while asking doesn't leave the next ones stuck", async () => {
+  resetLeases();
+  const f = fakeBudget();
+  const get = f.ns.get.bind(f.ns);
+  let first = true;
+  // The first ask is never answered, as when its visitor has left and Workers dropped the request.
+  (f.ns as unknown as { get: unknown }).get = (id: never) => (first ? ((first = false), { fetch: () => new Promise(() => {}) }) : get(id));
+  const env = { BUDGET: f.ns } as never;
+  void admit(env, null, "anon");
+  const t0 = performance.now();
+  const r = await Promise.all(Array.from({ length: 5 }, () => admit(env, null, "anon")));
+  assert.ok(r.every(Boolean));
+  assert.ok(performance.now() - t0 < WAIT_MS * 2, "they wait a moment, then one of them asks");
+  assert.ok(f.asks <= 2, `asks ${f.asks}`);
 });
 
 test("the Durable Object unreachable: a small allowance per isolate", async () => {
