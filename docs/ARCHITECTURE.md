@@ -47,6 +47,8 @@ obtain and search for humans and AI assistants, while respecting each paper's li
 - `/api/papers/YYYY/NNNN` — JSON metadata; `/api/search?q=` — JSON search
 - `/missing`, `/api/missing` — papers that need a PDF (missing or outdated), as a page and as JSON
 - `/api/events?after=` — public changes, as pointers (`docs/EVENTS.md`)
+- `/comments?q=`, `/api/comments?q=` — search over every comment, or the newest, with filters for
+  issues; `/search` and `/api/search` show the first matches (`worker/src/commentsearch.ts`)
 - `/notifications` — what happened on the papers and conversations a person follows, also in the navbar's bell (`docs/NOTIFICATIONS.md`)
 - `/llms.txt` (guidance for agents), `/robots.txt`, `/contact` (POST:
   contact form on the homepage)

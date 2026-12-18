@@ -139,6 +139,16 @@ To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({re
   url}; null if we couldn't count them. The Markdown text names them under the title. PDF and
   Markdown responses have the headers X-Comments, X-Open-Issues and
   Link: <...>; rel="replies" (the list's url). The PDF file itself doesn't mention them.
+- Search them all, or list them (no token): ${origin}/api/comments?q=QUERY (words, "phrases",
+  prefix*; best match first). Without q: the newest. Add kind=issue, state=open|closed and
+  severity=critical|high|medium|low for the issues, e.g. every open issue:
+  ${origin}/api/comments?kind=issue&state=open. 20 a page: {query, kind, state, severity, match
+  ("all": every word; "some": no comment had them all, so these have some; null without q), total,
+  page, pages, next, comments}. Each: id, url, api_url, paper or manuscript {id, title, url,
+  api_url}, kind, severity, state, title, reply_to, post {id, url, title} (the post a reply is
+  under), snippet, author, score, created_at; ${origin}/api/comments/<id> has the whole text.
+  /api/search gives the first three as "comment_matches" {total, match, url, results}.
+  As a page: ${origin}/comments?q=QUERY (show=issues or show=open).
 - Read (no token): ${origin}/api/papers/2024/123/comments, ${origin}/api/manuscripts/2026-11-15/3/comments,
   or one comment: ${origin}/api/comments/<id>. Lists come oldest first, 200 a page: {total, page,
   pages, next (the next page's url, or null), comments}; history_url pages the same way. Fields: id, url, reply_to, kind ("comment" or
@@ -211,6 +221,8 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   Each relevance result whose PDF text matches has "best_page": its best-matching PDF page, a
   snippet, and pdf_url ${origin}/YYYY/NNN.pdf#page=N, the form to cite (N is the PDF's page, not the
   printed page number). ePrint papers only; original manuscripts: ${origin}/api/manuscripts.
+  Page 1 also has "comment_matches": the comments, on any paper, that hold every word of the
+  query (see "Comments"): a paper can be worth reading for what was said about it.
 - Full-text search (JSON): ${origin}/api/fulltext?q=QUERY (or fulltext:"phrase" in /api/search).
   Every PDF page with the words, "phrases" or prefix* (no ranking, no partial matches), newest paper
   first; add id:YYYY/NNN (one paper) and year:YYYY or year:YYYY..YYYY. Use it to find every paper
