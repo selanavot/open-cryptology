@@ -9,6 +9,26 @@ import { OWN_SQL } from "./follows";
 
 export type NotificationKind = "post" | "reply" | "reply_you" | "mention" | "state" | "version" | "withdrawn" | "scan" | "author";
 
+/** What a person can turn off (Settings → Notifications, users.email_skip). Off, it makes no
+ *  notification at all: the bell and the emails show the same. Each notification is one of the first
+ *  three; "bots" is whatever a bot did, of any of them. */
+export type NotifyType = "you" | "papers" | "following" | "bots";
+export const TYPES: [NotifyType, string][] = [
+  ["you", "Replies and mentions"],
+  ["papers", "Your papers"],
+  ["following", "Papers and conversations you follow"],
+  ["bots", "Include comments from bots"],
+];
+export const skipped = (s: string | null | undefined): Set<NotifyType> => new Set((s ?? "").split(" ").filter((t): t is NotifyType => TYPES.some(([k]) => k === t)));
+/** Whether a person who turned `skip` off hears of this: said to them (`yours`: their own Issue, for
+ *  a state), on a paper of theirs (`own`), or on something they follow. How their scan or their
+ *  authorship request ended they always do: they asked. */
+export function wants(skip: Set<NotifyType>, n: { kind: string; own: boolean; yours: boolean; bot: boolean }): boolean {
+  if (n.kind === "scan" || n.kind === "author") return true;
+  const type: NotifyType = n.kind === "reply_you" || n.kind === "mention" || (n.kind === "state" && n.yours) ? "you" : n.own ? "papers" : "following";
+  return !skip.has(type) && !(n.bot && skip.has("bots"));
+}
+
 interface Note {
   user: string;
   key: string;
@@ -20,6 +40,9 @@ interface Note {
   actor?: string | null;
   data?: Record<string, unknown>;
   at: string;
+  /** For wants(): on a paper of the person's; done by a bot. */
+  own?: boolean;
+  bot?: boolean;
 }
 
 const PAGE = 100; // events read at a time
@@ -172,13 +195,15 @@ async function fromEvents(env: Env, cursor: number): Promise<number> {
       const base = { key: `c:${c.id}`, grp: threadGroup(c.root), target, post: c.root, comment: c.id, actor: c.owner, at: e.at };
       for (const user of new Set([...f.people(target), ...mentioned, ...(c.parent_owner ? [c.parent_owner] : [])])) {
         const here = f.choice(user, target, c.root);
-        const follows = here ?? f.choice(user, target, 0) ?? f.isAuthor(user, target);
+        const own = f.isAuthor(user, target);
+        const follows = here ?? f.choice(user, target, 0) ?? own;
         const answered = user === c.parent_owner && here !== false;
-        if (mentioned.has(user)) notes.push({ ...base, user, kind: "mention" });
+        const note = { ...base, user, own, bot: !!c.bot };
+        if (mentioned.has(user)) notes.push({ ...note, kind: "mention" });
         else if (!follows && !answered) continue;
-        else if (state) notes.push({ ...base, user, kind: "state", data: { state: d.state, yours: user === c.root_owner } });
-        else if (c.reply_to === null) notes.push({ ...base, user, kind: "post", ...(c.bot ? { grp: postGroup(target, c.owner, e.at) } : {}) });
-        else notes.push({ ...base, user, kind: answered ? "reply_you" : "reply" });
+        else if (state) notes.push({ ...note, kind: "state", data: { state: d.state, yours: user === c.root_owner } });
+        else if (c.reply_to === null) notes.push({ ...note, kind: "post", ...(c.bot ? { grp: postGroup(target, c.owner, e.at) } : {}) });
+        else notes.push({ ...note, kind: answered ? "reply_you" : "reply" });
       }
     } else if (e.type === "paper.version" || e.type === "manuscript.version" || e.type === "paper.withdrawn" || e.type === "manuscript.withdrawn") {
       // News to readers, not to the authors, whose doing it is.
@@ -199,18 +224,19 @@ async function fromEvents(env: Env, cursor: number): Promise<number> {
   return to;
 }
 
-/** The notes that go to a person with a live account (after merges), none about their own doing. */
+/** The notes that go to a person with a live account (after merges), none about their own doing or
+ *  of a kind they turned off. */
 async function toPeople(env: Env, notes: Note[]): Promise<Note[]> {
   const r = await env.DB.prepare(
-    `SELECT u.id AS asked, e.id FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
+    `SELECT u.id AS asked, e.id, e.email_skip FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
       WHERE e.deleted_at IS NULL AND e.bot_bio IS NULL AND u.id IN (SELECT value FROM json_each(?1))`,
   )
     .bind(JSON.stringify([...new Set(notes.map((n) => n.user))]))
-    .all<{ asked: string; id: string }>();
-  const live = new Map(r.results.map((x) => [x.asked, x.id]));
+    .all<{ asked: string; id: string; email_skip: string | null }>();
+  const live = new Map(r.results.map((x) => [x.asked, { id: x.id, skip: skipped(x.email_skip) }]));
   return notes.flatMap((n) => {
-    const user = live.get(n.user);
-    return user && user !== n.actor ? [{ ...n, user }] : [];
+    const to = live.get(n.user);
+    return to && to.id !== n.actor && wants(to.skip, { kind: n.kind, own: !!n.own, yours: !!n.data?.yours, bot: !!n.bot }) ? [{ ...n, user: to.id }] : [];
   });
 }
 
@@ -245,7 +271,8 @@ async function fromAuthorLog(env: Env, cursor: number): Promise<number> {
            SELECT ?1, 'c:' || c.id, CASE WHEN o.bot_bio IS NULL THEN 't:' || c.id ELSE 'p:' || c.target || ':' || o.id || ':' || substr(c.created_at, 1, 10) END, 'post', c.target, c.id, c.id, o.id, NULL, c.created_at, c.created_at
              FROM comments c JOIN users u ON u.id = c.user_id JOIN users o ON o.id = COALESCE(u.merged_into, u.id)
             WHERE c.target = ?2 AND c.reply_to IS NULL AND c.state = 'visible' AND o.id != ?1 AND c.target IN (${OWN_SQL(1)})
-              AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.user_id = ?1 AND f.target = c.target AND f.state = 0 AND f.post IN (0, c.id))`,
+              AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.user_id = ?1 AND f.target = c.target AND f.state = 0 AND f.post IN (0, c.id))
+              AND NOT EXISTS (SELECT 1 FROM users s WHERE s.id = ?1 AND (' ' || s.email_skip || ' ' LIKE '% papers %' OR (o.bot_bio IS NOT NULL AND ' ' || s.email_skip || ' ' LIKE '% bots %')))`,
         ).bind(l.user, l.target),
       );
   }
@@ -263,6 +290,6 @@ export const scanEnded = (env: Env, botId: string, target: string, version: stri
             json_object('state', s.state), s.updated_at
        FROM scans s JOIN users u ON u.id = s.requested_by AND u.deleted_at IS NULL
       WHERE s.bot_id = ?1 AND s.target = ?2 AND s.version = ?3 AND s.state IN ('done', 'failed')
-     ON CONFLICT (user_id, key) DO UPDATE SET data = excluded.data, at = excluded.at, read_at = NULL
+     ON CONFLICT (user_id, key) DO UPDATE SET data = excluded.data, at = excluded.at, read_at = NULL, emailed_at = NULL
       WHERE json_extract(notifications.data, '$.state') = 'failed' AND json_extract(excluded.data, '$.state') = 'done'`,
   ).bind(botId, target, version);

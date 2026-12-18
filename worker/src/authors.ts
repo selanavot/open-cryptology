@@ -7,8 +7,8 @@
 //                              you?" (a linked author's goes to their profile)
 //   /<paper>/authors/claim     signed in: "I'm an author" (signed out: log in first). Claim it with
 //                              ORCID, or ask the maintainers; remove yourself; say which author
-//   /authors/find              signed in: link more papers: suggestions by name (ORCID), re-check the
-//                              ORCID record, or claim a paper by its id
+//   /account/papers            signed in (Settings, account.ts): their papers: remove one, add the ones
+//                              that list their name (ORCID), re-check the ORCID record, find any other
 //   /review/authors            maintainers: open requests with their evidence, recent events, any paper
 //   /review/authors/act (POST) approve, decline, remove, resync (re-read ORCID records)
 //
@@ -22,7 +22,7 @@
 //                     sign-in, and when the person or a maintainer re-reads the record.
 //   manuscript-orcid  the manuscript's uploader gave that ORCID iD for an author, and the iD's
 //                     record goes by that author's name.
-//   orcid-name        the person added it themselves (the claim page, /authors/find): their ORCID
+//   orcid-name        the person added it themselves (the claim page, /account/papers): their ORCID
 //                     record's name matches an author in the paper's metadata.
 //   maintainer        a maintainer approved the person's request (no ORCID, or its name doesn't match).
 // Anyone can make an ORCID record with any name, so the ORCID ones are checked afterwards: the
@@ -307,54 +307,26 @@ export async function authorIds(env: Env, target: string): Promise<Set<string>> 
   return new Set((await authorLinks(env, target)).map((l) => l.userId));
 }
 
-export interface PaperOf {
+/** A paper of an account's; `position` is which of its authors they are, if known. */
+interface PaperOf {
   target: string;
   title: string;
   authors: string[];
   position: number | null;
-  via: Via;
-  createdAt: string;
+  withdrawn: boolean;
 }
 
-/** The papers an account (and accounts merged into it) is an author of, newest paper first. */
-export async function papersOf(env: Env, userId: string): Promise<PaperOf[]> {
-  const r = await env.DB.prepare(
-    `SELECT a.target, a.position, a.via, a.created_at,
-            COALESCE(p.title, (SELECT v.title FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS title,
-            COALESCE(p.authors, (SELECT v.authors FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS authors
-       FROM paper_authors a LEFT JOIN papers p ON p.id = a.target
-      WHERE a.user_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1) AND a.removed_at IS NULL
-        AND (p.id IS NOT NULL OR a.target IN (SELECT id FROM manuscripts WHERE removed_at IS NULL))
-      LIMIT 500`,
-  )
-    .bind(userId)
-    .all<{ target: string; position: number | null; via: Via; created_at: string; title: string; authors: string | null }>();
-  // Newest paper first: by year, then ePrint number (a year's manuscripts by date, before its papers).
-  const key = (t: string) => {
-    const m = EPRINT.exec(t);
-    return m ? [Number(m[1]), 0, Number(m[2])] : [Number(t.slice(0, 4)), 1, Number(t.slice(5, 10).replace("-", "")) * 10000 + Number(t.split("/")[1])];
-  };
-  const order = (a: string, b: string) => {
-    const [x, y] = [key(a), key(b)];
-    return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
-  };
-  const seen = new Set<string>();
-  return r.results
-    .filter((x) => !seen.has(x.target) && seen.add(x.target))
-    .sort((a, b) => order(a.target, b.target))
-    .map((x) => ({ target: x.target, title: x.title, authors: parseAuthors(x.authors), position: x.position, via: x.via, createdAt: x.created_at }));
-}
-
-/** One page of papersOf's list, in the same order, and how many there are in all. */
-export async function papersOfPage(env: Env, userId: string, offset: number, limit: number): Promise<{ total: number; papers: (Pick<PaperOf, "target" | "title" | "authors"> & { withdrawn: boolean })[] }> {
+/** One page of the papers an account (and accounts merged into it) is an author of, and how many
+ *  there are in all. */
+export async function papersOfPage(env: Env, userId: string, offset: number, limit: number): Promise<{ total: number; papers: PaperOf[] }> {
   const from = `FROM paper_authors a LEFT JOIN papers p ON p.id = a.target
       WHERE a.user_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1) AND a.removed_at IS NULL
         AND (p.id IS NOT NULL OR a.target IN (SELECT id FROM manuscripts WHERE removed_at IS NULL))`;
   const [n, r] = await env.DB.batch([
     env.DB.prepare(`SELECT COUNT(DISTINCT a.target) AS n ${from}`).bind(userId),
-    // Newest first, as papersOf: year, then ePrint number; a year's manuscripts before its papers, by date.
+    // Newest first: year, then ePrint number; a year's manuscripts before its papers, by date.
     env.DB.prepare(
-      `SELECT a.target,
+      `SELECT a.target, MAX(a.position) AS position,
               COALESCE(p.title, (SELECT v.title FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS title,
               COALESCE(p.authors, (SELECT v.authors FROM manuscript_versions v WHERE v.manuscript_id = a.target ORDER BY v.v DESC LIMIT 1)) AS authors,
               COALESCE(p.withdrawn <> 0, (SELECT withdrawn_at IS NOT NULL FROM manuscripts WHERE id = a.target)) AS withdrawn
@@ -366,8 +338,8 @@ export async function papersOfPage(env: Env, userId: string, offset: number, lim
         LIMIT ?2 OFFSET ?3`,
     ).bind(userId, limit, offset),
   ]);
-  const rows = r.results as { target: string; title: string; authors: string | null; withdrawn: number }[];
-  return { total: (n.results[0] as { n: number }).n, papers: rows.map((x) => ({ target: x.target, title: x.title, authors: parseAuthors(x.authors), withdrawn: !!x.withdrawn })) };
+  const rows = r.results as { target: string; position: number | null; title: string; authors: string | null; withdrawn: number }[];
+  return { total: (n.results[0] as { n: number }).n, papers: rows.map((x) => ({ target: x.target, title: x.title, authors: parseAuthors(x.authors), position: x.position, withdrawn: !!x.withdrawn })) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -712,13 +684,13 @@ async function openRequest(env: Env, target: string, userId: string): Promise<Re
   return env.DB.prepare("SELECT * FROM author_requests WHERE target = ?1 AND user_id = ?2 AND decided_at IS NULL").bind(target, userId).first<RequestRow>();
 }
 
-/** An account's open requests, with the papers' titles (its /account page). */
-export async function pendingRequestsOf(env: Env, userId: string): Promise<{ target: string; title: string }[]> {
+/** An account's open requests, with the papers' titles (its settings). */
+async function pendingRequestsOf(env: Env, userId: string): Promise<PaperLite[]> {
   const r = await env.DB.prepare("SELECT target FROM author_requests WHERE user_id = ?1 AND kind = 'paper' AND decided_at IS NULL ORDER BY created_at DESC LIMIT 100").bind(userId).all<{ target: string }>();
-  const out: { target: string; title: string }[] = [];
+  const out: PaperLite[] = [];
   for (const { target } of r.results) {
     const t = await loadTarget(env, target);
-    if (t) out.push({ target, title: t.title });
+    if (t) out.push({ id: t.id, title: t.title, authors: t.authors });
   }
   return out;
 }
@@ -828,7 +800,7 @@ export async function emailUnvouchedLinks(env: Env, origin: string): Promise<num
 // pages
 
 const PATH_RE = /^\/(\d{4}\/\d{1,6}|\d{4}-\d{2}-\d{2}\/\d{1,4})\/authors(\/claim|\/\d{1,3})?\/?$/;
-export const isAuthorsPath = (path: string): boolean => PATH_RE.test(path) || path === "/review/authors" || path === "/review/authors/act" || path === VERIFY || path === FIND;
+export const isAuthorsPath = (path: string): boolean => PATH_RE.test(path) || path === "/review/authors" || path === "/review/authors/act" || OLD.includes(path);
 export const claimHref = (target: string, position: number | null = null) => `/${target}/authors/claim${position === null ? "" : `?as=${position}`}`;
 
 const VIA_TEXT: Record<Via, string> = {
@@ -888,7 +860,8 @@ const CLOCK = raw(
   `<svg class="provider-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><g fill="none" stroke="#6b6656" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.2"/><path d="M10 6v4.2l2.7 1.6"/></g></svg>`,
 );
 
-const VERIFY = "/authors/verify"; // gone; its links go to FIND
+/** Gone; their links go to PAPERS. */
+const OLD = ["/authors/verify", "/authors/find"];
 
 const orcidOf = (u: User) => u.identities.find((i) => i.provider === "orcid");
 
@@ -933,7 +906,7 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
       ? html`<span class="acct-main"><span class="acct-label">${orcid.name}</span><span class="acct-sub"><a href="https://orcid.org/${orcid.providerUserId}" rel="noopener">${orcid.providerUserId}</a></span></span>
     ${button("add", "Claim")}`
       : html`<span class="acct-main"><span class="acct-label">ORCID</span><span class="acct-sub">If your name there matches, the paper links to you right away.</span></span>
-    ${providerButton(env, "orcid", claimHref(t.id, as), true, "btn btn-sm btn-outline-dark", "Connect") ?? html`<a class="btn btn-sm btn-outline-dark" href="/account">Connect</a>`}`}</li>`;
+    ${providerButton(env, "orcid", claimHref(t.id, as), true, "btn btn-sm btn-outline-dark", "Connect") ?? html`<a class="btn btn-sm btn-outline-dark" href="/account/login">Connect</a>`}`}</li>`;
 
   const pendingRow =
     !mine &&
@@ -1041,15 +1014,17 @@ async function checkRecord(env: Env, userId: string, orcid: string): Promise<str
   return "checked";
 }
 
-// --- link more papers (/authors/find)
+// --- a person's papers (Settings → Your papers, in account.ts): remove them, add more
 
-export const FIND = "/authors/find";
+export const PAPERS = "/account/papers";
 const MORE_ICON = raw(
   `<svg class="cm-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="4.5" cy="10" r="1.6" fill="currentColor"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/><circle cx="15.5" cy="10" r="1.6" fill="currentColor"/></svg>`,
 );
 const MAX_SUGGESTIONS = 50;
+const SUGGESTIONS_SHOWN = 10; // the rest unfold
+const PAPERS_PAGE = 20;
 
-const FIND_NOTICES: Record<string, Notice> = {
+export const PAPERS_NOTICES: Record<string, Notice> = {
   added: { ok: "Added." },
   removed: { ok: "Removed." },
   "added-all": { ok: "Added." },
@@ -1123,86 +1098,76 @@ async function findPapers(env: Env, q: string): Promise<PaperLite[]> {
   return r.results.map((x) => ({ id: x.id, title: x.title, authors: parseAuthors(x.authors) }));
 }
 
-async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<Response> {
-  const u = a.user;
+/** Their papers, each with its menu to remove it; then the ones that list their name; then a search
+ *  for any other. */
+export async function papersSection(env: Env, u: User, url: URL): Promise<Html> {
   const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
+  const at = Math.max(1, Math.min(1000, Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
   const orcid = orcidOf(u)?.providerUserId;
-  const names = orcid ? await readOrcidNames(env, orcid) : null;
-  const sugg = names ? await suggestions(env, u.id, names) : [];
-  const found = q ? await findPapers(env, q) : [];
-  const mine = await claimedBy(env, u.id);
-  const own = await papersOf(env, u.id);
-  // Manuscripts they uploaded: always theirs, so no "Remove".
-  const uploads = new Set(
-    (await env.DB.prepare("SELECT id FROM manuscripts WHERE uploader_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1)").bind(u.id).all<{ id: string }>()).results.map((x) => x.id),
-  );
+  const [names, own, asked, mine, uploaded, found] = await Promise.all([
+    orcid ? readOrcidNames(env, orcid) : null,
+    papersOfPage(env, u.id, (at - 1) * PAPERS_PAGE, PAPERS_PAGE),
+    pendingRequestsOf(env, u.id),
+    claimedBy(env, u.id),
+    env.DB.prepare("SELECT id FROM manuscripts WHERE uploader_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1)").bind(u.id).all<{ id: string }>(),
+    q ? findPapers(env, q) : [],
+  ]);
+  const suggested = names ? await suggestions(env, u.id, names) : [];
+  const uploads = new Set(uploaded.results.map((x) => x.id)); // always theirs, so no "Remove"
+  const form = (action: string, paper: string, button: Html) =>
+    html`<form method="post" action="${PAPERS}"><input type="hidden" name="action" value="${action}"><input type="hidden" name="paper" value="${paper}">${q && html`<input type="hidden" name="q" value="${q}">`}${button}</form>`;
 
-  const row = (p: PaperLite) => {
-    const at = names ? matchingPositions(p.authors, names) : [];
-    const action = uploads.has(p.id)
-      ? ""
-      : mine.linked.has(p.id)
-      ? html`<details class="cm-menu find-menu"><summary class="cm-act" aria-label="More options">${MORE_ICON}</summary><div class="cm-menu-list">
-      <form method="post" action="${FIND}"><input type="hidden" name="action" value="remove"><input type="hidden" name="paper" value="${p.id}">${q && html`<input type="hidden" name="q" value="${q}">`}<button class="cm-menu-item" type="submit">Remove from my profile</button></form>
-    </div></details>`
+  const row = (p: PaperLite, position?: number | null) => {
+    const hits = names ? matchingPositions(p.authors, names) : [];
+    const you = typeof position === "number" ? [position] : hits;
+    const action = mine.linked.has(p.id)
+      ? html`${position === null && html`<a class="btn btn-sm btn-outline-dark" href="${claimHref(p.id)}">Which author?</a>`}${!uploads.has(p.id) &&
+          html`<details class="cm-menu find-menu"><summary class="cm-act" aria-label="More options">${MORE_ICON}</summary><div class="cm-menu-list">
+      ${form("remove", p.id, html`<button class="cm-menu-item" type="submit">Remove from my papers</button>`)}
+    </div></details>`}`
       : mine.pending.has(p.id)
-        ? html`<span class="find-state">Requested</span>`
-        : at.length && EPRINT.test(p.id)
-          ? html`<form method="post" action="${FIND}"><input type="hidden" name="action" value="add"><input type="hidden" name="paper" value="${p.id}">${q && html`<input type="hidden" name="q" value="${q}">`}<button class="btn btn-sm btn-outline-dark">Add</button></form>`
+        ? html`<a class="find-state" href="${claimHref(p.id)}">Requested</a>`
+        : hits.length && EPRINT.test(p.id)
+          ? form("add", p.id, html`<button class="btn btn-sm btn-outline-dark">Add</button>`)
           : html`<a class="btn btn-sm btn-outline-dark" href="${claimHref(p.id)}">Claim</a>`;
     return html`<div class="acct-row find-row"><span class="acct-main">
     <a class="acct-label tex" href="/${p.id}">${p.title}</a>
-    <span class="acct-sub">${p.id} · ${p.authors.map((n, i) => html`${i ? ", " : ""}${at.includes(i) ? html`<strong>${n}</strong>` : n}`)}</span></span>
+    <span class="acct-sub">${p.id} · ${p.authors.map((n, i) => html`${i ? ", " : ""}${you.includes(i) ? html`<strong>${n}</strong>` : n}`)}</span></span>
     ${action}
   </div>`;
   };
+  const note = (text: string) => html`<div class="acct-row"><span class="acct-sub">${text}</span></div>`;
 
-  const suggested = !orcid
-    ? html`<div class="acct-row acct-row-top"><span class="acct-main"><span class="acct-sub">Sign in with ORCID to see papers that list your name.</span>
-    ${providerButton(env, "orcid", FIND, true, "btn btn-sm btn-outline-dark mt-2", "Connect ORCID") ?? html`<a class="btn btn-sm btn-outline-dark mt-2" href="/account">Connect ORCID</a>`}</span></div>`
-    : !names
-      ? html`<div class="acct-row"><span class="acct-sub">ORCID didn't answer. Try again in a minute.</span></div>`
-      : !sugg.length
-        ? html`<div class="acct-row"><span class="acct-sub">No other papers list ${recordName(names)}.</span></div>`
-        : sugg.map(({ p }) => row(p));
+  const pages = Math.max(1, Math.ceil(own.total / PAPERS_PAGE));
+  const link = (n: number) => `${PAPERS}${n > 1 ? `?page=${n}` : ""}`;
+  const rest = suggested.slice(SUGGESTIONS_SHOWN);
+  const listed = !orcid
+    ? html`<div class="acct-row"><span class="acct-main"><span class="acct-sub">Connect ORCID to see papers that list your name.</span></span>
+    ${providerButton(env, "orcid", PAPERS, true, "btn btn-sm btn-outline-dark", "Connect ORCID") ?? html`<a class="btn btn-sm btn-outline-dark" href="/account/login">Connect ORCID</a>`}</div>`
+    : html`${!names ? note("ORCID didn't answer. Try again in a minute.") : !suggested.length ? note(`No other papers list ${recordName(names)}.`) : suggested.slice(0, SUGGESTIONS_SHOWN).map(({ p }) => row(p))}
+    ${rest.length > 0 && html`<details class="find-rest"><summary class="acct-row">Show ${rest.length} more</summary>${rest.map(({ p }) => row(p))}</details>`}
+    <div class="acct-row"><span class="acct-main"><span class="acct-sub">Papers on your <a href="https://orcid.org/${orcid}" rel="noopener">ORCID record</a> are added too.</span></span>
+    <form method="post" action="${PAPERS}"><input type="hidden" name="action" value="check"><button class="btn btn-sm btn-outline-dark">Check it now</button></form></div>`;
 
-  return page(env, {
-    title: "Your papers",
-    ...NO_STORE,
-    width: "narrow",
-    body: html`<div class="authors-claim find-page">
-  ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
-  ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
-  <h1 class="settings-title">Your papers</h1>
-  <form method="get" action="${FIND}" class="find-search" role="search">
-    <input class="form-control" type="search" name="q" value="${q}" placeholder="Search by title or author, or go to 2024/123" aria-label="Search papers" autocomplete="off">
+  return html`<div class="find-page">
+  <section class="set-group">
+  <div class="acct-card">${at === 1 && asked.map((p) => row(p))}${own.papers.map((p) => row({ id: p.target, title: p.title, authors: p.authors }, p.position))}${!own.papers.length && !asked.length && note("None yet.")}</div>
+  ${pager({ prev: at > 1 ? link(at - 1) : null, next: at < pages ? link(at + 1) : null, at: { page: at, pages }, label: "Your papers pages" })}
+  </section>
+  <section class="set-group">
+  <div class="find-head"><h3 class="acct-h">Suggested papers</h3>${suggested.length > 1 &&
+    html`<form method="post" action="${PAPERS}"><input type="hidden" name="action" value="add-all"><button class="btn btn-sm btn-outline-dark">Add all ${suggested.length}</button></form>`}</div>
+  <div class="acct-card">${listed}</div>
+  </section>
+  <section class="set-group" id="find">
+  <h3 class="acct-h">Find a paper</h3>
+  <form method="get" action="${PAPERS}#find" class="find-search" role="search">
+    <input class="form-control" type="search" name="q" value="${q}" placeholder="Title or author, or 2024/123" aria-label="Find a paper" autocomplete="off">
     <button class="btn btn-outline-dark">Search</button>
   </form>
-  ${q &&
-  html`<section class="acct-section">
-  <h2 class="acct-h">Results</h2>
-  <div class="acct-card">${found.length ? found.map(row) : html`<div class="acct-row"><span class="acct-sub">No papers found.</span></div>`}</div>
-  </section>`}
-  ${own.length > 0 &&
-  html`<section class="acct-section">
-  <h2 class="acct-h">Linked to you</h2>
-  <div class="acct-card">${own.map((p) => row({ id: p.target, title: p.title, authors: p.authors }))}</div>
-  </section>`}
-  <section class="acct-section">
-  <div class="find-head"><h2 class="acct-h">Papers listing your name</h2>${sugg.length > 1 &&
-    html`<form method="post" action="${FIND}"><input type="hidden" name="action" value="add-all"><button class="btn btn-sm btn-outline-dark">Add all ${sugg.length}</button></form>`}</div>
-  <div class="acct-card">${suggested}</div>
+  ${q && html`<div class="acct-card mt-3">${found.length ? found.map((p) => row(p)) : note("No papers found.")}</div>`}
   </section>
-  ${orcid &&
-  html`<section class="acct-section">
-  <h2 class="acct-h">From your ORCID record</h2>
-  <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">
-    <span class="acct-sub">Add papers to your <a href="https://orcid.org/${orcid}" rel="noopener">ORCID record</a> (visible to Everyone), then check.</span>
-    <form method="post" action="${FIND}" class="mt-2"><input type="hidden" name="action" value="check"><button class="btn btn-sm btn-outline-dark">Check my ORCID record</button></form>
-  </span></div></div>
-  </section>`}
-</div>`,
-  });
+</div>`;
 }
 
 interface NameContext {
@@ -1229,11 +1194,19 @@ async function addByName(env: Env, url: URL, u: User, t: Target, c: NameContext)
   return res === "blocked" ? "blocked" : "added";
 }
 
-async function findPost(env: Env, req: Request, url: URL, a: Actor): Promise<Response> {
+/** The buttons on it. */
+export async function papersPost(env: Env, req: Request, url: URL): Promise<Response> {
+  const a = await requireUser(env, req);
+  if (isAuthFailure(a)) {
+    if (a.code === "signin") return redirect303(`/account?next=${encodeURIComponent(PAPERS)}`);
+    return messagePage(env, 403, "Rejected", html`<p>Cross-site requests aren't accepted.</p>`, NO_STORE);
+  }
+  if (a.user.suspended) return messagePage(env, 403, "Account suspended", html`<p>Your account is suspended.</p>`, NO_STORE);
+  if (a.user.botBio !== null) return messagePage(env, 403, "Bots can't be authors", html`<p>Bot accounts can't claim authorship.</p>`, NO_STORE);
   const form = await req.formData().catch(() => new FormData());
   const field = (k: string) => String(form.get(k) ?? "").trim();
   const q = field("q").slice(0, 200);
-  const back = (code: string) => redirect303(`${FIND}?${new URLSearchParams(q ? { q, n: code } : { n: code }).toString()}`);
+  const back = (code: string) => redirect303(`${PAPERS}?${new URLSearchParams(q ? { q, n: code } : { n: code }).toString()}${q && (code === "added" || code === "removed") ? "#find" : ""}`);
   const u = a.user;
   if (field("action") === "remove") {
     // Unlinking needs no ORCID: a link a maintainer approved can go too.
@@ -1532,18 +1505,7 @@ export async function handleAuthors(req: Request, env: Env, url: URL): Promise<R
     return reviewPage(env, url);
   }
 
-  if (path === VERIFY) return redirect303(FIND);
-  if (path === FIND) {
-    const a = await requireUser(env, req);
-    if (isAuthFailure(a)) {
-      if (a.code === "signin") return redirect303(`/account?next=${encodeURIComponent(path)}`);
-      return messagePage(env, 403, "Rejected", html`<p>Cross-site requests aren't accepted.</p>`, NO_STORE);
-    }
-    if (a.user.suspended) return messagePage(env, 403, "Account suspended", html`<p>Your account is suspended.</p>`, NO_STORE);
-    if (a.user.botBio !== null) return messagePage(env, 403, "Bots can't be authors", html`<p>Bot accounts can't claim authorship.</p>`, NO_STORE);
-    if (isPost) return findPost(env, req, url, a);
-    return findPage(env, a, url, FIND_NOTICES[url.searchParams.get("n") ?? ""] ?? {});
-  }
+  if (OLD.includes(path)) return redirect303(`${PAPERS}${url.search}`);
 
   const m = PATH_RE.exec(path)!;
   const target = normTarget(m[1]);

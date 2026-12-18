@@ -546,13 +546,13 @@ test("log-in buttons are forms (crawlers don't follow them); old /auth links go 
 test("a signed-in person's Connect buttons are forms with link=1; an agent's approve page still asks them to log in", async () => {
   const t = await testWorker(oauth);
   const me = await t.person();
-  const acct = await t.text("/account", me);
-  assert.match(acct, /<form class="provider-form" method="post" action="\/auth\/github"><input type="hidden" name="link" value="1"><input type="hidden" name="next" value="\/account">/);
+  const acct = await t.text("/account/login", me);
+  assert.match(acct, /<form class="provider-form" method="post" action="\/auth\/github"><input type="hidden" name="link" value="1"><input type="hidden" name="next" value="\/account\/login">/);
   // Connecting from the account page (link=1, same origin) starts the provider's flow.
   const go = await t.fetch("/auth/github", {
     method: "POST",
     who: me,
-    body: new URLSearchParams({ link: "1", next: "/account" }),
+    body: new URLSearchParams({ link: "1", next: "/account/login" }),
     headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
   });
   assert.match(go.headers.get("location")!, /^https:\/\/github\.com\//);

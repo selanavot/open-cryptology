@@ -1,6 +1,7 @@
 // Emails about notifications (notifications.ts). A new one is emailed within minutes; after an email
-// the person gets no other for a while (a day, unless they choose otherwise on /account), and then
-// one only if something is still unread. To everyone with an email on a log-in method, until they
+// the person gets no other for a while (a day, unless they choose otherwise in their settings), and then
+// one only if something is still unread. Every notification is emailed: what makes one, and what the
+// person turned off, is notify.ts's. To everyone with an email on a log-in method, until they
 // turn it off there or with the link in the email. Sent by Cloudflare Email Sending (the MAILER
 // binding) from NOTIFY_FROM; without that variable nothing is sent. docs/NOTIFICATIONS.md.
 //
@@ -17,13 +18,14 @@ import { html, type Html } from "./html";
 import { messagePage, page } from "./layout";
 import { providerButton } from "./login";
 import { describe, groupsOf } from "./notifications";
+import { skipped, TYPES, wants, type NotifyType } from "./notify";
 import { pageTitle } from "./ui";
 
 export const MAIL_CRON = "*/5 * * * *";
 /** A notification waits this long for its email: a burst of them is one email, and one the person
  *  is looking at is read first. */
 const SETTLE_MS = 5 * 60_000;
-/** How long after an email the next may go, in minutes: the choices on /account. */
+/** How long after an email the next may go, in minutes: the choices in the settings. */
 export const EVERY: [number, string][] = [
   [0, "Right away"],
   [60, "At most once an hour"],
@@ -31,40 +33,30 @@ export const EVERY: [number, string][] = [
   [10080, "At most once a week"],
 ];
 const DEFAULT_EVERY = 1440;
-/** What an email can be about; a person can leave any out. Each notification is one of the first
- *  three; "bots" leaves out whatever a bot did. */
-export const TYPES: [EmailType, string][] = [
-  ["you", "Replies and mentions"],
-  ["papers", "Your papers"],
-  ["following", "Papers and conversations you follow"],
-  ["bots", "Comments from bots"],
-];
-export type EmailType = "you" | "papers" | "following" | "bots";
 /** Older than this, it isn't news (longer than the longest wait). */
 const MAX_AGE_MS = 8 * 86400_000;
 const PER_RUN = 200; // people; the next run takes the rest
 const IN_EMAIL = 20; // entries; the rest are a link
 const GIVE_UP = 3; // failures in a row: it isn't the address
 
-/** Waiting for an email. (Not the end of a scan: the person asked for it and is likely watching.)
- *  The partial index notifications_to_email has the same condition. */
-const PENDING = "read_at IS NULL AND emailed_at IS NULL AND kind <> 'scan'";
+/** Waiting for an email. The partial index notifications_pending has the same condition. */
+const PENDING = "read_at IS NULL AND emailed_at IS NULL";
 
 // ---------------------------------------------------------------------------------------------
 // the person's choices
 
-export interface EmailChoice {
+export interface NotifyChoice {
   /** Their log-in methods' emails, the first method's first. */
   addresses: string[];
   /** Where emails go; null when they are off, or there is no address. */
   to: string | null;
   /** Minutes after an email before the next. */
   every: number;
-  /** What they left out. */
-  skip: Set<EmailType>;
+  /** The kinds of notification they turned off. */
+  skip: Set<NotifyType>;
 }
 
-export async function emailChoice(env: Env, userId: string): Promise<EmailChoice> {
+export async function notifyChoice(env: Env, userId: string): Promise<NotifyChoice> {
   const [u, e] = await env.DB.batch([
     env.DB.prepare("SELECT email_off_at, email_to, email_every, email_skip FROM users WHERE id = ?1").bind(userId),
     env.DB.prepare(
@@ -77,14 +69,13 @@ export async function emailChoice(env: Env, userId: string): Promise<EmailChoice
   // An address they chose may since have gone from their log-in method.
   const chosen = addresses.includes(row?.email_to ?? "") ? row.email_to : (addresses[0] ?? null);
   const every = EVERY.some(([m]) => m === row?.email_every) ? row.email_every! : DEFAULT_EVERY;
-  const skip = new Set((row?.email_skip ?? "").split(" ").filter((t): t is EmailType => TYPES.some(([k]) => k === t)));
-  return { addresses, to: row && !row.email_off_at ? chosen : null, every, skip };
+  return { addresses, to: row && !row.email_off_at ? chosen : null, every, skip: skipped(row?.email_skip) };
 }
 
 /** For someone with no email on a log-in method, beside their notifications: how to get them by
  *  email. Google always gives an address. "" for everyone else. */
 export async function emailInvite(env: Env, userId: string, next: string): Promise<Html | ""> {
-  if ((await emailChoice(env, userId)).addresses.length) return "";
+  if ((await notifyChoice(env, userId)).addresses.length) return "";
   return providerButton(env, "google", next, true, "author-claim nt-invite", html`<strong>Get notifications by email</strong> <span>Connect Google</span>`) ?? "";
 }
 
@@ -108,14 +99,17 @@ export async function setEmails(env: Env, userId: string, on: boolean): Promise<
   ]);
 }
 
-/** Save the choices on /account. `to` null: no emails. False when `to` isn't one of the account's
- *  addresses, or `every` isn't one of the choices. */
-export async function saveEmailChoice(env: Env, userId: string, c: { to: string | null; every: number; types: string[] }): Promise<boolean> {
-  if (!EVERY.some(([m]) => m === c.every)) return false;
-  if (c.to !== null && !(await emailChoice(env, userId)).addresses.includes(c.to)) return false;
-  const skip = TYPES.map(([k]) => k).filter((k) => !c.types.includes(k)).join(" ");
-  await setEmails(env, userId, c.to !== null);
-  await env.DB.prepare("UPDATE users SET email_every = ?2, email_skip = ?3, email_to = COALESCE(?4, email_to) WHERE id = ?1").bind(userId, c.every, skip || null, c.to).run();
+/** Save the choices in the settings: what to hear of (`types`), and for someone with an address, the
+ *  emails (`to` null: none). False when `to` isn't one of their addresses, or `every` isn't one of the
+ *  choices. */
+export async function saveNotifyChoice(env: Env, userId: string, c: { types: string[]; email?: { to: string | null; every: number } }): Promise<boolean> {
+  const e = c.email;
+  if (e && !EVERY.some(([m]) => m === e.every)) return false;
+  if (e && e.to !== null && !(await notifyChoice(env, userId)).addresses.includes(e.to)) return false;
+  if (e) await setEmails(env, userId, e.to !== null);
+  await env.DB.prepare("UPDATE users SET email_skip = ?2, email_every = COALESCE(?3, email_every), email_to = COALESCE(?4, email_to) WHERE id = ?1")
+    .bind(userId, TYPES.map(([k]) => k).filter((k) => !c.types.includes(k)).join(" ") || null, e?.every ?? null, e?.to ?? null)
+    .run();
   return true;
 }
 
@@ -214,8 +208,9 @@ ${shown.map(
 /** Not the sender's fault, and no better later: an address that bounces or doesn't want our mail. */
 const BAD_ADDRESS = new Set(["E_RECIPIENT_SUPPRESSED", "E_DELIVERY_FAILED", "E_VALIDATION_ERROR"]);
 
-/** Which of these notifications (ids) the person wants emails about. */
-async function wanted(env: Env, userId: string, ids: number[], skip: Set<EmailType>): Promise<number[]> {
+/** Of these notifications (ids), the ones the person still wants: a kind may have been turned off
+ *  since they were written. */
+async function wanted(env: Env, userId: string, ids: number[], skip: Set<NotifyType>): Promise<number[]> {
   if (!skip.size) return ids;
   const { results } = await env.DB.prepare(
     `SELECT n.id, n.kind, n.data, n.target IN (${OWN_SQL(1)}) AS own, COALESCE((SELECT bot_bio IS NOT NULL FROM users WHERE id = n.actor), 0) AS bot
@@ -224,12 +219,7 @@ async function wanted(env: Env, userId: string, ids: number[], skip: Set<EmailTy
     .bind(userId, JSON.stringify(ids))
     .all<{ id: number; kind: string; data: string | null; own: number; bot: number }>();
   return results
-    .filter((n) => {
-      // Said to the person, on a paper of theirs, or on something they follow.
-      const toThem = n.kind === "reply_you" || n.kind === "mention" || n.kind === "author" || (n.kind === "state" && !!(JSON.parse(n.data ?? "{}") as { yours?: boolean }).yours);
-      const type: EmailType = toThem ? "you" : n.own ? "papers" : "following";
-      return !skip.has(type) && !(n.bot && skip.has("bots"));
-    })
+    .filter((n) => wants(skip, { kind: n.kind, own: !!n.own, yours: !!(JSON.parse(n.data ?? "{}") as { yours?: boolean }).yours, bot: !!n.bot }))
     .map((n) => n.id);
 }
 
@@ -254,7 +244,7 @@ export async function sendDue(env: Env, now = Date.now()): Promise<number> {
   let sent = 0;
   let failed = 0;
   for (const { id } of results) {
-    const { to, skip } = await emailChoice(env, id);
+    const { to, skip } = await notifyChoice(env, id);
     if (!to) continue;
     // Taken before the email is sent, so a run that overlaps or dies can't send them twice.
     const ids = (await env.DB.prepare(`UPDATE notifications SET emailed_at = ?2 WHERE user_id = ?1 AND ${PENDING} AND at < ?3 RETURNING id`).bind(id, at, settled).all<{ id: number }>()).results.map(
@@ -300,9 +290,9 @@ export async function handleEmailPage(req: Request, env: Env, url: URL): Promise
   const key = url.searchParams.get("key");
   const id = await keyOwner(env, key);
   // Without a key: the same choice, on the account page.
-  if (!key && req.method !== "POST") return new Response(null, { status: 303, headers: { location: "/account#email", "cache-control": "no-store" } });
+  if (!key && req.method !== "POST") return new Response(null, { status: 303, headers: { location: "/account/notifications", "cache-control": "no-store" } });
   const NO_STORE = { cache: "no-store", noindex: true } as const;
-  if (!id) return messagePage(env, 404, "That link doesn’t work", html`<p>Turn the emails off on your <a href="/account#email">account page</a>.</p>`, NO_STORE);
+  if (!id) return messagePage(env, 404, "That link doesn’t work", html`<p>Turn the emails off in your <a href="/account/notifications">settings</a>.</p>`, NO_STORE);
   if (req.method === "POST") {
     // A mail app's one click sends List-Unsubscribe=One-Click; the button here sends on=0 or on=1.
     const f = await req.formData().catch(() => new FormData());
@@ -318,6 +308,6 @@ export async function handleEmailPage(req: Request, env: Env, url: URL): Promise
     width: "narrow",
     body: html`${pageTitle("Email notifications")}
 ${on ? html`<p>You get emails about new notifications.</p>${button(0, "Turn them off")}` : html`<p>Email notifications are off.</p>${button(1, "Turn them back on")}`}
-<p class="mt-3"><a href="/account#email">Change how often, or what about</a></p>`,
+<p class="mt-3"><a href="/account/notifications">Notification settings</a></p>`,
   });
 }

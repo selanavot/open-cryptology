@@ -32,8 +32,9 @@ const post = async (t: TestWorker, who: Who, title: string, id = ID) => {
 const run = (t: TestWorker, ms = 10 * MIN) => sendDue(t.env, Date.now() + ms);
 const keyOf = (t: TestWorker, who: Who) => t.d1.rows<{ email_key: string }>("SELECT email_key FROM users WHERE id = ?1", who.id)[0].email_key;
 const isOff = (t: TestWorker, who: Who) => t.d1.rows<{ off: string | null }>("SELECT email_off_at AS off FROM users WHERE id = ?1", who.id)[0].off !== null;
-const settings = (t: TestWorker, who: Who, f: { to?: string; every?: string; types?: string[] }) => {
-  const b = new URLSearchParams({ action: "email", to: f.to ?? "ada@example.test", every: f.every ?? "1440" });
+const settings = (t: TestWorker, who: Who, f: { on?: boolean; to?: string; every?: string; types?: string[] }) => {
+  const b = new URLSearchParams({ action: "notifications", on: "0", to: f.to ?? "ada@example.test", every: f.every ?? "1440" });
+  if (f.on !== false) b.append("on", "1"); // as the page's form: its own 0, then the switch's 1
   for (const k of f.types ?? ["you", "papers", "following", "bots"]) b.append("type", k);
   return t.fetch("/account", { method: "POST", who, body: b, headers: { "content-type": "application/x-www-form-urlencoded" } });
 };
@@ -78,7 +79,7 @@ test("after an email, the next waits a day, and goes only if something is still 
   assert.equal(t.mail[2].subject, "Bob posted a comment: “Fourth”");
 });
 
-test("how often is theirs to choose: right away, hourly, weekly, never", async () => {
+test("how often is theirs to choose: right away, hourly, weekly; or no emails", async () => {
   const { t, ada, bob } = await setup();
   const later = async (title: string, every: string, waits: [number, number][]) => {
     await settings(t, ada, { every });
@@ -91,13 +92,17 @@ test("how often is theirs to choose: right away, hourly, weekly, never", async (
   await later("c", "10080", [[6 * DAY, 0], [7 * DAY + MIN, 1]]);
   assert.equal(t.mail.length, 3);
   assert.equal((await settings(t, ada, { every: "7" })).status, 400);
-  await settings(t, ada, { every: "off" });
+  assert.equal((await settings(t, ada, { every: "" })).status, 400);
+  const onSwitch = async () => /role="switch" name="on" value="1"( checked)?>/.exec(await t.text("/account/notifications", ada))![1] === " checked";
+  assert.equal(await onSwitch(), true);
+  await settings(t, ada, { on: false, every: "60", types: ["you"] });
   assert.equal(isOff(t, ada), true);
-  assert.match(await t.text("/account", ada), /<option value="off" selected>Never/);
+  assert.equal(await onSwitch(), false);
+  assert.match(await t.text("/account/notifications", ada), /value="you" checked>[^]*value="papers">[^]*<option value="60" selected>/, "the rest is kept for when they are on again");
   await post(t, bob, "while off");
   assert.equal(await run(t, 30 * DAY), 0);
   await settings(t, ada, { every: "0" });
-  assert.match(await t.text("/account", ada), /<option value="0" selected>Right away/);
+  assert.match(await t.text("/account/notifications", ada), /<option value="0" selected>Right away/);
   assert.equal(await run(t), 0, "turning them on starts from now");
 });
 
@@ -123,12 +128,14 @@ test("what is said to the person comes first, and makes the subject", async () =
   assert.match(t.mail[0].text, /^New for you on Open Cryptology:\n\nBob mentioned you in “Mine”\n[^]*Bob posted a comment: “Later news”\n/);
 });
 
-test("what it is about is theirs to choose: to them, their papers, what they follow, bots", async () => {
+test("what to hear about is theirs to choose, for the bell and the emails: to them, their papers, what they follow, bots", async () => {
   const { t, ada, bob } = await setup();
   const bot = await t.bot("Future");
   t.d1.run("INSERT INTO paper_authors (target, user_id, position, via, created_at) VALUES (?1, ?2, 0, 'orcid-work', 'x')", OTHER, ada.id);
+  const inBell = async () => [...new Set(t.d1.rows<{ title: string }>("SELECT COALESCE(r.title, c.title) AS title FROM notifications n JOIN comments c ON c.id = n.comment LEFT JOIN comments r ON r.id = c.reply_to WHERE n.user_id = ?1 AND n.read_at IS NULL", ada.id).map((r) => r.title))].sort();
   const all = async () => {
     t.d1.run("UPDATE users SET email_sent_at = NULL");
+    t.d1.run("UPDATE notifications SET read_at = 'x'");
     const mine = await post(t, ada, "Mine");
     await t.form(`/${ID}/comments`, { body: "Answer", reply_to: String(mine) }, bob); // to her
     await post(t, bob, "On hers", OTHER); // her paper
@@ -136,8 +143,11 @@ test("what it is about is theirs to choose: to them, their papers, what they fol
     await t.postJson(`/api/papers/${OTHER}/comments`, { title: "From a bot", body: "x" }, bot);
     await t.settle();
     t.mail.length = 0;
+    const bell = await inBell();
     await run(t);
-    return t.mail.length ? [...t.mail[0].text.matchAll(/“(.+)”\n/g)].map((m) => m[1]).sort() : [];
+    const mail = t.mail.length ? [...t.mail[0].text.matchAll(/“(.+)”\n/g)].map((m) => m[1]).sort() : [];
+    assert.deepEqual(bell, mail, "the bell and the email say the same");
+    return mail;
   };
   assert.deepEqual(await all(), ["Followed", "From a bot", "Mine", "On hers"]);
   await settings(t, ada, { types: ["you"] });
@@ -148,8 +158,32 @@ test("what it is about is theirs to choose: to them, their papers, what they fol
   assert.deepEqual(await all(), ["Followed", "From a bot", "On hers"]);
   await settings(t, ada, { types: [] });
   assert.deepEqual(await all(), []);
-  assert.equal(t.d1.rows("SELECT 1 FROM notifications WHERE emailed_at IS NULL AND kind <> 'scan'").length, 0, "left out, not kept for later");
-  assert.doesNotMatch(await t.text("/account", ada), /name="type"[^>]* checked/);
+  assert.doesNotMatch(await t.text("/account/notifications", ada), /name="type"[^>]* checked/);
+
+  // Turned off after it was written: not emailed, now or when it is on again.
+  await settings(t, ada, {});
+  t.d1.run("UPDATE users SET email_sent_at = NULL");
+  await post(t, bob, "Late", OTHER);
+  await t.settle();
+  await settings(t, ada, { types: ["you"] });
+  assert.equal(await run(t), 0);
+  await settings(t, ada, {});
+  assert.equal(await run(t), 0);
+});
+
+test("an account with no address still chooses what to hear about", async () => {
+  const { t, ada, bob } = await setup();
+  const page = await t.text("/account/notifications", bob);
+  assert.match(page, /What to notify me about[^]*name="type" value="you" checked/);
+  assert.doesNotMatch(page, /name="on"|name="every"/);
+  const b = new URLSearchParams([["action", "notifications"], ["type", "you"]]);
+  assert.equal((await t.fetch("/account", { method: "POST", who: bob, body: b, headers: { "content-type": "application/x-www-form-urlencoded" } })).status, 303);
+  const q = await post(t, bob, "Mine", OTHER);
+  await t.form("/notifications/follow", { target: ID, on: "1" }, bob);
+  await post(t, ada, "Followed");
+  await t.form(`/${OTHER}/comments`, { body: "Answer", reply_to: String(q) }, ada);
+  await t.settle();
+  assert.deepEqual(t.d1.rows<{ kind: string }>("SELECT kind FROM notifications WHERE user_id = ?1", bob.id).map((r) => r.kind), ["reply_you"]);
 });
 
 test("only news is emailed: not what was posted before someone became an author", async () => {
@@ -175,12 +209,16 @@ test("the bell knows an account with no address to email", async () => {
   assert.equal("noEmail" in (await state(ada)), false);
 });
 
-test("read in the app, or about a scan: no email", async () => {
+test("read in the app: no email. A scan they asked for is emailed, with everything turned off too", async () => {
   const { t, ada, bob } = await setup();
   await post(t, bob, "Seen");
   await t.form("/notifications/read", { all: "1" }, ada);
-  t.d1.run("INSERT INTO notifications (user_id, key, grp, kind, target, data, at) VALUES (?1, 's', 's', 'scan', ?2, '{}', ?3)", ada.id, ID, new Date().toISOString());
   assert.equal(await run(t), 0);
+  const bot = await t.bot("Future");
+  await settings(t, ada, { types: [] });
+  t.d1.run("INSERT INTO notifications (user_id, key, grp, kind, target, actor, data, at) VALUES (?1, 's', 's', 'scan', ?2, ?3, '{\"state\":\"done\"}', ?4)", ada.id, ID, bot.id, new Date().toISOString());
+  assert.equal(await run(t), 1);
+  assert.match(t.mail[0].subject, /^Future \S+ \(bot\) finished your scan: /);
 });
 
 test("off: with the email's link, or with the mail app's button", async () => {
@@ -199,14 +237,14 @@ test("off: with the email's link, or with the mail app's button", async () => {
   assert.match(await (await t.form(link, { on: "0" })).text(), /Email notifications are off/);
   assert.equal((await t.get("/notifications/email?key=aaaaaaaaaaaaaaaaaaaaaaaa")).status, 404);
   assert.equal((await t.form("/notifications/email", { on: "0" }, bob)).status, 404);
-  assert.equal((await t.get("/notifications/email", bob)).headers.get("location"), "/account#email");
+  assert.equal((await t.get("/notifications/email", bob)).headers.get("location"), "/account/notifications");
 });
 
 test("the address: the first log-in method's, or the one they pick; without one, how to add it", async () => {
   const { t, ada, bob } = await setup({ GOOGLE_CLIENT_ID: "g", GITHUB_CLIENT_ID: "h" });
   t.d1.run("INSERT INTO identities (provider, provider_user_id, user_id, handle, url, name, avatar, created_at) VALUES ('github', '7', ?1, 'ada', '', 'Ada', '', '2999')", ada.id);
   t.d1.run("INSERT INTO identity_emails (provider, provider_user_id, email, updated_at) VALUES ('github', '7', 'ada@work.test', 'x')");
-  assert.match(await t.text("/account", ada), /<select[^>]* name="to">\s*<option value="ada@example.test" selected>[^]*ada@work.test/, "two addresses: a choice");
+  assert.match(await t.text("/account/notifications", ada), /<select[^>]* name="to">\s*<option value="ada@example.test" selected>[^]*ada@work.test/, "two addresses: a choice");
   assert.equal((await settings(t, ada, { to: "someone@else.test" })).status, 400);
   await settings(t, ada, { every: "0" });
   await post(t, bob, "one");
@@ -215,23 +253,23 @@ test("the address: the first log-in method's, or the one they pick; without one,
   await post(t, bob, "two");
   await run(t);
   t.d1.run("DELETE FROM identity_emails WHERE provider = 'github'");
-  const one = await t.text("/account", ada);
-  assert.match(one, /Send to<\/span>\s*<span class="acct-input">ada@example.test</, "one address: it is just shown");
+  const one = await t.text("/account/notifications", ada);
+  assert.match(one, /Email me my notifications<\/span><span class="acct-sub">ada@example.test</, "one address: it is just shown");
   assert.doesNotMatch(one, /<select[^>]* name="to"/);
   await post(t, bob, "three");
   await run(t);
   assert.deepEqual(t.mail.map((m) => m.to), ["ada@example.test", "ada@work.test", "ada@example.test"]);
-  // Bob has no address: the account page, the notifications page and the bell's panel say how to get one.
+  // Bob has no address: the settings, the notifications page and the bell's panel say how to get one.
   const google = (next: string) => new RegExp(`action="/auth/google"><input type="hidden" name="link" value="1"><input type="hidden" name="next" value="${next}"><button type="submit" class="[^"]*">(<svg[^]*?</svg>)?(Connect Google|<strong>Get notifications by email</strong> <span>Connect Google</span>)<`);
-  const none = await t.text("/account", bob);
+  const none = await t.text("/account/notifications", bob);
   assert.ok(none.includes("Connect Google to get email notifications") && none.includes("connect GitHub"));
-  assert.match(none, google("/account#email"));
+  assert.match(none, google("/account/notifications"));
   assert.doesNotMatch(none, /How often/);
   assert.match(await t.text("/notifications", bob), google("/notifications"));
-  assert.match(await t.text("/notifications/panel", bob), google("/account#email"));
+  assert.match(await t.text("/notifications/panel", bob), google("/account/notifications"));
   for (const path of ["/notifications", "/notifications/panel"]) assert.doesNotMatch(await t.text(path, ada), /nt-invite/, "not for someone with an address");
   t.d1.run("UPDATE identities SET provider = 'github' WHERE user_id = ?1", bob.id);
-  assert.doesNotMatch(await t.text("/account", bob), /connect GitHub/, "GitHub is connected already: Google is the way");
+  assert.doesNotMatch(await t.text("/account/notifications", bob), /connect GitHub/, "GitHub is connected already: Google is the way");
 });
 
 test("a link in the email: read for its owner, leads on for anyone holding it, and needs the key", async () => {
@@ -288,7 +326,7 @@ test("nobody: without a sender, deleted, suspended, or when it is old news", asy
   assert.equal(await run(t, 9 * DAY), 0, "old news");
   assert.equal(await run(t), 0, "and off the list for good");
   const { deleteAccount, mergeAccounts } = await import("../src/auth");
-  await settings(t, ada, { every: "off" });
+  await settings(t, ada, { on: false });
   await mergeAccounts(t.env, bob.id, ada.id, "");
   assert.equal(isOff(t, bob), true, "off on either account stays off when they merge");
   await deleteAccount(t.env, bob.id);

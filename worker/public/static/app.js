@@ -662,6 +662,37 @@
   // The bell, the Follow buttons and /notifications (notifications.ts). Pages are cached for everyone,
   // so the server renders every Follow as not followed; this shows the person's own state, and does
   // the forms' POSTs in place. Signed out, Follow opens the log-in pop-up and is done on the way back.
+  // A settings form that is saved as it is changed: <form data-autosave="notifications"> (account.ts)
+  // goes to its action, which answers with ?saved=notifications. If it can't be saved, it goes back to how it was.
+  function setupAutosave() {
+    document.querySelectorAll("form[data-autosave]").forEach(function (form) {
+      var fields = [].slice.call(form.elements);
+      var state = function () { return fields.map(function (el) { return el.type === "checkbox" ? el.checked : el.value; }); };
+      var kept = state(), busy = false, again = false;
+      function save() {
+        if (busy) { again = true; return; } // one at a time, so the last change is what stays
+        busy = true;
+        again = false;
+        var now = state();
+        // (form.action would be its field of that name.)
+        fetch(form.getAttribute("action"), { method: "POST", credentials: "same-origin", body: new URLSearchParams(new FormData(form)) })
+          .then(function (r) {
+            if (!r.ok || new URL(r.url).searchParams.get("saved") !== form.getAttribute("data-autosave")) throw new Error("not saved");
+            kept = now;
+            if (!again) toast("Saved");
+          })
+          .catch(function () {
+            again = false;
+            fields.forEach(function (el, i) { if (el.type === "checkbox") el.checked = kept[i]; else el.value = kept[i]; });
+            toast("Couldn’t save that. Try again.");
+          })
+          .then(function () { busy = false; if (again) save(); });
+      }
+      form.addEventListener("change", save);
+      form.addEventListener("submit", function (e) { e.preventDefault(); save(); });
+    });
+  }
+
   function setupNotifications() {
     var bell = document.querySelector(".nav-bell");
     if (!bell || !window.fetch || !window.URLSearchParams) return;
@@ -1427,6 +1458,7 @@
   }
 
   setupNotifications();
+  setupAutosave();
   setupComments();
   setupScans();
   renderTex();
@@ -1474,7 +1506,7 @@
     var me = d && d.user;
     if (!me || me.id !== more.getAttribute("data-owner")) return;
     var a = more.querySelector("a");
-    a.href = "/authors/find";
+    a.href = "/account/papers";
     a.removeAttribute("rel");
     a.textContent = "Add or remove papers";
     more.hidden = false;

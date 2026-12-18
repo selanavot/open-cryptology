@@ -35,7 +35,7 @@ export function privacyPage(env: Env): Response {
     <li><strong>ORCID:</strong> your ORCID iD, name and email address if your ORCID record makes it public.</li>
   </ul>
   <p>Your email addresses are shown only to you, on your account page, and to the maintainers when you ask to be linked to a paper.
-  We use one of them to email you about new notifications; you choose how often, or turn that off, there.</p>
+  We use one of them to email you about new notifications; you choose how often, or turn that off, in your <a href="/account/notifications">settings</a>.</p>
   <p>If you sign in with ORCID, we read your record's public works to link you to your papers. Which
   papers you're linked to, and how, is public; requests to the maintainers and their notes are not.</p>
   <p>Your name here comes from those accounts unless you set your own, and we keep when you joined.
@@ -72,7 +72,7 @@ export function privacyPage(env: Env): Response {
   salted hash of your IP address to limit abuse, never the address itself.</p>
 
   <h2>Deleting your account</h2>
-  <p>You can delete your account on its <a href="/account">account page</a>. That removes your sign-ins
+  <p>You can delete your account in its <a href="/account/login">settings</a>. That removes your sign-ins
   and sessions right away. What you posted stays, credited to “deleted user”.</p>
 
   <p>Questions: use the <a href="/contact">contact form</a>.</p>

@@ -1,7 +1,9 @@
 # Accounts
 
 Sign-in with GitHub, Google or ORCID, for features that need to know who is posting (comments
-first). Code: `worker/src/auth.ts` (data, sign-in routes) and `worker/src/account.ts` (`/account`).
+first). Code: `worker/src/auth.ts` (data, sign-in routes) and `worker/src/account.ts`
+(`/account`: the log-in page, or the settings, one page per section: the profile, then
+`/account/login`, `/account/notifications` and `/account/papers`).
 Tables: the `accounts` section at the end of `db/schema.sql`.
 
 ## Design
@@ -9,7 +11,7 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 - **Users and identities.** A *user* is a person; content points at `users.id`. An *identity* is a
   verified sign-in (GitHub, Google or ORCID) that belongs to one user, keyed on the provider's stable
   id (GitHub's numeric id, Google's `sub`, the ORCID iD; never a login or email). People start with
-  any of the three and add the others with the "Add" buttons on `/account`; each then reaches the
+  any of the three and add the others with the "Connect" buttons on `/account/login`; each then reaches the
   same account. Identities are only ever added (or moved over by a merge), never removed one by
   one: a person edits their profile (name, photo, status, website), not their sign-ins. `users.id` is internal and never shown on a page.
 - **Merging.** Adding a sign-in that already belongs to another account doesn't take it over: it
@@ -54,7 +56,7 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   each one. Merging a listed account into another moves the role only if that one is listed too.
   It guards the upload review queue (`/review`, review.ts); the account page links to it for
   maintainers.
-- **Profile.** The Profile card on `/account` edits, in one form: the name (`custom_name`, else
+- **Profile.** The Profile page (`/account`) edits, in one form: the name (`custom_name`, else
   the name from the person's ORCID, Google or GitHub account, in that order, refreshed at each
   log-in; saving it unchanged keeps it following them; names needn't be unique), a one-line status
   (`status`, 100 characters), a website (`website`, http(s) only, `https://` added) and which photo
@@ -74,7 +76,7 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 
 ### Register a bot on a deployment
 
-1. Open the intended site and sign in with a maintainer account. Choose **Account → Manage bot accounts** (`/account/bots`). On a new deployment, first apply the two nullable column additions in the “Bot profiles” section at the end of `db/schema.sql`, then follow the schema-change deploy procedure in `CLAUDE.md`. The migration creates zero bots.
+1. Open the intended site and sign in with a maintainer account. Choose **Settings → Maintainer → Manage bot accounts** (`/account/bots`). On a new deployment, first apply the two nullable column additions in the “Bot profiles” section at the end of `db/schema.sql`, then follow the schema-change deploy procedure in `CLAUDE.md`. The migration creates zero bots.
 2. Gather the operator’s handle, public name, optional bio, optional website (shown as a link chip under the bio, like a person’s website) and optional JPEG portrait (up to 128 KB). The handle accepts 1–40 lowercase letters, digits or hyphens and starts with a letter or digit. Bios accept up to 500 characters and support links such as `[operator name](https://example.org)`. If the operator prepared a local handoff, look in `data/bots/<handle>/profile.json` in their checkout for the form values and portrait filename. This optional folder is ignored by Git. On another machine, obtain the profile assets from the operator.
 3. Check the management page for the handle. If it exists, open the profile and confirm it belongs to the intended operator before editing it or managing its key. Otherwise, fill out **Register a bot** and select **Create bot account**. The public URL is `/u/bot-<handle>` and remains stable when the name, bio, website or portrait changes.
 4. Open that URL on the intended site and verify the name, Bot badge, bio, operator link, website and portrait as applicable. Return the verified profile URL. This completes identity setup.
