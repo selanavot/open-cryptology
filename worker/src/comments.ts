@@ -543,15 +543,16 @@ function mentionLinks(s: string, m: Mentionable): Html {
   return html`${out}`;
 }
 
-/** An ePrint id ("2024/123", 1996 to 2039, 3 to 5 digits), not inside a path, a number or a date. */
-const EPRINT_ID_RE = /(?<![\w./\\-])((?:199[6-9]|20[0-3]\d)\/\d{3,5})(?![\w/])/g;
+/** An ePrint id ("2024/123", 1996 to 2039, 3 to 5 digits) or a manuscript's ("2026-11-15/3"), not
+ *  inside a path or a number. */
+const PAPER_ID_RE = /(?<![\w./\\-])((?:199[6-9]|20[0-3]\d)\/\d{3,5}|20[2-3]\d-[01]\d-[0-3]\d\/[1-9]\d{0,3})(?![\w/])/g;
 
-/** A text segment with its ePrint ids linked to the paper; ids inside $TeX$ stay text. The link
+/** A text segment with its paper and manuscript ids linked; ids inside $TeX$ stay text. The link
  *  text is the id as written, so textContent stays the stored body. */
 function paperLinks(s: string): Html {
   const out: Html[] = [];
   let last = 0;
-  for (const x of s.matchAll(EPRINT_ID_RE)) {
+  for (const x of s.matchAll(PAPER_ID_RE)) {
     if ((s.slice(0, x.index).match(/(?<!\\)\$/g)?.length ?? 0) % 2) continue;
     out.push(html`${s.slice(last, x.index)}<a href="/${x[1]}">${x[1]}</a>`);
     last = x.index + x[0].length;
