@@ -319,7 +319,7 @@ const DISC = html`<circle cx="8" cy="8" r="8" fill="currentColor"/>`;
 const BADGE: Record<BotScan["read"] | "running", Html> = {
   current: badge("Scanned this version", html`${DISC}<path d="M4.4 8.3l2.4 2.4 4.8-5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`),
   older: badge("Scanned an older version", html`${DISC}<path d="M8 4v4.2l2.7 1.7" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`),
-  none: badge("Not scanned yet", html`${DISC}<path d="M4.8 8h6.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>`),
+  none: badge("Not scanned yet", html`<circle cx="8" cy="8" r="7.3" fill="#eaf5ec" stroke="currentColor" stroke-width="1.4"/><path d="M6.2 4.9v6.2l5-3.1z" fill="currentColor"/>`),
   running: badge("Scanning now", html`${DISC}<g fill="#212529"><circle cx="4.4" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="11.6" cy="8" r="1.25"/></g>`),
 };
 
@@ -398,7 +398,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     // What the run says about the paper, under the row, each severity word a link to what it means.
     const summary = !review && c.summary && html`<span class="scan-summary">${severityLinks(c.summary)}</span>`;
     return html`<li class="scan${review ? " scan-review" : ""}" data-state="${mark}">
-        <span class="scan-pic"><a href="/u/${c.bot.id}" tabindex="-1" aria-hidden="true">${avatar(c.bot)}</a>${BADGE[mark]}</span>
+        <span class="scan-pic"><a href="/u/${c.bot.id}" tabindex="-1" aria-hidden="true">${avatar(c.bot)}</a>${(mark !== "none" || c.canRun) && BADGE[mark]}</span>
         <a class="scan-bot" href="/u/${c.bot.id}">${c.bot.displayName}</a>
         <span class="scan-line">${c.read === "none"
           ? step || "Not scanned yet"

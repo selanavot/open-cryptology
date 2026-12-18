@@ -838,7 +838,8 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 
 /* ---------- bot scans (scans.ts): a status box between a paper's authors and its abstract. The
    badge and ring on a bot's picture are the copy it read: green tick = the one we serve, amber
-   clock = an older one, faded with a grey dash = none yet, a turning ring = running now. */
+   clock = an older one, play = none yet (only with Run now; no badge without it), turning ring =
+   running now. */
 .bot-scans { container-type: inline-size; margin-top: 1.25rem; border: 1px solid var(--border); border-radius: .6rem; background: #fff; overflow: hidden; scroll-margin-top: calc(var(--nav-h) + 1rem); }
 .scans-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .1rem 1.5rem; padding: .6rem 1rem; background: var(--sand); border-bottom: 1px solid var(--border); }
 .scans-head h2 { margin: 0; font-size: 1rem; font-weight: 650; }
@@ -848,15 +849,15 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 /* the picture on the left, out of the grid: the name, date and Run now share the first line and the rest goes under */
 .scan { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; row-gap: .2rem; align-items: center; align-content: center; min-height: 4.5rem; padding: .75rem 1rem .75rem 5rem; font-size: .925rem; }
 .scan + .scan, .bot-scans .meta-more, .bot-scans .meta-more .scan { border-top: 1px solid var(--line); }
-.scan { --mark: #8f887a; }
+.scan { --mark: var(--border); }
+.scan[data-state="none"]:has(.scan-badge) { --mark: #a9cfb1; }
+.scan[data-state="none"] .scan-badge { color: #2f7a3e; }
 .scan[data-state="current"] { --mark: #2f7a3e; }
 .scan[data-state="older"] { --mark: #c27803; }
 .scan[data-state="running"] { --mark: var(--nav); }
 .scan-pic { position: absolute; left: 1rem; top: .75rem; width: 3rem; height: 3rem; line-height: 0; }
 .scan-pic .avatar { width: 3rem; height: 3rem; font-size: 1rem; border: 2px solid #fff; box-shadow: none; }
 .scan-pic::before { content: ""; position: absolute; inset: -2px; border: 2px solid var(--mark); border-radius: 50%; pointer-events: none; }
-.scan[data-state="none"] .scan-pic::before { border-style: dashed; }
-.scan[data-state="none"] .scan-pic .avatar { filter: grayscale(1); opacity: .55; }
 .scan[data-state="running"] .scan-pic::before { inset: -3px; border-width: 3px; border-color: var(--mark) var(--mark) var(--sand-3) var(--sand-3); animation: scan-turn .9s linear infinite; }
 .scan-badge { position: absolute; right: -.3rem; bottom: -.3rem; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #fff; color: var(--mark); }
 @keyframes scan-turn { to { transform: rotate(360deg); } }
