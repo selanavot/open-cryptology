@@ -22,6 +22,9 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 - **Adding needs a click on our page:** `link=1` and a same-origin navigation (`Sec-Fetch-Site`), so
   another site can't attach an account to a signed-in browser. A signed-in browser sent to
   `/auth/<provider>` any other way just lands on `/account`.
+- **Log-in buttons are forms.** A sign-in starts with a same-origin `POST /auth/<provider>` (fields
+  `next`, and `link=1` to add one), so crawlers that follow every link don't start sign-ins. A `GET`
+  of the old link (an email, a bookmark) answers 303 to `/account?next=...`, the log-in page.
 - **What we store.** No passwords and no provider access tokens (used only during sign-in).
   For Google we keep the email's domain, shown as "verified @mit.edu" for institutions and as just
   "Google account" for gmail.com. Sessions are stored as SHA-256 hashes only.

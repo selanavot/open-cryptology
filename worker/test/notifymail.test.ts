@@ -197,12 +197,13 @@ test("the address: the first log-in method's, or the one they pick; without one,
   await run(t);
   assert.deepEqual(t.mail.map((m) => m.to), ["ada@example.test", "ada@work.test", "ada@example.test"]);
   // Bob has no address: the account page, the notifications page and the bell's panel say how to get one.
-  const google = 'href="/auth/google?link=1&amp;next=';
+  const google = (next: string) => new RegExp(`action="/auth/google"><input type="hidden" name="link" value="1"><input type="hidden" name="next" value="${next}"><button type="submit" class="[^"]*">(<svg[^]*?</svg>)?(Connect Google|<strong>Get notifications by email</strong> <span>Connect Google</span>)<`);
   const none = await t.text("/account", bob);
-  assert.ok(none.includes("Connect Google to get email notifications") && none.includes(`${google}%2Faccount%23email">`) && none.includes("connect GitHub"));
+  assert.ok(none.includes("Connect Google to get email notifications") && none.includes("connect GitHub"));
+  assert.match(none, google("/account#email"));
   assert.doesNotMatch(none, /How often/);
-  assert.ok((await t.text("/notifications", bob)).includes(`class="author-claim nt-invite" ${google}%2Fnotifications"><strong>Get notifications by email</strong> <span>Connect Google</span>`));
-  assert.ok((await t.text("/notifications/panel", bob)).includes(`${google}%2Faccount%23email"><strong>Get notifications by email`));
+  assert.match(await t.text("/notifications", bob), google("/notifications"));
+  assert.match(await t.text("/notifications/panel", bob), google("/account#email"));
   for (const path of ["/notifications", "/notifications/panel"]) assert.doesNotMatch(await t.text(path, ada), /nt-invite/, "not for someone with an address");
   t.d1.run("UPDATE identities SET provider = 'github' WHERE user_id = ?1", bob.id);
   assert.doesNotMatch(await t.text("/account", bob), /connect GitHub/, "GitHub is connected already: Google is the way");

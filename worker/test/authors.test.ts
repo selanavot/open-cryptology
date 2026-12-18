@@ -300,12 +300,16 @@ test("an account without ORCID is pointed at connecting it", async () => {
   assert.match(page, /<h1 class="page-title">Claim this paper<\/h1>/);
   assert.doesNotMatch(page, /Authors on the site/);
   // Connecting comes back here, to claim it.
-  assert.match(page, /href="\/auth\/dev-orcid\?link=1&amp;[^"]*next=%2F2025%2F542%2Fauthors%2Fclaim"[^>]*>Connect</);
+  // A small form (not a link, so crawlers don't follow it), with link=1 and the way back.
+  const form = page.match(/<form class="provider-form" method="get" action="(\/auth\/dev-orcid)">(.*?)<button[^>]*>Connect</)!;
+  const fields = new URLSearchParams([...form[2].matchAll(/name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2].replace(/&amp;/g, "&")]));
+  assert.equal(fields.get("link"), "1");
+  assert.equal(fields.get("next"), "/2025/542/authors/claim");
   assert.match(page, FOLDED);
   assert.equal(notice(await claim(t, "2025/542", { action: "add" }, me)), "");
   assert.equal(links(t).length, 0);
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [] });
-  const href = page.match(/href="(\/auth\/dev-orcid[^"]*)"/)![1].replace(/&amp;/g, "&");
+  const href = `${form[1]}?${fields}`;
   const back = await t.fetch(href, { who: me, headers: { "sec-fetch-site": "same-origin" } });
   assert.equal(back.headers.get("location"), "/2025/542/authors/claim");
   assert.equal(notice(await claim(t, "2025/542", { action: "add" }, me)), "linked");

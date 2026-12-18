@@ -46,7 +46,7 @@ import {
   setCustomName,
 } from "./auth";
 import { AVATAR_MAX } from "./bots";
-import { loginButtons, PROVIDER_ICON, PROVIDERS, providerHref } from "./login";
+import { loginButtons, PROVIDER_ICON, PROVIDERS, providerButton } from "./login";
 import { emailChoice, EVERY, saveEmailChoice, TYPES } from "./notifymail";
 import { CLAIM_LOGIN, CLAIM_NOTE, FIND, papersOf, pendingRequestsOf } from "./authors";
 
@@ -222,13 +222,13 @@ function profileCard(u: User, d: { name: string; status: string; website: string
 async function emailCard(env: Env, u: User): Promise<Html> {
   const c = await emailChoice(env, u.id);
   if (!c.addresses.length) {
-    const href = (p: "google" | "github") => providerHref(env, p, "/account#email", true);
-    const github = !u.identities.some((i) => i.provider === "github") && href("github");
+    const google = providerButton(env, "google", "/account#email", true, "btn btn-sm hm-primary email-connect", html`${PROVIDER_ICON.google}Connect Google`);
+    const github = u.identities.some((i) => i.provider === "github") ? null : providerButton(env, "github", "/account#email", true, "settings-link", "connect GitHub");
     return html`<section class="acct-section" id="email">
   <h2 class="acct-h">Email notifications</h2>
   <div class="acct-card"><div class="acct-row">
-    <span class="acct-main"><span class="acct-label">Connect Google to get email notifications</span>${github && html`<span class="acct-sub">or <a href="${github}">connect GitHub</a></span>`}</span>
-    ${href("google") && html`<a class="btn btn-sm hm-primary email-connect" href="${href("google")}">${PROVIDER_ICON.google}Connect Google</a>`}
+    <span class="acct-main"><span class="acct-label">Connect Google to get email notifications</span>${github && html`<span class="acct-sub email-or">or ${github}</span>`}</span>
+    ${google}
   </div></div>
 </section>`;
   }
@@ -305,11 +305,11 @@ ${u.botBio === null && profileCard(u, notice.draft ?? { name: u.displayName, sta
     </li>`,
     )}
     ${missing.map((p) => {
-      const h = providerHref(env, p, "/account", true);
+      const b = providerButton(env, p, "/account", true, "btn btn-sm btn-outline-dark", "Connect");
       return html`<li class="acct-row">
       <span class="acct-tile">${PROVIDER_ICON[p]}</span>
       <span class="acct-main"><span class="acct-label">${PROVIDER_LABEL[p]}</span><span class="acct-sub">Not connected</span></span>
-      ${h ? html`<a class="btn btn-sm btn-outline-dark" href="${h}">Connect</a>` : html`<span class="acct-sub">Not available yet</span>`}
+      ${b ?? html`<span class="acct-sub">Not available yet</span>`}
     </li>`;
     })}
   </ul>

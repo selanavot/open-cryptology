@@ -15,7 +15,7 @@ import type { Env } from "./db";
 import { OWN_SQL } from "./follows";
 import { html, type Html } from "./html";
 import { messagePage, page } from "./layout";
-import { providerHref } from "./login";
+import { providerButton } from "./login";
 import { describe, groupsOf } from "./notifications";
 import { pageTitle } from "./ui";
 
@@ -84,9 +84,8 @@ export async function emailChoice(env: Env, userId: string): Promise<EmailChoice
 /** For someone with no email on a log-in method, beside their notifications: how to get them by
  *  email. Google always gives an address. "" for everyone else. */
 export async function emailInvite(env: Env, userId: string, next: string): Promise<Html | ""> {
-  const href = providerHref(env, "google", next, true);
-  if (!href || (await emailChoice(env, userId)).addresses.length) return "";
-  return html`<a class="author-claim nt-invite" href="${href}"><strong>Get notifications by email</strong> <span>Connect Google</span></a>`;
+  if ((await emailChoice(env, userId)).addresses.length) return "";
+  return providerButton(env, "google", next, true, "author-claim nt-invite", html`<strong>Get notifications by email</strong> <span>Connect Google</span>`) ?? "";
 }
 
 /** Turn the emails off, or on. Turning them on starts from now: what is unread already isn't sent. */

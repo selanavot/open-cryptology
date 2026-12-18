@@ -36,7 +36,7 @@ import { html, raw, type Html } from "./html";
 import { pageTitle, pager, pills, reviewNav, row, rows, shortAuthors } from "./ui";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
-import { PROVIDER_ICON, providerHref } from "./login";
+import { PROVIDER_ICON, providerButton } from "./login";
 import { fanOut } from "./notify";
 import { isMiss, matchingPositions, matchWork, parsePerson, parseWorks, recordName, recordNames, titleKeywords, eprintIdOf, vouched, workEvidence, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
 
@@ -866,7 +866,7 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
       ? html`<span class="acct-main"><span class="acct-label">${orcid.name}</span><span class="acct-sub"><a href="https://orcid.org/${orcid.providerUserId}" rel="noopener">${orcid.providerUserId}</a></span></span>
     ${button("add", "Claim")}`
       : html`<span class="acct-main"><span class="acct-label">ORCID</span><span class="acct-sub">If your name there matches, the paper links to you right away.</span></span>
-    <a class="btn btn-sm btn-outline-dark" href="${providerHref(env, "orcid", claimHref(t.id, as), true) ?? "/account"}">Connect</a>`}</li>`;
+    ${providerButton(env, "orcid", claimHref(t.id, as), true, "btn btn-sm btn-outline-dark", "Connect") ?? html`<a class="btn btn-sm btn-outline-dark" href="/account">Connect</a>`}`}</li>`;
 
   const pendingRow =
     !mine &&
@@ -1085,7 +1085,7 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
 
   const suggested = !orcid
     ? html`<div class="acct-row acct-row-top"><span class="acct-main"><span class="acct-sub">Sign in with ORCID to see papers that list your name.</span>
-    <a class="btn btn-sm btn-outline-dark mt-2" href="${providerHref(env, "orcid", FIND, true) ?? "/account"}">Connect ORCID</a></span></div>`
+    ${providerButton(env, "orcid", FIND, true, "btn btn-sm btn-outline-dark mt-2", "Connect ORCID") ?? html`<a class="btn btn-sm btn-outline-dark mt-2" href="/account">Connect ORCID</a>`}</span></div>`
     : !names
       ? html`<div class="acct-row"><span class="acct-sub">ORCID didn't answer. Try again in a minute.</span></div>`
       : !sugg.length

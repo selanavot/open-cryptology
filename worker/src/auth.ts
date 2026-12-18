@@ -7,6 +7,7 @@
 // Pages are publicly cached, so nothing signed-in is rendered into them: app.js reads the
 // display-only oc_login cookie, and the session itself is looked up only on POSTs, /api/me and
 // the no-store account page (currentUser / requireUser).
+import { forgetCredential, rememberCredential } from "./budget";
 import type { Env } from "./db";
 import { html } from "./html";
 import { messagePage } from "./layout";
@@ -392,6 +393,8 @@ export async function currentUser(env: Env, req: Request): Promise<Actor | null>
   if (!s) return null;
   const user = await loadUser(env, s.user_id);
   if (!user) return null;
+  // A real session: its requests skip the signed-out budget from now on (budget.ts).
+  await rememberCredential(env, id);
   if (Date.now() - Date.parse(s.last_seen) > TOUCH_MS) {
     await env.DB.prepare("UPDATE sessions SET last_seen = ?2, expires_at = ?3 WHERE id = ?1")
       .bind(id, nowIso(), later(SESSION_DAYS * DAY_MS))
@@ -439,10 +442,12 @@ const sessionCookies = (tok: string, user: User): string[] => [`${SESSION_COOKIE
 /** A new session; `tok` is the callback's token (callbackToken) on an OAuth sign-in, else random. */
 async function startSession(env: Env, user: User, tok = randomToken()): Promise<string[]> {
   const t = nowIso();
+  const id = await sha256hex(tok);
   // DO NOTHING: two copies of one callback that both got through make the same session.
   await env.DB.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen) VALUES (?1, ?2, ?3, ?4, ?3) ON CONFLICT (id) DO NOTHING")
-    .bind(await sha256hex(tok), user.id, t, later(SESSION_DAYS * DAY_MS))
+    .bind(id, user.id, t, later(SESSION_DAYS * DAY_MS))
     .run();
+  await rememberCredential(env, id);
   return sessionCookies(tok, user);
 }
 
@@ -555,9 +560,9 @@ async function identityDone(env: Env, req: Request, v: Verified, mode: "login" |
  *  navigation (Sec-Fetch-Site). Otherwise another site could send a signed-in browser to
  *  /auth/<provider> and, where the provider skips its consent screen, attach the person's
  *  account without them noticing. Signed in without that: "signed-in" (we just go to /account). */
-async function startMode(env: Env, req: Request, url: URL): Promise<"login" | "link" | "signed-in"> {
+async function startMode(env: Env, req: Request, link: boolean): Promise<"login" | "link" | "signed-in"> {
   if (!(await currentUser(env, req))) return "login";
-  return url.searchParams.get("link") === "1" && req.headers.get("sec-fetch-site") === "same-origin" ? "link" : "signed-in";
+  return link && req.headers.get("sec-fetch-site") === "same-origin" ? "link" : "signed-in";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -690,6 +695,7 @@ export async function handleAuth(req: Request, env: Env, url: URL, ctx?: Executi
         env.DB.prepare(`UPDATE agent_connect SET status = 'denied' WHERE status = 'approved' AND user_id = ${who}`).bind(sid),
         env.DB.prepare("DELETE FROM sessions WHERE id = ?1").bind(sid),
       ]);
+      await forgetCredential(env, sid);
     }
     const form = await req.formData().catch(() => null);
     return redirect303(safeNext(form?.get("next")?.toString()), clearCookies());
@@ -697,19 +703,31 @@ export async function handleAuth(req: Request, env: Env, url: URL, ctx?: Executi
 
   // /auth/<provider> starts a sign-in (or, with link=1 from /account, adds the account); the
   // provider sends the browser back to /auth/<provider>/callback.
+  // Starting a sign-in is a POST (the log-in buttons are small forms, login.ts), so crawlers that
+  // follow every link don't start one. A GET of the old link (an email, a bookmark, a page cached
+  // somewhere) goes to the log-in page, which keeps where it was headed.
   const pm = /^\/auth\/(github|google|orcid)(\/callback)?$/.exec(path);
+  if (pm && !pm[2] && isGet) {
+    const next = safeNext(url.searchParams.get("next"));
+    return redirect303(next === "/" ? "/account" : `/account?next=${encodeURIComponent(next)}`);
+  }
+  if (pm && !pm[2] && req.method === "POST") {
+    const p = PROVIDERS[pm[1] as Provider];
+    const label = PROVIDER_LABEL[pm[1] as Provider];
+    const redirectUri = `${authOrigin(env, url)}/auth/${pm[1]}/callback`;
+    if (!sameOrigin(req, env)) return authMessage(env, 403, "Rejected", "Cross-site requests aren't accepted.");
+    const form = await req.formData().catch(() => null);
+    const next = safeNext(form?.get("next")?.toString());
+    if (!p.ready(env)) return authMessage(env, 503, "Sign-in isn't set up", `${label} sign-in isn't configured on this server yet.`, next);
+    const mode = await startMode(env, req, form?.get("link")?.toString() === "1");
+    if (mode === "signed-in") return redirect303("/account");
+    const a = p.authorize(env, redirectUri);
+    return oauthRedirect(a.url, a.params, { n: next, m: mode }, a.pkce);
+  }
   if (pm && isGet) {
     const p = PROVIDERS[pm[1] as Provider];
     const label = PROVIDER_LABEL[pm[1] as Provider];
     const redirectUri = `${authOrigin(env, url)}/auth/${pm[1]}/callback`;
-    if (!pm[2]) {
-      const next = safeNext(url.searchParams.get("next"));
-      if (!p.ready(env)) return authMessage(env, 503, "Sign-in isn't set up", `${label} sign-in isn't configured on this server yet.`, next);
-      const mode = await startMode(env, req, url);
-      if (mode === "signed-in") return redirect303("/account");
-      const a = p.authorize(env, redirectUri);
-      return oauthRedirect(a.url, a.params, { n: next, m: mode }, a.pkce);
-    }
     const st = oauthCallbackState(req, url);
     if (!st) {
       const cancelled = url.searchParams.get("error") === "access_denied";
@@ -759,7 +777,7 @@ export async function handleAuth(req: Request, env: Env, url: URL, ctx?: Executi
     // dev-login and dev-orcid take an optional email=, as GitHub and ORCID may give one.
     if (v && v.provider !== "google") v.email = parseEmail(q.get("email") ?? "");
     if (!v) return authMessage(env, 400, "Bad dev sign-in", "See docs/ACCOUNTS.md for the dev sign-in routes.");
-    const mode = await startMode(env, req, url);
+    const mode = await startMode(env, req, q.get("link") === "1");
     if (mode === "signed-in") return redirect303("/account");
     return identityDone(env, req, v, mode, next, [], ctx);
   }

@@ -255,10 +255,8 @@
         note.textContent = (line || "").trim();
         note.hidden = !note.textContent;
       }
-      dlg.querySelectorAll(".login-buttons a").forEach(function (a) {
-        var u = new URL(a.getAttribute("href"), location.origin);
-        u.searchParams.set("next", next || here());
-        a.setAttribute("href", u.pathname + u.search);
+      dlg.querySelectorAll(".login-buttons input[name=next]").forEach(function (i) {
+        i.value = next || here();
       });
       returnTo = document.activeElement;
       dlg.showModal();

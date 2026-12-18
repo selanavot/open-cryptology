@@ -10,6 +10,7 @@ import { fmtInt, json } from "./pages";
 import { siteOrigin } from "./seo";
 import { pageTitle, pager, paperRow, pills, rows as rowsList } from "./ui";
 import { PENDING, STALE } from "./years";
+import { keptCounts } from "./prebuilt";
 
 type Status = "all" | "missing" | "outdated";
 const STATUSES: Status[] = ["all", "missing", "outdated"];
@@ -52,12 +53,23 @@ const WHERE = (status: Status) =>
     status === "missing" ? "pdf_key IS NULL" : status === "outdated" ? STALE : `(pdf_key IS NULL OR ${STALE})`
   }`;
 
+/** Missing and outdated papers per year. One scan of every paper (D1's most expensive query when it
+ *  ran on each view), so the result is kept for a few minutes (prebuilt.ts keptCounts). */
+async function countsByYear(env: Env): Promise<Record<string, [number, number]>> {
+  return keptCounts(env, async () => {
+    const r = await env.DB.prepare(
+      `SELECT year, coalesce(sum(pdf_key IS NULL), 0) AS missing, coalesce(sum(${STALE}), 0) AS outdated
+         FROM papers WHERE ${WHERE("all")} GROUP BY year`,
+    )
+      .bind(null)
+      .all<{ year: number; missing: number; outdated: number }>();
+    return Object.fromEntries((r.results ?? []).map((x) => [String(x.year), [Number(x.missing), Number(x.outdated)]]));
+  });
+}
+
 async function load(env: Env, q: Query, perPage: number) {
-  const [counts, rows] = await env.DB.batch([
-    env.DB.prepare(
-      `SELECT coalesce(sum(pdf_key IS NULL), 0) AS missing, coalesce(sum(${STALE}), 0) AS outdated
-         FROM papers WHERE ${WHERE("all")}`,
-    ).bind(q.year),
+  const [byYear, rows] = await Promise.all([
+    countsByYear(env),
     env.DB.prepare(
       // newer: 1 = ePrint's current PDF has another size than ours, 0 = same size, null = unknown.
       `SELECT id, year, num, title, authors, withdrawn, pdf_key IS NULL AS missing,
@@ -67,11 +79,15 @@ async function load(env: Env, q: Query, perPage: number) {
          CASE WHEN pdf_latest_at = updated THEN pdf_latest_size END AS eprint_size
          FROM papers WHERE ${WHERE(q.status)}
         ORDER BY year DESC, num DESC LIMIT ?2 OFFSET ?3`,
-    ).bind(q.year, perPage, (q.page - 1) * perPage),
+    )
+      .bind(q.year, perPage, (q.page - 1) * perPage)
+      .all(),
   ]);
-  const c = (counts.results?.[0] ?? {}) as { missing?: number; outdated?: number };
-  const missing = Number(c.missing ?? 0);
-  const outdated = Number(c.outdated ?? 0);
+  const c = Object.entries(byYear)
+    .filter(([y]) => q.year === null || Number(y) === q.year)
+    .reduce((a, [, [m, o]]) => ({ missing: a.missing + m, outdated: a.outdated + o }), { missing: 0, outdated: 0 });
+  const missing = c.missing;
+  const outdated = c.outdated;
   const total = q.status === "missing" ? missing : q.status === "outdated" ? outdated : missing + outdated;
   return { missing, outdated, total, rows: (rows.results ?? []) as unknown as Row[] };
 }

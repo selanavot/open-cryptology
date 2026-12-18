@@ -37,7 +37,13 @@ import { settleHeld } from "./early";
 import { handleNotifications, isNotificationsPath } from "./notifications";
 import { fanOut } from "./notify";
 import { MAIL_CRON, sendDue } from "./notifymail";
-import { busy, coalesced, isOverloaded, noteOverload, pageCached, pageKey, shedding } from "./burst";
+import { busy, coalesced, fromCopy, isOverloaded, MAX_AGE_MS, noteOverload, pageCached, pageKey, shedding } from "./burst";
+import { Budget, credentialKnown, credentialOf, gateEnv, isBudgetDenied, sha256hex, verifyCredential, withoutSession } from "./budget";
+import { kvStore, MINUTE_CRON, MISSING_COUNTS_MS, pdfFacts, refreshAfterWrite, refreshFromEvents, sweep } from "./prebuilt";
+import { paperOf } from "./reqlog";
+
+export { Budget };
+
 
 // /YYYY/NNNN, optional trailing slash, .pdf, .md (the PDF's text; /text is the same as a web page),
 // /upload, or /versions/<stamp>.pdf (one stored version, stamp = capture time YYYYMMDDThhmmssZ).
@@ -141,10 +147,25 @@ function methodNotAllowed(allow: string): Response {
   return new Response("Method not allowed\n", { status: 405, headers: { allow, "content-type": "text/plain" } });
 }
 
-async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+/** Query parameters that only say where a link was shared (ChatGPT adds utm_source=chatgpt.com). */
+const TRACKING_RE = /^(utm_\w+|ref|fbclid|gclid|mc_cid|mc_eid)$/;
+
+/** How a request reaches D1 (fetch below): `env` is behind the budget for signed-out visitors. */
+interface Reach {
+  /** Pre-built copies (KV), for signed-out views of plain URLs. */
+  store: ReturnType<typeof kvStore>;
+  /** The budget turned this request's queries away. */
+  denied: () => boolean;
+}
+
+async function route(req: Request, env: Env, ctx: ExecutionContext, reach: Reach = { store: null, denied: () => false }): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const isGet = req.method === "GET" || req.method === "HEAD";
+  // A signed-out view of a plain URL (no query but tracking tags): the same for everyone, kept pre-built.
+  const plainKey = isGet && [...url.searchParams.keys()].every((k) => TRACKING_RE.test(k)) ? pageKey(req, url, []) : null;
+  const prebuilt = (make: () => Promise<Response>, maxAgeMs = MAX_AGE_MS): Promise<Response> =>
+    plainKey ? pageCached(env, ctx, plainKey, path, make, undefined, undefined, { store: reach.store, maxAgeMs, denied: reach.denied }) : make();
 
   const guessed = isGet ? guessedPath(path) : null;
   if (guessed) return redirect(url, guessed);
@@ -172,15 +193,17 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (suffix.startsWith("/versions")) return redirect(url, `/${id}#versions`, 302);
     if (suffix === ".md") {
       if (path !== `/${id}.md`) return redirect(url, `/${id}.md`);
-      return serveText(nearestReplica(env, req), url, year, num);
+      return prebuilt(() => serveText(nearestReplica(env, req), url, year, num), 86400_000);
     }
     if (suffix.startsWith("/text")) {
       if (path !== `/${id}/text`) return redirect(url, `/${id}/text`);
-      return serveTextPage(nearestReplica(env, req), url, year, num);
+      return prebuilt(() => serveTextPage(nearestReplica(env, req), url, year, num), 86400_000);
     }
     if (suffix === ".pdf") {
       if (path !== `/${id}.pdf`) return redirect(url, `/${id}.pdf`);
-      return servePdf(env, req, year, num, ctx);
+      // Signed out: the PDF's key from the paper page's pre-built copy, so no D1 (prebuilt.ts).
+      const facts = reach.store && pageKey(req, url) ? await pdfFacts(env, id) : null;
+      return servePdf(env, req, year, num, ctx, undefined, facts);
     }
     if (path !== `/${id}`) return redirect(url, `/${id}`);
     // The same page for every signed-out visitor: kept at the edge for a minute, read from the
@@ -188,7 +211,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     // comment: made fresh from the primary, so a visitor sees their own change.
     const key = pageKey(req, url);
     const db = key ? nearestReplica(env, req) : env;
-    return pageCached(env, ctx, key, path, () => paperPage({ ...db, DB: coalesced(db.DB) }, url, year, num));
+    return pageCached(env, ctx, key, path, () => paperPage({ ...db, DB: coalesced(db.DB) }, url, year, num), undefined, undefined, {
+      // Only the plain page is pre-built; a discussion's other pages stay in the Cache API.
+      store: key === plainKey ? reach.store : null,
+      denied: reach.denied,
+    });
   }
 
   if (req.method === "OPTIONS" && path.startsWith("/api/")) {
@@ -234,20 +261,20 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (keyFile) return keyFile;
 
   const am = API_PAPER_RE.exec(path);
-  if (am) return apiPaper(env, url, Number(am[1]), Number(am[2]));
+  if (am) return prebuilt(() => apiPaper(env, url, Number(am[1]), Number(am[2])));
 
   const gm = GRID_RE.exec(path);
-  if (gm) return gridFragment(env, url.origin, Number(gm[1]));
+  if (gm) return prebuilt(() => gridFragment(env, url.origin, Number(gm[1])));
 
   const ym = YEAR_RE.exec(path);
   if (ym) {
     if (path !== `/${ym[1]}`) return redirect(url, `/${ym[1]}`);
-    return yearPage(env, url, Number(ym[1]));
+    return prebuilt(() => yearPage(env, url, Number(ym[1])));
   }
 
   switch (path) {
     case "/":
-      return homePage(env, url);
+      return prebuilt(() => homePage(env, url));
     case "/search":
       return searchPage(isGet ? nearestReplica(env, req) : env, url);
     case "/eprint":
@@ -259,11 +286,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
         ? edgeCached(url, ctx, 600, () => apiFulltext(nearestReplica(env, req), url, url.searchParams.get("q") ?? "", true))
         : apiFulltext(env, url, url.searchParams.get("q") ?? "", true);
     case "/missing":
-      return missingPage(env, url);
+      return prebuilt(() => missingPage(env, url), MISSING_COUNTS_MS);
     case "/popular":
       return popularPage(env, url);
     case "/api/missing":
-      return apiMissing(env, url);
+      return prebuilt(() => apiMissing(env, url), MISSING_COUNTS_MS);
     case "/api/events":
       return apiEvents(env, req, url);
     case "/comments":
@@ -284,13 +311,55 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     case "/robots.txt":
       return robotsTxt(env, siteOrigin(env, url));
     case "/sitemap.xml":
-      return sitemap(env, url);
+      return prebuilt(() => sitemap(env, url), 6 * MAX_AGE_MS);
     case "/sitemap-text.xml":
-      return textSitemap(env, url);
+      return prebuilt(() => textSitemap(env, url), 6 * MAX_AGE_MS);
   }
   if (path.startsWith("/api/"))
     return json({ error: "not_found", path, docs: `${url.origin}/llms.txt`, feedback: `${url.origin}/api/feedback` }, 404, "public, max-age=60");
   return notFound(env);
+}
+
+/** How a request may reach D1 (budget.ts). member: a person logged in or an agent's token that D1
+ *  has confirmed (no budget; MEMBER_LIMITER instead). Otherwise signed out, within the budget; `req`
+ *  is the request to serve (a made-up session cookie taken off, so it gets the shared copy). */
+interface Classified {
+  member: boolean;
+  req?: Request;
+  busy?: boolean;
+  limited?: boolean;
+}
+
+async function classify(req: Request, env: Env, isGet: boolean): Promise<Classified> {
+  const raw = credentialOf(req);
+  if (!raw) return { member: false };
+  // Without KV and the budget (tests, a bare local run) every credential counts, as before.
+  if (!env.PAGES || !env.BUDGET) return { member: true };
+  const hash = await sha256hex(raw);
+  let ok: boolean | null = await credentialKnown(env, hash);
+  if (!ok) {
+    try {
+      ok = await verifyCredential(env, req, raw);
+    } catch (e) {
+      if (!isOverloaded(e)) throw e;
+      ok = null;
+    }
+  }
+  if (ok) {
+    if (env.MEMBER_LIMITER && !(await env.MEMBER_LIMITER.limit({ key: hash })).success) return { member: true, limited: true };
+    return { member: true };
+  }
+  // Unknown or over the budget for checking it: a page view is served as to a signed-out visitor;
+  // a write with a bad credential goes on (its handler says what's wrong) within the budget.
+  if (isGet) return { member: false, req: withoutSession(req) };
+  return ok === null ? { member: false, busy: true } : { member: false };
+}
+
+function tooMany(): Response {
+  return new Response("Too many requests from this account. Please slow down.\n", {
+    status: 429,
+    headers: { "content-type": "text/plain; charset=utf-8", "retry-after": "60", "cache-control": "no-store" },
+  });
 }
 
 const notifyPeople = (env: Env): Promise<void> =>
@@ -330,29 +399,62 @@ export default {
       });
     }
     const https = u.protocol === "https:" && !local;
+    const isGet = req.method === "GET" || req.method === "HEAD";
+    const since = new Date(t0 - 2000).toISOString();
     try {
-      const res = bodyTooLarge(req, u.pathname) ?? (await route(req, env, ctx));
+      const sizeErr = bodyTooLarge(req, u.pathname);
+      // Who is asking decides how the request may reach D1 (budget.ts).
+      const who = sizeErr ? null : await classify(req, env, isGet);
+      if (who?.limited) {
+        logRequest(env, req, u, 429, Date.now() - t0);
+        return withBaseHeaders(tooMany(), https);
+      }
+      if (who?.busy) {
+        logRequest(env, req, u, 503, Date.now() - t0);
+        return withBaseHeaders(busy(env, u.pathname, 10), https);
+      }
+      const asked = who?.req ?? req;
+      const g = who?.member ? null : gateEnv(env, req, "anon");
+      const reqEnv = g ? g.env : env;
+      let res = sizeErr ?? (await route(asked, reqEnv, ctx, { store: kvStore(env), denied: () => !!g?.gate.denied }));
+      // Made while the budget turned its queries away (a helper that swallows errors let it
+      // through): not a page to show.
+      if (g?.gate.denied && !fromCopy(res) && res.status < 500) res = busy(env, u.pathname, 10);
       const ms = Date.now() - t0;
-      const line = logRequest(env, req, u, res.status, ms, res);
-      // Reads logging can wait out an overload (burst.ts): skipped while this isolate sheds load.
+      const line = logRequest(env, asked, u, res.status, ms, res);
+      // Reads logging can wait out an overload (burst.ts), and signed-out views stay within their
+      // own small budget (budget.ts): past it, a read isn't recorded.
       if (!shedding())
         ctx.waitUntil(
-          recordPaperRead(env, line).catch((e) => {
+          recordPaperRead(who?.member ? env : gateEnv(env, req, "log").env, line).catch((e) => {
+            if (isBudgetDenied(e)) return;
             if (isOverloaded(e)) noteOverload();
             console.error("paper read", e instanceof Error ? e.message : String(e));
           }),
         );
-      // Something may have changed: tell the people who follow it (notify.ts).
-      if (req.method !== "GET" && req.method !== "HEAD" && res.status < 400) ctx.waitUntil(notifyPeople(env));
+      if (!isGet && res.status < 400) {
+        // Something may have changed: tell the people who follow it (notify.ts), and make the
+        // pre-built pages it touched again (prebuilt.ts).
+        ctx.waitUntil(notifyPeople(reqEnv));
+        if (env.PAGES)
+          ctx.waitUntil(
+            refreshAfterWrite(reqEnv, siteOrigin(env, u), paperOf(u.pathname), since).catch((e) => {
+              if (!isOverloaded(e)) console.error("pre-built refresh", e instanceof Error ? e.message : String(e));
+            }),
+          );
+      }
       if (req.method === "HEAD" && res.body) return withBaseHeaders(new Response(null, res), https, ms);
       return withBaseHeaders(res, https, ms);
     } catch (e) {
-      // D1 turning work away under load: a short 503 the client can retry, not a 500 (burst.ts).
+      // D1 turning work away under load, or over the budget: a short 503 the client can retry, not a 500 (burst.ts).
       if (isOverloaded(e)) {
-        noteOverload();
-        console.error("overloaded", req.method, req.url, e instanceof Error ? e.message : String(e));
+        const budget = isBudgetDenied(e);
+        if (!budget) {
+          noteOverload();
+          console.error("overloaded", req.method, req.url, e instanceof Error ? e.message : String(e));
+        }
         logRequest(env, req, u, 503, Date.now() - t0);
-        return withBaseHeaders(busy(env, u.pathname), https);
+        return withBaseHeaders(busy(env, u.pathname, budget ? 10 : 30), https);
       }
       console.error("unhandled", req.method, req.url, e instanceof Error ? e.stack : String(e));
       logRequest(env, req, u, 500, Date.now() - t0);
@@ -366,6 +468,17 @@ export default {
     }
   },
   async scheduled(ctrl: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    const origin = env.SITE_URL ?? "https://opencryptology.org";
+    // Every minute: what changed since the last run, made again for signed-out visitors (prebuilt.ts).
+    if (ctrl.cron === MINUTE_CRON) {
+      ctx.waitUntil(
+        refreshFromEvents(env, origin).then(
+          (r) => r.events && console.log("pre-built refresh", JSON.stringify(r)),
+          (e) => console.error("pre-built refresh failed", e instanceof Error ? e.message : String(e)),
+        ),
+      );
+      return;
+    }
     // Every five minutes: what the metadata harvest added to the event stream (notify.ts), then the
     // emails that are due (notifymail.ts).
     if (ctrl.cron === MAIL_CRON) {
@@ -403,6 +516,13 @@ export default {
             (e) => console.error("author links email failed", e instanceof Error ? e.message : String(e)),
           ),
         );
+      // Pre-built pages nobody asked for yet, and old ones, a year at a time (prebuilt.ts).
+      ctx.waitUntil(
+        sweep(env, origin).then(
+          (r) => console.log("pre-built sweep", JSON.stringify(r)),
+          (e) => console.error("pre-built sweep failed", e instanceof Error ? e.message : String(e)),
+        ),
+      );
       // New and changed papers into the search vectors (dense.ts).
       ctx.waitUntil(
         syncVectors(env).then(
