@@ -482,7 +482,7 @@ test("a finished run says what it found: its counts make the row a review's, and
   paper(t);
   paper(t, "2025/543");
   const bot = await approvedBot(t, "AI Reviewer");
-  const line = "Scan complete (Carbon): 1 high issue, already reported by Future Work; 3 medium or below in the full report";
+  const line = "Scan complete (Carbon): 1 high issue, already reported by Future Work; lesser issues in the full report";
   const found = { critical: 0, high: 1, medium: 1, low: 2 };
 
   // while running, the fields are ignored; a done report keeps them
@@ -498,11 +498,16 @@ test("a finished run says what it found: its counts make the row a review's, and
 
   // the profile's square takes the worst severity's colour and the line as its tooltip; the legend links the word
   await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no issues found", found: { critical: 0, high: 0, medium: 0, low: 0 } }, "2025/543");
+  // medium and low are one colour, "lesser issues", never told apart
+  paper(t, "2025/544");
+  await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no high or critical issues; lesser issues in the full report", found: { critical: 0, high: 0, medium: 2, low: 1 } }, "2025/544");
   const card = /<section class="eprintCard bot-scanned"[\s\S]*?<\/section>/.exec(await t.text(`/u/${bot.id}`))?.[0] ?? "";
-  assert.match(card, /<a class="sev-high" href="\/2025\/542" title="2025\/542 · scanned · Scan complete \(Carbon\): 1 high issue, already reported by Future Work; 3 medium or below in the full report"/);
+  assert.match(card, /<a class="sev-high" href="\/2025\/542" title="2025\/542 · scanned · Scan complete \(Carbon\): 1 high issue, already reported by Future Work; lesser issues in the full report"/);
   assert.match(card, /<a href="\/2025\/543" title="2025\/543 · scanned · Scan complete \(Carbon\): no issues found"/);
   assert.match(card, /<li><i class="sev-high"><\/i>found a <a href="\/severity#high"[^>]*>high<\/a> issue<\/li>/);
-  assert.doesNotMatch(card, /sev-medium"><\/i>/);
+  assert.match(card, /<a class="sev-lesser" href="\/2025\/544" title="2025\/544 · scanned · Scan complete \(Carbon\): no high or critical issues; lesser issues in the full report"/);
+  assert.match(card, /<li><i class="sev-lesser"><\/i>found <a href="\/severity">lesser issues<\/a><\/li>/);
+  assert.doesNotMatch(card, /sev-medium|sev-low|medium|\blow\b/);
 
   // bad values are refused; a new run starts without them
   assert.equal(await errorOf(await put(t, bot, { state: "done", found: { high: "one" } })), "bad_found");
@@ -518,7 +523,7 @@ test("a finished run says what it found: its counts make the row a review's, and
   // a line with no counts is shown under the row as the bot wrote it, each severity word linked
   await put(t, bot, { state: "done", summary: line });
   b = await box(t);
-  assert.match(b, /<span class="scan-summary">Scan complete \(Carbon\): 1 <a class="scan-sev" href="\/severity#high" title="High: [^"]+">high<\/a> issue, already reported by Future Work; 3 <a class="scan-sev" href="\/severity#medium"[^>]*>medium<\/a> or below in the full report<\/span>/);
+  assert.match(b, /<span class="scan-summary">Scan complete \(Carbon\): 1 <a class="scan-sev" href="\/severity#high" title="High: [^"]+">high<\/a> issue, already reported by Future Work; lesser issues in the full report<\/span>/);
 });
 
 test("a review's row: what it posted, each Issue on a line, the rest counted in its full report", async () => {

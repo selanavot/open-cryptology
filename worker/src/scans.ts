@@ -99,8 +99,11 @@ const foundCounts = (json: string | null | undefined): Record<string, number> | 
     return null;
   }
 };
-/** The worst severity a run found, by its counts. */
-const worstFound = (found: Record<string, number> | null): string | null => SEVERITY.find((l) => (found?.[l.key] ?? 0) > 0)?.key ?? null;
+/** The worst a run found, by its counts: critical or high, or "lesser" for medium and low (never told apart, nor counted). */
+const worstFound = (found: Record<string, number> | null): string | null => {
+  const k = SEVERITY.find((l) => (found?.[l.key] ?? 0) > 0)?.key ?? null;
+  return k === "medium" || k === "low" ? "lesser" : k;
+};
 
 /** Orders two copies of one paper or manuscript, newest first: stamps are all one length and sort as
  *  dates, and a manuscript's versions are numbers ("10" is after "9"). */
@@ -769,7 +772,7 @@ interface ScanCell {
   num: number;
   read: number;
   summary: string | null; // what its newest finished read says about the paper
-  worst: string | null; // the worst severity that read found, by its counts
+  worst: string | null; // the worst that read found, by its counts: critical, high or lesser
 }
 const scannedCells = (env: Env, origin: string, botId: string, year: number): Promise<ScanCell[]> =>
   cached(origin, `scanned-cells-v2-${botId}-${year}`, 300, async () => {
@@ -820,6 +823,7 @@ function scannedGrid(botId: string, years: YearStat[], shown: YearStat, cells: S
   <li><i class="m"></i>not scanned</li>
   ${older > 0 && html`<li><i class="o"></i>older version</li>`}
   ${SEVERITY.filter((l) => worst.has(l.key)).map((l) => html`<li><i class="sev-${l.key}"></i>found a <a href="/severity#${l.key}" title="${l.label}: ${l.short}">${l.key}</a> issue</li>`)}
+  ${worst.has("lesser") && html`<li><i class="sev-lesser"></i>found <a href="/severity">lesser issues</a></li>`}
 </ul>
 </div>`;
 }
