@@ -15,7 +15,7 @@
 //     withdrawals and versions) and makes those papers, their year pages and the home page again;
 //   - anything without an event (the reads chart, a title the harvest corrected, an author link)
 //     is made again in the background when a copy older than MAX_AGE_MS is served;
-//   - the hourly sweep makes the copies no one has asked for, a year at a time, and those older
+//   - the sweep (every five minutes) makes the copies no one has asked for, a year at a time, and those older
 //     than SWEEP_AGE_MS, so a flood over papers nobody opened is still served from KV.
 // KV keeps a value at the edge for up to 30 s, and the Cache API copy lives 30 s (L1_MS), so a new
 // comment shows everywhere within about a minute.
@@ -33,7 +33,7 @@ const EVENTS_CURSOR = "meta:events";
 const SWEEP_STATE = "meta:sweep";
 /** The sweep makes a copy again once it is this old. */
 export const SWEEP_AGE_MS = 3 * 86400_000;
-/** Pages the sweep makes per run (an hourly cron): all papers in about two days. */
+/** At most this many pages per sweep run (every five minutes; its 25 s deadline usually stops it first). */
 export const SWEEP_LIMIT = 600;
 const KV_CACHE_S = 30;
 const META_MAX = 1000;
@@ -297,7 +297,7 @@ async function copiesOfYear(kv: KVNamespace, year: number): Promise<Map<number, 
   return have;
 }
 
-/** Hourly (cron): makes copies of papers that have none, or one older than SWEEP_AGE_MS, a year at a
+/** Every five minutes (cron): makes copies of papers that have none, or one older than SWEEP_AGE_MS, a year at a
  *  time from the newest, at most `limit` per run; carries on where it stopped next time. */
 export async function sweep(env: Env, origin: string, limit = SWEEP_LIMIT, deadline = Date.now() + 25_000): Promise<{ made: number; year: number }> {
   if (!env.PAGES) return { made: 0, year: 0 };
