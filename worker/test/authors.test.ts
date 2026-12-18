@@ -469,19 +469,20 @@ test("a manuscript links the accounts behind the iDs its uploader gave, before o
   let r = await t.multipart("/submit", msForm(ADA), up);
   assert.equal(r.status, 303, await r.clone().text());
   const id1 = r.headers.get("location")!.slice(1);
-  assert.deepEqual(links(t).map((l) => [l.target, l.user_id, l.position, l.via]), [[id1, ada.id, 0, "manuscript-orcid"]]);
+  const others = () => links(t).filter((l) => l.user_id !== up.id); // besides the uploader, always linked
+  assert.deepEqual(others().map((l) => [l.target, l.user_id, l.position, l.via]), [[id1, ada.id, 0, "manuscript-orcid"]]);
   assert.match(await t.text(`/${id1}`), new RegExp(`<a href="/u/${ada.id}">Ada Lovelace</a>`));
 
   r = await t.multipart("/submit", msForm(BOB, "On Lattices II", 1), up);
   assert.equal(r.status, 303, await r.clone().text());
   const id2 = r.headers.get("location")!.slice(1);
-  assert.equal(links(t).filter((l) => l.target === id2).length, 0);
+  assert.equal(others().filter((l) => l.target === id2).length, 0);
   const bob = await orcidSignIn(t, BOB, "Bob Babbage");
-  assert.deepEqual(links(t).filter((l) => l.target === id2).map((l) => [l.user_id, l.position]), [[bob.id, 1]]);
+  assert.deepEqual(others().filter((l) => l.target === id2).map((l) => [l.user_id, l.position]), [[bob.id, 1]]);
   assertLogged(t);
 });
 
-test("an uploader's own iD on someone else's name links nothing", async () => {
+test("an uploader's own iD on someone else's name doesn't link that name", async () => {
   const t = await setup();
   records.set(BOB, { given: "Bob", family: "Babbage", works: [] });
   const bob = await orcidSignIn(t, BOB, "Bob Babbage");
@@ -489,10 +490,74 @@ test("an uploader's own iD on someone else's name links nothing", async () => {
   const r = await t.multipart("/submit", msForm(BOB), bob);
   assert.equal(r.status, 303, await r.clone().text());
   const id = r.headers.get("location")!.slice(1);
-  assert.equal(links(t).filter((l) => l.target === id).length, 0);
+  const of = () => links(t).filter((l) => l.target === id).map((l) => [l.user_id, l.position, l.via]);
+  assert.deepEqual(of(), [[bob.id, 1, "uploader"]]);
   await orcidSignIn(t, BOB, "Bob Babbage");
-  assert.equal(links(t).filter((l) => l.target === id).length, 0);
-  assert.doesNotMatch(await t.text(`/${id}`), /<a href="\/u\//);
+  assert.deepEqual(of(), [[bob.id, 1, "uploader"]]);
+  const page = await t.text(`/${id}`); // his own name, not Ada's
+  assert.match(page, new RegExp(`<a href="/u/${bob.id}">Bob Babbage</a>`));
+  assert.match(page, new RegExp(`<a href="/${id}/authors/1" rel="nofollow">Ada Lovelace</a>`));
+});
+
+test("the uploader is an author at once, listed or not, and stays one", async () => {
+  const t = await setup();
+  const up = await t.person({ name: "Grace Hopper" });
+  const of = (id: string) => links(t).filter((l) => l.target === id && !l.removed_at).map((l) => [l.user_id, l.position, l.via]);
+  // Not listed: an author all the same, with no name of the list linked to them.
+  let r = await t.multipart("/submit", msForm(ADA), up);
+  const id = r.headers.get("location")!.slice(1);
+  assert.deepEqual(of(id), [[up.id, null, "uploader"]]);
+  const page = await t.text(`/${id}`);
+  assert.match(page, new RegExp(`data-not-uploader="${up.id}"> · <a class="claim-link"`));
+  assert.doesNotMatch(page, new RegExp(`<a href="/u/${up.id}">(Ada|Bob)`));
+  const profile = await t.text(`/u/${up.id}`);
+  assert.match(profile, /Author of <span class="profile-count">1</);
+  assert.doesNotMatch(profile, /Original manuscripts uploaded/);
+  // Their comment has the Author badge.
+  const c = await t.postJson(`/api/manuscripts/${id}/comments`, { title: "A note", body: "Hello." }, await t.token(up));
+  assert.ok(c.status < 300, await c.clone().text());
+  assert.match(await t.text(`/${id}`), /cm-flair-author/);
+
+  // Nothing takes them off but a maintainer.
+  const claim = await t.text(`/${id}/authors/claim`, up);
+  assert.match(claim, /You're an author of this manuscript/);
+  assert.match(claim, /as the uploader/);
+  assert.doesNotMatch(claim, /Remove me/);
+  await t.form(`/${id}/authors/claim`, { action: "remove" }, up);
+  await t.form("/authors/find", { action: "remove", paper: id }, up);
+  assert.deepEqual(of(id), [[up.id, null, "uploader"]]);
+  assert.doesNotMatch(await t.text("/authors/find", up), /Remove from my profile/);
+
+  // Listed under the account's name: that name links to them.
+  const ada = await t.person({ name: "Ada Lovelace" });
+  r = await t.multipart("/submit", msForm(null as unknown as string, "On Lattices III"), ada);
+  assert.equal(r.status, 303, await r.clone().text());
+  const id2 = r.headers.get("location")!.slice(1);
+  assert.deepEqual(of(id2), [[ada.id, 0, "uploader"]]);
+  assert.match(await t.text(`/${id2}`), new RegExp(`<a href="/u/${ada.id}">Ada Lovelace</a>`));
+  assertLogged(t);
+});
+
+test("uploaders of older manuscripts are linked by the hourly run; not one a maintainer took off", async () => {
+  const t = await setup();
+  const up = await t.person({ name: "Grace Hopper" });
+  const main = await t.person({ name: "Ada Lovelace" });
+  const ms = (id: string, who: string, removed: string | null = null) => {
+    t.d1.run("INSERT INTO manuscripts (id, day, num, uploader_id, created_at, removed_at) VALUES (?1, ?2, ?3, ?4, '2026-12-01T00:00:00Z', ?5)", id, id.slice(0, 10), Number(id.split("/")[1]), who, removed);
+    t.d1.run("INSERT INTO manuscript_versions (manuscript_id, v, title, authors, abstract, format, sha256, size, created_at) VALUES (?1, 1, 'T', '[\"Ada Lovelace\"]', '', 'pdf', '', 0, '2026-12-01')", id);
+  };
+  ms("2026-12-01/1", up.id);
+  ms("2026-12-01/2", up.id, "2026-12-02T00:00:00Z");
+  // Uploaded from an account since merged into Ada's.
+  t.d1.run("UPDATE users SET merged_into = ?1 WHERE id = ?2", main.id, up.id);
+  const { linkUploaders, unlink } = await import("../src/authors");
+  assert.equal(await linkUploaders(t.env), 1);
+  assert.deepEqual(links(t).map((l) => [l.target, l.user_id, l.position, l.via]), [["2026-12-01/1", main.id, 0, "uploader"]]);
+  assert.equal(await linkUploaders(t.env), 0);
+  await unlink(t.env, "2026-12-01/1", main.id, "maintainer42", "removed");
+  assert.equal(await linkUploaders(t.env), 0);
+  assert.ok(links(t).every((l) => l.removed_at));
+  assertLogged(t);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -726,10 +791,9 @@ test("a profile's lists come 20 at a time, in papersOf's order, each paging on i
   }
   assert.deepEqual(seen, expected);
 
-  // Uploads page by themselves, keeping the other list's page.
+  // Manuscripts they uploaded are under "Author of", not listed twice.
   const p2 = await t.text(`/u/${me.id}?a=2`);
-  assert.match(p2, /Original manuscripts uploaded <span class="profile-count">5<\/span>/);
-  assert.doesNotMatch(p2.slice(p2.indexOf('id="uploads"')), /class="pager"/);
+  assert.doesNotMatch(p2, /Original manuscripts uploaded/);
   assert.match(p2, new RegExp(`href="/u/${me.id}\\?a=3#authored" rel="next"`));
   assert.match(p2, new RegExp(`href="/u/${me.id}#authored" rel="prev"`));
 });

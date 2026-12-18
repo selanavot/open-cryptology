@@ -42,7 +42,12 @@ about the ones nobody else backs.
    author's ORCID iD; whoever signs in with that iD is linked to that author, as on ePrint, if the
    iD's ORCID record goes by that author's name (so an uploader can't put their own iD on someone
    else's name).
-3. **A maintainer** (`via = 'maintainer'`) approved a request for one paper: from someone without
+3. **The uploader** (`via = 'uploader'`) of an original manuscript is always its author, from the
+   moment it is posted, whoever the author list names: nothing to claim, and no way to take
+   themselves off. If one listed name is the account's, that name links to their profile; otherwise
+   they can say which author they are (on `/<id>/authors/claim`), or leave it. `linkUploaders`, every
+   hour, links any that were missed.
+4. **A maintainer** (`via = 'maintainer'`) approved a request for one paper: from someone without
    ORCID, whose ORCID name doesn't match, or who claims an author someone else is linked as.
 
 Nothing comes from PDFs: anyone can upload one. Names come only from ePrint's metadata.

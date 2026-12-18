@@ -301,7 +301,7 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
     <h4>Original manuscript ${m.id}</h4>
     ${withdrawnNotice(m)}
     <h3 class="paper-title tex"><a href="${fileHref}">${v.title}</a></h3>
-    <div class="ms-authors">${authors.map((a, i) => html`${i ? ", " : ""}${linked.has(i) ? html`<a href="${authorHref(m.id, i, linked)}">${a}</a>` : html`<a href="${authorHref(m.id, i, linked)}" rel="nofollow">${a}</a>`}${orcids[i] && orcidLink(orcids[i]!)}`)} · ${claimLink(m.id)}</div>
+    <div class="ms-authors">${authors.map((a, i) => html`${i ? ", " : ""}${linked.has(i) ? html`<a href="${authorHref(m.id, i, linked)}">${a}</a>` : html`<a href="${authorHref(m.id, i, linked)}" rel="nofollow">${a}</a>`}${orcids[i] && orcidLink(orcids[i]!)}`)}${!up || up.deleted ? html` · ${claimLink(m.id)}` : html`<span data-not-uploader="${up.id}"> · ${claimLink(m.id)}</span>`}</div>
     ${up && !up.deleted ? html`<div class="ms-uploader">Uploaded by ${person(up)}</div>` : html`<div class="ms-uploader">Uploaded by a deleted account</div>`}
     ${scansSection(scans, url)}
     <h5 class="mt-3">Abstract</h5>
@@ -526,6 +526,10 @@ const paperList = (ps: { id: string; title: string; authors: string[]; withdrawn
 const profileSection = (id: string, title: string, n: number, body: Html): Html =>
   html`<section class="profile-section" id="${id}"><h2 class="profile-h">${title} <span class="profile-count">${n}</span></h2>${body}</section>`;
 
+/** Of ?1's uploads, the ones not under "Author of". */
+const NOT_AUTHORED =
+  "AND NOT EXISTS (SELECT 1 FROM paper_authors a WHERE a.target = m.id AND a.removed_at IS NULL AND a.user_id IN (SELECT id FROM users WHERE id = ?1 OR merged_into = ?1))";
+
 /** Rows per page in a profile's lists. */
 const PROFILE_PAGE = 20;
 
@@ -589,8 +593,9 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
   const [pa, pm] = [at("a"), at("m")];
   const [authored, uploadsN, uploads] = await Promise.all([
     papersOfPage(env, userId, (pa - 1) * PROFILE_PAGE, PROFILE_PAGE),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM manuscripts WHERE uploader_id = ?1 AND removed_at IS NULL").bind(userId).first<number>("n"),
-    env.DB.prepare(`${LIST_SQL} AND m.uploader_id = ?1 ORDER BY m.created_at DESC, m.id DESC LIMIT ?2 OFFSET ?3`).bind(userId, PROFILE_PAGE, (pm - 1) * PROFILE_PAGE).all<Row>(),
+    // Uploaders are authors, so these are only the ones a maintainer took off that list.
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM manuscripts m WHERE uploader_id = ?1 AND removed_at IS NULL ${NOT_AUTHORED}`).bind(userId).first<number>("n"),
+    env.DB.prepare(`${LIST_SQL} AND m.uploader_id = ?1 ${NOT_AUTHORED} ORDER BY m.created_at DESC, m.id DESC LIMIT ?2 OFFSET ?3`).bind(userId, PROFILE_PAGE, (pm - 1) * PROFILE_PAGE).all<Row>(),
   ]);
   const cms = await commentCounts(env, [...authored.papers.map((p) => p.target), ...uploads.results.map((x) => x.id)]);
   const link = (a: number, m: number, anchor: string) => {
@@ -617,7 +622,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     </div>
     ${reportUser(u.id)}
   </header>
-  ${authored.total > 0 && profileSection("authored", "Author of", authored.total, html`${paperList(authored.papers.map((p) => ({ id: p.target, title: p.title, authors: p.authors })), cms)}${listPager(pa, authored.total, (k) => link(k, pm, "authored"), "Author of pages")}`)}
+  ${authored.total > 0 && profileSection("authored", "Author of", authored.total, html`${paperList(authored.papers.map((p) => ({ id: p.target, title: p.title, authors: p.authors, withdrawn: p.withdrawn })), cms)}${listPager(pa, authored.total, (k) => link(k, pm, "authored"), "Author of pages")}`)}
   <p class="profile-more" data-owner="${u.id}"${authored.total ? "" : raw(" hidden")}><a href="${authorSearchHref(u.displayName)}" rel="nofollow">Papers listing ${u.displayName}</a></p>
   ${!!uploadsN && profileSection("uploads", "Original manuscripts uploaded", uploadsN, html`${paperList(uploads.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at })), cms)}${listPager(pm, uploadsN, (k) => link(pa, k, "uploads"), "Uploads pages")}`)}`,
   });
@@ -787,8 +792,8 @@ export async function publishManuscript(env: Env, uploaderId: string, n: NewManu
   const id = await createManuscript(env, uploaderId, { ...f, viaToken: n.viaToken, since });
   if (!id) return (await same()) ?? limit;
   await queueText(env, id);
-  // Authors who already signed in with an iD given here become its authors (authors.ts).
-  if (f.orcids) await syncManuscript(env, id).catch((e) => console.error("manuscript authorship", e instanceof Error ? e.stack : String(e)));
+  // The uploader becomes its author, and so do people who already signed in with an iD given here (authors.ts).
+  await syncManuscript(env, id).catch((e) => console.error("manuscript authorship", e instanceof Error ? e.stack : String(e)));
   return { ok: true, id, duplicate: false };
 }
 

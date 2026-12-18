@@ -104,7 +104,7 @@ test("changed authors: linked accounts keep their author, private emails are kep
   const bob = await t.person({ name: "Bob Babbage" });
   const cy = await t.person({ name: "Cy" });
   const id = await posted(t, ada, { authors: [["Ada Lovelace", "ada@lab.test"], ["Bob Babbage", "bob@lab.test"], ["Cy"]] });
-  for (const [who, pos] of [[ada, 0], [bob, 1], [cy, 2]] as const)
+  for (const [who, pos] of [[bob, 1], [cy, 2]] as const) // Ada, the uploader, is linked already
     t.d1.run("INSERT INTO paper_authors (target, user_id, position, via, created_at) VALUES (?1, ?2, ?3, 'maintainer', '2026-11-15T00:00:00Z')", id, who.id, pos);
   const r = await t.multipart("/submit", form("version two", { of: id, authors: [["Bob Babbage"], ["Ada Lovelace", "ada@new.test"], ["Dee"]] }), ada);
   assert.equal(r.status, 303);

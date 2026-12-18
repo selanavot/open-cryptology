@@ -388,7 +388,7 @@ CREATE TABLE IF NOT EXISTS paper_authors (
   target      TEXT NOT NULL,                 -- '2025/542' (ePrint) or '2026-11-15/3' (manuscript)
   user_id     TEXT NOT NULL,
   position    INTEGER,                       -- index into the paper's author list; NULL until known
-  via         TEXT NOT NULL,                 -- 'orcid-work' | 'orcid-name' | 'manuscript-orcid' | 'maintainer'
+  via         TEXT NOT NULL,                 -- 'uploader' | 'orcid-work' | 'orcid-name' | 'manuscript-orcid' | 'maintainer'
   orcid       TEXT,                          -- the iD that matched (orcid-work, manuscript-orcid)
   put_code    TEXT,                          -- the ORCID work that matched (orcid-work)
   created_at  TEXT NOT NULL,
