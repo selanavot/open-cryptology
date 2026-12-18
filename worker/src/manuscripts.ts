@@ -8,6 +8,8 @@
 // author an ORCID iD (shown) and an email (never shown or served), so that people who sign in with
 // them can be recognized as authors later; neither is verified when posted.
 import { EVENT_COLS } from "./events";
+import { decodeRowid, manuscriptMarkdown, manuscriptTextPage, MS_MAX_ROWID, parseTextQuery, textDoc, textJson, type TextOf } from "./fulltext";
+import { queueText } from "./textjob";
 import { commentCounts, commentStats, type Env } from "./db";
 import { commentInfo, commentsJson, countJson, setCommentHeaders } from "./commentinfo";
 import { html, raw, safeUrl, type Html } from "./html";
@@ -25,7 +27,7 @@ import { paperReads, readsBlock, readsJson } from "./reads";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
 import { authorHref, authorSearchHref, claimLink, linkedPositions, movePositions, papersOfPage, syncManuscript } from "./authors";
 
-export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf|\/v\d{1,6}\.pdf)?\/?$/;
+export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf|\.md|\/text|\/v\d{1,6}\.pdf)?\/?$/;
 const AVATAR_RE = /^\/u\/([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
 const PROFILE_RE = /^\/u\/([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})\/?$/;
 
@@ -203,7 +205,7 @@ export async function manuscriptJson(env: Env, origin: string, id: string): Prom
   const { m, versions } = got;
   if (m.removed_at) return { id: m.id, removed: true };
   const v = versions[0];
-  const [people, comments, reads] = await Promise.all([publicUsers(env, [m.uploader_id]), commentInfo(env, m.id), paperReads(env, m.id)]);
+  const [people, comments, reads, doc] = await Promise.all([publicUsers(env, [m.uploader_id]), commentInfo(env, m.id), paperReads(env, m.id), textDoc(env, m.id)]);
   const up = people.get(m.uploader_id);
   return {
     id: m.id,
@@ -223,6 +225,7 @@ export async function manuscriptJson(env: Env, origin: string, id: string): Prom
     cite_as: `Open Cryptology ${m.id}`,
     bibtex: bibtex(m, v, origin),
     reads: readsJson(reads),
+    text: textJson(origin, { id: m.id, pdf_sha256: v.sha256 }, doc),
   };
 }
 
@@ -284,7 +287,7 @@ async function manuscriptPage(env: Env, url: URL, id: string): Promise<Response>
   const authors = authorsOf(v);
   const orcids = orcidsOf(v);
   const fileHref = `/${m.id}.pdf`;
-  const [thread, linked, reads] = await Promise.all([loadThread(env, m.id), linkedPositions(env, m.id), paperReads(env, m.id)]);
+  const [thread, linked, reads, doc] = await Promise.all([loadThread(env, m.id), linkedPositions(env, m.id), paperReads(env, m.id), textDoc(env, m.id)]);
   const scans = await loadScans(env, thread, !m.withdrawn_at);
   const head = html`<meta name="citation_title" content="${v.title}">
 ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
@@ -312,7 +315,7 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
     ${versionsLine(versions.map((x) => html`<a href="/${m.id}/v${x.v}.pdf" rel="nofollow">v${x.v} <time class="text-muted" datetime="${x.created_at}">${x.created_at.slice(0, 10)}</time></a>`))}
     ${reads && readsBlock(reads)}
     <div class="meta-links">
-      ${citeControl(bibtex(m, v, origin), html`<a href="${LICENSE_URL}" rel="license noopener">CC BY</a><a href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`)}
+      ${citeControl(bibtex(m, v, origin), html`${doc && html`<a href="/${m.id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${LICENSE_URL}" rel="license noopener">CC BY</a><a href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`)}
     </div>
     ${up && !up.deleted && !m.withdrawn_at && html`<div class="meta-links" data-uploader="${up.id}" hidden><a href="/submit?of=${m.id}" rel="nofollow">New version</a><a href="/manuscripts/withdraw?id=${m.id}" rel="nofollow">Withdraw</a></div>`}
   </div>
@@ -330,6 +333,34 @@ ${commentsSection(thread, url)}`;
     cache: url.searchParams.has("comment") || url.searchParams.has("scan") || scans.bots.some((b) => b.run) ? "no-store" : "public, max-age=120",
     headers: { link: `<${LICENSE_URL}>; rel="license"` },
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// /<id>.md and /<id>/text: the latest version's text (fulltext.ts)
+
+async function manuscriptText(env: Env, url: URL, id: string, md: boolean): Promise<Response> {
+  const got = await getManuscript(env, id);
+  if (!got) return messagePage(env, 404, "No such original manuscript", html`<p>There's no original manuscript ${id}.</p>`);
+  const { m, versions } = got;
+  if (m.removed_at) return goneResponse(env, m);
+  return (md ? manuscriptMarkdown : manuscriptTextPage)(env, url, textOf(env, url, m, versions[0]));
+}
+
+function textOf(env: Env, url: URL, m: Manuscript, v: Version): TextOf {
+  const authors = authorsOf(v);
+  return {
+    id: m.id,
+    title: v.title,
+    authors,
+    sha: v.sha256,
+    license: {
+      code: "CC BY",
+      url: LICENSE_URL,
+      label: "CC BY 4.0",
+      attribution: `“${v.title}” by ${authors.join(", ")}, Open Cryptology ${m.id}, ${siteOrigin(env, url)}/${m.id}. Licensed under CC BY 4.0 (${LICENSE_URL}).`,
+    },
+    withdrawn: m.withdrawn_at?.slice(0, 10) ?? false,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -422,6 +453,21 @@ export async function latestManuscripts(env: Env, limit: number): Promise<{ rows
 /** Manuscripts matching every term of `q` (search page), read like the ePrint search: a word or
  *  "a phrase", optionally limited to one field by `title:`, `author:` or `abstract:`. There are few
  *  enough manuscripts that a scan is fine; ePrint papers use the full-text index instead. */
+/** The newest manuscripts whose text (with title, authors and abstract) has every word of the query. */
+async function inText(env: Env, q: string, limit: number): Promise<string[]> {
+  const tq = parseTextQuery(q, true);
+  if (!env.TEXT || tq.error || !tq.fts) return [];
+  try {
+    const r = await env.TEXT.prepare(`SELECT rowid AS r FROM paper_fts WHERE paper_fts MATCH ?1 AND rowid <= ${MS_MAX_ROWID} ORDER BY rowid LIMIT ${Math.floor(limit)}`)
+      .bind(tq.fts)
+      .all<{ r: number }>();
+    return r.results.map((x) => decodeRowid(Number(x.r)).id);
+  } catch (e) {
+    console.warn("manuscript text search failed", String(e));
+    return []; // the text is optional: the rest still matches
+  }
+}
+
 async function matchingManuscripts(env: Env, q: string, limit: number): Promise<Row[]> {
   const cols: Record<string, string> = { title: "v.title", author: "v.authors", authors: "v.authors", abstract: "v.abstract" };
   const terms: { col: string; like: string }[] = [];
@@ -436,9 +482,12 @@ async function matchingManuscripts(env: Env, q: string, limit: number): Promise<
   }
   terms.splice(8);
   if (!terms.length) return [];
-  const where = terms.map((t, i) => `AND lower(${t.col}) LIKE ?${i + 1}`).join(" ");
-  const r = await env.DB.prepare(`${LIST_SQL} ${where} ORDER BY m.created_at DESC LIMIT ${Math.floor(limit)}`)
-    .bind(...terms.map((t) => t.like))
+  const where = terms.map((t, i) => `lower(${t.col}) LIKE ?${i + 1}`).join(" AND ");
+  const byText = `?${terms.length + 1}`;
+  const r = await env.DB.prepare(
+    `${LIST_SQL} AND ((${where}) OR m.id IN (SELECT value FROM json_each(${byText}))) ORDER BY (${where}) DESC, m.created_at DESC LIMIT ${Math.floor(limit)}`,
+  )
+    .bind(...terms.map((t) => t.like), JSON.stringify(await inText(env, q, limit)))
     .all<Row>();
   return r.results;
 }
@@ -737,6 +786,7 @@ export async function publishManuscript(env: Env, uploaderId: string, n: NewManu
   // The insert re-checks the daily limit and duplicates itself, so parallel posts can't get past them.
   const id = await createManuscript(env, uploaderId, { ...f, viaToken: n.viaToken, since });
   if (!id) return (await same()) ?? limit;
+  await queueText(env, id);
   // Authors who already signed in with an iD given here become its authors (authors.ts).
   if (f.orcids) await syncManuscript(env, id).catch((e) => console.error("manuscript authorship", e instanceof Error ? e.stack : String(e)));
   return { ok: true, id, duplicate: false };
@@ -810,6 +860,7 @@ export async function publishVersion(env: Env, userId: string, id: string, n: Ne
     await env.PDFS.delete(key).catch(() => {});
     return refuse(409, "conflict", "The manuscript changed while you were posting. Look at it and try again.");
   }
+  await queueText(env, id);
   await syncManuscript(env, id).catch((e) => console.error("manuscript authorship", e instanceof Error ? e.stack : String(e)));
   return { ok: true, id, duplicate: false };
 }
@@ -1050,5 +1101,6 @@ export async function handleManuscripts(req: Request, env: Env, url: URL): Promi
   const want = `/${id}${mm[3] ?? ""}`;
   if (path !== want) return new Response(null, { status: 301, headers: { location: want + url.search } });
   const v = /^\/v(\d+)/.exec(mm[3] ?? "");
+  if (mm[3] === ".md" || mm[3] === "/text") return manuscriptText(env, url, id, mm[3] === ".md");
   return mm[3] ? manuscriptFile(env, req, id, v ? Number(v[1]) : null) : manuscriptPage(env, url, id);
 }

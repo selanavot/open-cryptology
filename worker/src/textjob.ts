@@ -2,13 +2,14 @@
 // again within a minute, by the open-cryptology-text Worker (worker/wrangler.text.jsonc,
 // src/textworker.ts) and its container, which runs pipeline/extract_text.py's own code
 // (pipeline/text_server.py). The scheduled job (.github/workflows/text.yml) stays the sweeper.
-//   - publishUpload (publish.ts) sends the paper to the queue as soon as the new PDF is live;
+//   - publishUpload (publish.ts) sends the paper to the queue as soon as the new PDF is live, and
+//     manuscripts.ts a manuscript when it or a new version is posted;
 //   - sweepEvents, every 15 minutes, sends the papers of paper.version events since its last run,
 //     so a PDF changed elsewhere (pipeline/repair_truncated.py) is caught too;
 //   - extractPaper, the queue's consumer, one paper at a time: PDF from R2 to the container, its
 //     statements into TEXT as one batch.
 import type { Env } from "./db";
-import { pageRowid } from "./fulltext";
+import { MANUSCRIPT_ID, pageRowid, textKey } from "./fulltext";
 
 export interface TextMessage {
   paper: string;
@@ -27,7 +28,7 @@ export async function queueText(env: Env, paperId: string): Promise<void> {
   }
 }
 
-/** Send the papers of paper.version events newer than the cursor. The first run only sets the cursor. */
+/** Send the papers of paper.version events newer than the cursor, and manuscripts posted, changed or removed. The first run only sets the cursor. */
 export async function sweepEvents(env: Env): Promise<number> {
   const cur = await env.DB.prepare("SELECT value FROM meta WHERE key = ?1").bind(CURSOR).first<string>("value");
   const setCursor = (id: number) =>
@@ -38,7 +39,7 @@ export async function sweepEvents(env: Env): Promise<number> {
     return 0;
   }
   const rows = (
-    await env.DB.prepare("SELECT id, target FROM events WHERE id > ?1 AND type = 'paper.version' ORDER BY id LIMIT 500")
+    await env.DB.prepare("SELECT id, target FROM events WHERE id > ?1 AND type IN ('paper.version', 'manuscript.new', 'manuscript.version', 'manuscript.removed') ORDER BY id LIMIT 500")
       .bind(Number(cur))
       .all<{ id: number; target: string }>()
   ).results;
@@ -49,7 +50,8 @@ export async function sweepEvents(env: Env): Promise<number> {
   return papers.length;
 }
 
-/** The paper row the container needs for its statements (extract_text.paper_stmts). */
+/** The paper row the container needs for its statements (extract_text.paper_stmts). A manuscript's year
+ *  and num are its textKey (fulltext.ts). */
 export interface PaperRow {
   id: string;
   year: number;
@@ -107,11 +109,15 @@ function deleteText(text: D1Database, id: string, year: number, num: number) {
  */
 export async function extractPaper(env: Env, paperId: string, extract: Extract): Promise<string> {
   const text = env.TEXT!;
-  const m = /^(\d{4})\/(\d{3,5})$/.exec(paperId);
-  if (!m) return "not a paper id";
-  const [year, num] = [Number(m[1]), Number(m[2])];
+  const key = textKey(paperId);
+  if (!key) return "not a paper id";
+  const [year, num] = key;
+  // A manuscript's text is its latest version's; a removed one has none.
   const p = await env.DB.prepare(
-    "SELECT id, year, num, title, authors, abstract, pdf_key, lower(pdf_sha256) AS sha FROM papers WHERE id = ?1",
+    MANUSCRIPT_ID.test(paperId)
+      ? `SELECT m.id, v.title, v.authors, v.abstract, v.file_key AS pdf_key, lower(v.sha256) AS sha FROM manuscripts m JOIN manuscript_versions v ON v.manuscript_id = m.id
+          WHERE m.id = ?1 AND m.removed_at IS NULL ORDER BY v.v DESC LIMIT 1`
+      : "SELECT id, title, authors, abstract, pdf_key, lower(pdf_sha256) AS sha FROM papers WHERE id = ?1",
   )
     .bind(paperId)
     .first<PaperRow & { pdf_key: string | null; sha: string | null }>();
@@ -123,7 +129,7 @@ export async function extractPaper(env: Env, paperId: string, extract: Extract):
   if (doc && p.sha && doc.sha === p.sha) return "text already from this PDF";
   const obj = await env.PDFS.get(p.pdf_key);
   if (!obj) return `no file at ${p.pdf_key}`; // nothing to retry; the scheduled job reports it
-  const row: PaperRow = { id: p.id, year: p.year, num: p.num, title: p.title, authors: p.authors, abstract: p.abstract };
+  const row: PaperRow = { id: p.id, year, num, title: p.title, authors: p.authors, abstract: p.abstract };
   const res = await extract(obj.body, obj.size, row);
   if (res.status === 422) return `broken PDF: ${((await res.json()) as { broken: string }).broken}`;
   if (!res.ok) throw new Error(`container: ${res.status} ${(await res.text()).slice(0, 300)}`);
