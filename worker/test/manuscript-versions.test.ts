@@ -3,6 +3,7 @@
 // Run: npm --prefix worker test
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { testWorker, type TestWorker, type Who } from "./harness";
 import { makePdf } from "./makepdf";
 import { phraseLikes } from "../src/manuscripts";
@@ -37,6 +38,11 @@ async function posted(t: TestWorker, who: Who, f?: Parameters<typeof form>[1]) {
 }
 type Ms = { version: number; title: string; versions: { v: number; pdf_url: string; sha256: string }[]; withdrawn: { reason: string | null } | null; error?: string; duplicate?: boolean };
 const get = async (t: TestWorker, id: string) => (await (await t.get(`/api/manuscripts/${id}`)).json()) as Ms;
+
+test("the uploader's links stay hidden from everyone else: the stylesheet doesn't undo their hidden attribute", () => {
+  const css = readFileSync(new URL("../public/static/style.css", import.meta.url), "utf8");
+  assert.match(css, /^\.meta-links\[hidden\] \{ display: none; \}/m);
+});
 
 test("the uploader posts a new version from the form; the old one keeps its link", async () => {
   const t = await testWorker();

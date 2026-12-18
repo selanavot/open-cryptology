@@ -385,6 +385,7 @@ span.authorName { font-style: italic; }
 .versions-rest { display: none; flex-basis: 100%; }
 .meta-versions > details[open] ~ .versions-rest { display: flex; flex-wrap: wrap; gap: .2rem .85rem; }
 .meta-links { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: 1.25rem; font-size: .875rem; }
+.meta-links[hidden] { display: none; } /* the uploader's New version and Withdraw, until app.js shows them */
 /* "Is this you?" on an author's page: an invitation, in the site's yellow. */
 .author-claim { display: inline-block; margin-top: .25rem; padding: .6rem .85rem; border: 1px solid var(--nav); border-radius: .5rem;
   background: #fff8e0; color: var(--text); font-size: .9rem; line-height: 1.35; text-decoration: none; }
