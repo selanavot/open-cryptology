@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeD1, testWorker } from "./harness";
-import { BREAK_MS, FRESH_MS, coalesced, isOverloaded, noteOverload, pageCached, pageKey, resetShedding, shedding } from "../src/burst";
+import { BREAK_MS, FRESH_MS, L1_MS, REMAKE_GAP_MS, coalesced, isOverloaded, noteOverload, pageCached, pageKey, resetRebuilds, resetShedding, shedding, type PageStore, type StoredPage } from "../src/burst";
 
 const OVERLOAD = "D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window";
 
@@ -175,6 +175,60 @@ test("the copy is served for a minute, made again after, and kept for when D1 is
   mode = "ok";
   assert.equal((await view()).status, 200);
   resetShedding();
+});
+
+test("a copy from before a deploy: one remake, tried again after a gap if the budget said no, none while D1 is overloaded", async () => {
+  resetShedding();
+  resetRebuilds();
+  const { cache } = fakeCache();
+  const env = (await testWorker()).env;
+  const key = "https://opencryptology.org/2026/2";
+  const body = (s: string) => new TextEncoder().encode(s);
+  // A store of one page; like KV's, its put skips a body with the digest it is told is unchanged.
+  let copy: StoredPage = { status: 200, headers: [["content-type", "text/html"]], body: body("old"), at: 0, hash: "old", outdated: true };
+  const puts: Array<string | undefined> = [];
+  const store: PageStore = {
+    get: async () => copy,
+    put: async (_k, res, at, unchangedFrom) => {
+      const text = await res.text();
+      puts.push(unchangedFrom);
+      if (unchangedFrom !== text) copy = { status: 200, headers: [["content-type", "text/html"]], body: body(text), at, hash: text };
+    },
+    drop: async () => {},
+  };
+  let clock = 1_000_000;
+  let made = 0;
+  let denied = false;
+  const make = async () => (made++, new Response("new", { headers: { "content-type": "text/html" } }));
+  const view = async () => {
+    const x = ctx();
+    const r = await pageCached(env, x.c, key, "/2026/2", make, cache, () => clock, { store, denied: () => denied });
+    await x.settle();
+    return r.text();
+  };
+  // D1 overloaded a moment ago: the copy, and no build.
+  noteOverload(clock);
+  assert.equal(await view(), "old");
+  assert.equal(made, 0);
+  clock += BREAK_MS + L1_MS;
+  // The budget says no: still the copy; this isolate tries again only after the gap.
+  denied = true;
+  assert.equal(await view(), "old");
+  assert.equal(made, 1);
+  denied = false;
+  clock += L1_MS;
+  assert.equal(await view(), "old");
+  assert.equal(made, 1);
+  clock += REMAKE_GAP_MS;
+  assert.equal(await view(), "old");
+  assert.equal(made, 2);
+  assert.deepEqual(puts, [undefined]); // written whatever its digest, to carry the new version
+  assert.equal(copy.outdated, undefined);
+  // Made again: served from then on, with no more builds.
+  clock += L1_MS + REMAKE_GAP_MS;
+  assert.equal(await view(), "new");
+  assert.equal(made, 2);
+  resetRebuilds();
 });
 
 test("pages marked no-store (a bot run in progress) and errors are not kept", async () => {

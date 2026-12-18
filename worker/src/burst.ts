@@ -163,6 +163,10 @@ export const FRESH_MS = 60_000;
 export const L1_MS = 30_000;
 /** A pre-built copy older than this is still served, and made again in the background. */
 export const MAX_AGE_MS = 3600_000;
+/** After an isolate set off the remake of a copy from before a deploy (StoredPage.outdated), it
+ *  leaves that page alone this long: KV can answer with the old copy for half a minute more, and
+ *  a remake the budget turned away is tried again after it. */
+export const REMAKE_GAP_MS = 60_000;
 /** How long the Cache API keeps a copy for overloads. */
 const KEEP_S = 86400;
 const AT = "x-oc-made-at";
@@ -220,6 +224,9 @@ export interface StoredPage {
   /** Its body's digest, to skip writing a copy that didn't change. */
   hash: string;
   facts?: unknown;
+  /** Made before a deploy changed the site's script or styles (layout.ts ASSET_VER), which the
+   *  page links by that version: served this once more, and made again at once. */
+  outdated?: boolean;
 }
 
 /** Where pre-built pages are kept (prebuilt.ts kvStore). */
@@ -268,8 +275,10 @@ export function resetRebuilds(): void {
 /**
  * A page that's the same for every signed-out visitor (it reads no cookie):
  *   1. this data center's Cache API copy, when one is under FRESH_MS old (L1_MS with a store);
- *   2. the pre-built copy (opts.store), whatever its age; one older than opts.maxAgeMs is made
- *      again in the background;
+ *   2. the pre-built copy (opts.store), whatever its age; one older than opts.maxAgeMs, or from
+ *      before a deploy changed the script or styles (StoredPage.outdated), is made again in the
+ *      background. The Cache API copy in 1 isn't checked for that: it is gone in L1_MS, and until
+ *      then it keeps this data center's other isolates from making the same page again;
  *   3. `make`. A 200 or 404 it returns is kept in both (not one marked no-store, such as a page
  *      with a bot run in progress; that one's pre-built copy is dropped).
  * If `make` fails with D1 overloaded or over the budget (budget.ts), or this isolate is shedding
@@ -310,11 +319,15 @@ export async function pageCached(
       if (req) ctx.waitUntil(cache!.put(req, l1Copy(storedResponse(p), t)).catch(() => {}));
       const maxAge = opts.maxAgeMs ?? MAX_AGE_MS;
       const last = rebuiltAt.get(key) ?? 0;
-      if (t - p.at > maxAge && t - last > maxAge && !rebuilding.has(key)) {
+      // A deploy outdates every copy at once, so the visitor still gets theirs and each page costs
+      // one background build, within the budget like any other; none while D1 is overloaded.
+      const due = p.outdated ? t - last > REMAKE_GAP_MS : t - p.at > maxAge && t - last > maxAge;
+      if (due && !rebuilding.has(key) && !shedding(t)) {
         rebuilding.add(key);
         rebuiltAt.set(key, t);
+        // An outdated copy is written again even if it comes out the same, to carry the new version.
         ctx.waitUntil(
-          remake(key, make, store, cache, req, now, opts, p.hash).finally(() => rebuilding.delete(key)),
+          remake(key, make, store, cache, req, now, opts, p.outdated ? undefined : p.hash).finally(() => rebuilding.delete(key)),
         );
       }
       const r = storedResponse(p);
@@ -362,7 +375,7 @@ function keep(key: string | null, res: Response, store: PageStore | null, cache:
 }
 
 /** The background remake of an old pre-built copy; quietly gives up over the budget. */
-async function remake(key: string, make: () => Promise<Response>, store: PageStore, cache: Cache | null, req: Request | null, now: () => number, opts: CacheOpts, hash: string): Promise<void> {
+async function remake(key: string, make: () => Promise<Response>, store: PageStore, cache: Cache | null, req: Request | null, now: () => number, opts: CacheOpts, hash?: string): Promise<void> {
   try {
     const res = await make();
     if (opts.denied?.()) return;
