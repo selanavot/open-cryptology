@@ -180,9 +180,9 @@ async function fromEvents(env: Env, cursor: number): Promise<number> {
         else if (c.reply_to === null) notes.push({ ...base, user, kind: "post", ...(c.bot ? { grp: postGroup(target, c.owner, e.at) } : {}) });
         else notes.push({ ...base, user, kind: answered ? "reply_you" : "reply" });
       }
-    } else if (e.type === "paper.version" || e.type === "manuscript.version" || e.type === "paper.withdrawn") {
+    } else if (e.type === "paper.version" || e.type === "manuscript.version" || e.type === "paper.withdrawn" || e.type === "manuscript.withdrawn") {
       // News to readers, not to the authors, whose doing it is.
-      const kind = e.type === "paper.withdrawn" ? "withdrawn" : "version";
+      const kind = e.type.endsWith(".withdrawn") ? "withdrawn" : "version";
       for (const user of f.people(target))
         if (f.choice(user, target, 0) && !f.isAuthor(user, target))
           notes.push({ user, key: `e:${e.id}`, kind, target, at: e.at, ...(kind === "version" ? { data: { first: first.get(target) === d.version } } : {}) });

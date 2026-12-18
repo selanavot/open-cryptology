@@ -23,17 +23,17 @@ import { botCommentFeed, commentsSection, loadThread } from "./comments";
 import { loadScans, scannedCard, scansSection } from "./scans";
 import { paperReads, readsBlock, readsJson } from "./reads";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
-import { authorHref, authorSearchHref, claimLink, linkedPositions, papersOfPage, syncManuscript } from "./authors";
+import { authorHref, authorSearchHref, claimLink, linkedPositions, movePositions, papersOfPage, syncManuscript } from "./authors";
 
 export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf|\/v\d{1,6}\.pdf)?\/?$/;
 const AVATAR_RE = /^\/u\/([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
 const PROFILE_RE = /^\/u\/([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})\/?$/;
 
 export const isManuscriptPath = (path: string): boolean =>
-  MS_RE.test(path) || AVATAR_RE.test(path) || PROFILE_RE.test(path) || ["/manuscripts", "/submit", "/terms", "/manuscripts/remove"].includes(path);
+  MS_RE.test(path) || AVATAR_RE.test(path) || PROFILE_RE.test(path) || ["/manuscripts", "/submit", "/terms", "/manuscripts/remove", "/manuscripts/withdraw"].includes(path);
 
 export const MAX_PDF = 30 * 1024 * 1024; // bytes; Workers accept request bodies up to 100 MB
-const MAX_PER_DAY = 20; // new manuscripts per account per 24 hours
+const MAX_PER_DAY = 20; // new manuscripts per account per 24 hours, and as many new versions
 // Site-wide, per 24 hours: accounts are free and R2 is on a personal bill.
 const SITE_PER_DAY = 300;
 const SITE_BYTES_PER_DAY = 2 * 1024 ** 3;
@@ -314,6 +314,7 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
     <div class="meta-links">
       ${citeControl(bibtex(m, v, origin), html`<a href="${LICENSE_URL}" rel="license noopener">CC BY</a><a href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`)}
     </div>
+    ${up && !up.deleted && !m.withdrawn_at && html`<div class="meta-links" data-uploader="${up.id}" hidden><a href="/submit?of=${m.id}" rel="nofollow">New version</a><a href="/manuscripts/withdraw?id=${m.id}" rel="nofollow">Withdraw</a></div>`}
   </div>
 </div>
 ${commentsSection(thread, url)}`;
@@ -580,6 +581,8 @@ interface Form {
   title: string;
   authors: AuthorIn[];
   abstract: string;
+  /** The manuscript this is a new version of. */
+  of?: string;
   err?: string;
 }
 
@@ -592,16 +595,17 @@ function submitPage(env: Env, f: Form, status = 200): Response {
       <button type="button" class="sb-remove" aria-label="Remove this author" hidden>×</button></div>`,
   );
   return page(env, {
-    title: "Submit an original manuscript",
+    title: f.of ? `New version of ${f.of}` : "Submit an original manuscript",
     status,
     katex: true, // the abstract preview
     ...NO_STORE,
     width: "narrow",
     body: html`<div class="sb">
-  <h1 class="page-title">Submit an original manuscript</h1>
-  <p class="text-muted">Published right away, without review.</p>
+  <h1 class="page-title">${f.of ? html`New version of <a href="/${f.of}">${f.of}</a>` : "Submit an original manuscript"}</h1>
+  <p class="text-muted">Published right away, without review.${f.of && " Earlier versions stay public."}</p>
   ${f.err && html`<p class="settings-notice settings-notice-err" role="alert">${f.err}</p>`}
   <form class="ms-form" method="post" action="/submit" enctype="multipart/form-data">
+    ${f.of && html`<input type="hidden" name="of" value="${f.of}">`}
     <label class="form-label" for="sb-file">Manuscript</label>
     <label class="sb-drop" for="sb-file">
       <input type="file" id="sb-file" name="file" accept="application/pdf,.pdf" required>
@@ -652,71 +656,178 @@ export const cleanAuthors = (xs: (string | AuthorIn)[]): AuthorIn[] =>
     .map((a) => ({ name: String(a.name ?? "").replace(/\s+/g, " ").trim(), orcid: String(a.orcid ?? "").trim(), email: String(a.email ?? "").trim() }))
     .filter((a) => a.name || a.orcid || a.email);
 
-/** Check and publish a new manuscript: the same rules for the form and the API. An identical PDF
- *  from the same account in the last 24 hours returns that manuscript instead of a copy, so an
- *  agent can safely retry. */
-export async function publishManuscript(env: Env, uploaderId: string, n: NewManuscript): Promise<PublishResult> {
-  const fail = (status: number, code: string, message: string): PublishResult => ({ ok: false, status, code, message });
+type Refusal = Extract<PublishResult, { ok: false }>;
+const refuse = (status: number, code: string, message: string): Refusal => ({ ok: false, status, code, message });
+
+interface Checked {
+  title: string;
+  authors: string[];
+  orcids: (string | null)[] | null;
+  emails: { position: number; email: string }[];
+  abstract: string;
+  pdf: ArrayBuffer;
+  sha: string;
+}
+
+/** The rules for a post's fields and file, for a new manuscript and a new version. */
+async function checkFields(n: NewManuscript): Promise<Checked | Refusal> {
   const title = cleanTitle(n.title);
   const rows = cleanAuthors(n.authors);
   const authors = rows.map((a) => a.name);
   const abstract = n.abstract.trim();
-  if (!n.file || !n.file.size) return fail(400, "no_pdf", "Choose a PDF file.");
-  if (n.file.size > MAX_PDF) return fail(413, "too_large", "That file is over 30 MB.");
+  if (!n.file || !n.file.size) return refuse(400, "no_pdf", "Choose a PDF file.");
+  if (n.file.size > MAX_PDF) return refuse(413, "too_large", "That file is over 30 MB.");
   const pdf = await n.file.arrayBuffer();
-  if (new TextDecoder("latin1").decode(new Uint8Array(pdf, 0, Math.min(5, pdf.byteLength))) !== "%PDF-") return fail(415, "not_pdf", "That file isn't a PDF.");
-  if (!title) return fail(400, "no_title", "Add a title.");
-  if (title.length > 300) return fail(400, "title_too_long", "The title is over 300 characters.");
-  if (!authors.length) return fail(400, "no_authors", "Add at least one author.");
-  if (authors.length > 100 || authors.some((a) => a.length > 200)) return fail(400, "authors_too_long", "That's too many authors, or a very long name.");
+  if (new TextDecoder("latin1").decode(new Uint8Array(pdf, 0, Math.min(5, pdf.byteLength))) !== "%PDF-") return refuse(415, "not_pdf", "That file isn't a PDF.");
+  if (!title) return refuse(400, "no_title", "Add a title.");
+  if (title.length > 300) return refuse(400, "title_too_long", "The title is over 300 characters.");
+  if (!authors.length) return refuse(400, "no_authors", "Add at least one author.");
+  if (authors.length > 100 || authors.some((a) => a.length > 200)) return refuse(400, "authors_too_long", "That's too many authors, or a very long name.");
   const who = (i: number) => `author ${i + 1}${rows[i].name ? ` (${rows[i].name})` : ""}`;
   const unnamed = rows.findIndex((a) => !a.name);
-  if (unnamed >= 0) return fail(400, "author_name", `Add a name for ${who(unnamed)}.`);
+  if (unnamed >= 0) return refuse(400, "author_name", `Add a name for ${who(unnamed)}.`);
   const orcids = rows.map((a) => (a.orcid ? parseOrcid(a.orcid) : null));
   const badOrcid = rows.findIndex((a, i) => a.orcid && !orcids[i]);
   if (badOrcid >= 0)
-    return fail(400, "bad_orcid", `The ORCID iD for ${who(badOrcid)} isn't valid.`);
+    return refuse(400, "bad_orcid", `The ORCID iD for ${who(badOrcid)} isn't valid.`);
   const emails = rows.map((a) => (a.email ? parseEmail(a.email) : null));
   const badEmail = rows.findIndex((a, i) => a.email && !emails[i]);
-  if (badEmail >= 0) return fail(400, "bad_email", `The email for ${who(badEmail)} isn't valid.`);
-  if (!abstract) return fail(400, "no_abstract", "Add an abstract.");
-  if (abstract.length > 5000) return fail(400, "abstract_too_long", "The abstract is over 5,000 characters.");
-  if (!n.license.accepted) return fail(400, "license_not_accepted", n.license.message);
-  const sha = await sha256Hex(pdf);
-  const since = new Date(Date.now() - 86_400_000).toISOString();
-  const orcidList = orcids.some(Boolean) ? orcids : null;
-  const same = () => sameFileAs(env, uploaderId, sha, since, { title, authors, orcids: orcidList, abstract });
-  const dup = await same();
-  if (dup) return dup;
-  const [mine, site] = await env.DB.batch([
-    env.DB.prepare("SELECT count(*) AS n FROM manuscripts WHERE uploader_id = ?1 AND created_at > ?2").bind(uploaderId, since),
-    env.DB.prepare("SELECT count(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM manuscript_versions WHERE created_at > ?1").bind(since),
-  ]);
-  if (((mine.results[0] as { n: number })?.n ?? 0) >= MAX_PER_DAY) return fail(429, "daily_limit", `You can post up to ${MAX_PER_DAY} manuscripts a day. Try again tomorrow.`);
-  const s = site.results[0] as { n: number; bytes: number } | undefined;
-  if ((s?.n ?? 0) >= SITE_PER_DAY || (s?.bytes ?? 0) + pdf.byteLength > SITE_BYTES_PER_DAY)
-    return fail(429, "site_daily_limit", "The site has taken as many new manuscripts as it can for today. Please try again tomorrow.");
-  // Last, as it's the slow part: the same safety checks as uploads to the ePrint mirror.
-  const check = await inspectPdf(pdf);
-  if (check.problem) return fail(422, "unreadable_pdf", `We couldn't read that PDF (${check.problem.slice(0, 120)}). Try exporting it again.`);
-  if (check.active)
-    return fail(422, "active_content", `That PDF contains ${check.active === "scripts" ? "JavaScript" : check.active}, which we don't host. Export it again without it (for example with "Print to PDF").`);
-  // The insert re-checks the daily limit and duplicates itself, so parallel posts can't get past them.
-  const id = await createManuscript(env, uploaderId, {
+  if (badEmail >= 0) return refuse(400, "bad_email", `The email for ${who(badEmail)} isn't valid.`);
+  if (!abstract) return refuse(400, "no_abstract", "Add an abstract.");
+  if (abstract.length > 5000) return refuse(400, "abstract_too_long", "The abstract is over 5,000 characters.");
+  if (!n.license.accepted) return refuse(400, "license_not_accepted", n.license.message);
+  return {
     title,
     authors,
-    orcids: orcidList,
+    orcids: orcids.some(Boolean) ? orcids : null,
     emails: emails.flatMap((email, position) => (email ? [{ position, email }] : [])),
     abstract,
     pdf,
-    sha,
-    viaToken: n.viaToken,
-    since,
-  });
-  if (!id) return (await same()) ?? fail(429, "daily_limit", `You can post up to ${MAX_PER_DAY} manuscripts a day. Try again tomorrow.`);
+    sha: await sha256Hex(pdf),
+  };
+}
+
+/** What the site takes in a day, then (last, as it's the slow part) the same safety checks as uploads to the ePrint mirror. */
+async function checkFile(env: Env, pdf: ArrayBuffer, since: string): Promise<Refusal | null> {
+  const s = await env.DB.prepare("SELECT count(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM manuscript_versions WHERE created_at > ?1").bind(since).first<{ n: number; bytes: number }>();
+  if ((s?.n ?? 0) >= SITE_PER_DAY || (s?.bytes ?? 0) + pdf.byteLength > SITE_BYTES_PER_DAY)
+    return refuse(429, "site_daily_limit", "The site has taken as many new manuscripts as it can for today. Please try again tomorrow.");
+  const check = await inspectPdf(pdf);
+  if (check.problem) return refuse(422, "unreadable_pdf", `We couldn't read that PDF (${check.problem.slice(0, 120)}). Try exporting it again.`);
+  if (check.active)
+    return refuse(422, "active_content", `That PDF contains ${check.active === "scripts" ? "JavaScript" : check.active}, which we don't host. Export it again without it (for example with "Print to PDF").`);
+  return null;
+}
+
+/** Check and publish a new manuscript: the same rules for the form and the API. An identical PDF
+ *  from the same account in the last 24 hours returns that manuscript instead of a copy, so an
+ *  agent can safely retry. */
+export async function publishManuscript(env: Env, uploaderId: string, n: NewManuscript): Promise<PublishResult> {
+  const f = await checkFields(n);
+  if ("ok" in f) return f;
+  const since = new Date(Date.now() - 86_400_000).toISOString();
+  const same = () => sameFileAs(env, uploaderId, f.sha, since, f);
+  const dup = await same();
+  if (dup) return dup;
+  const limit = refuse(429, "daily_limit", `You can post up to ${MAX_PER_DAY} manuscripts a day. Try again tomorrow.`);
+  const mine = await env.DB.prepare("SELECT count(*) AS n FROM manuscripts WHERE uploader_id = ?1 AND created_at > ?2").bind(uploaderId, since).first<number>("n");
+  if ((mine ?? 0) >= MAX_PER_DAY) return limit;
+  const bad = await checkFile(env, f.pdf, since);
+  if (bad) return bad;
+  // The insert re-checks the daily limit and duplicates itself, so parallel posts can't get past them.
+  const id = await createManuscript(env, uploaderId, { ...f, viaToken: n.viaToken, since });
+  if (!id) return (await same()) ?? limit;
   // Authors who already signed in with an iD given here become its authors (authors.ts).
-  if (orcidList) await syncManuscript(env, id).catch((e) => console.error("manuscript authorship", e instanceof Error ? e.stack : String(e)));
+  if (f.orcids) await syncManuscript(env, id).catch((e) => console.error("manuscript authorship", e instanceof Error ? e.stack : String(e)));
   return { ok: true, id, duplicate: false };
+}
+
+/** The manuscript, if this account may change it: the uploader's, not withdrawn, not removed. */
+async function ownManuscript(env: Env, userId: string, id: string): Promise<{ m: Manuscript; versions: Version[] } | Refusal> {
+  const got = await getManuscript(env, id);
+  if (!got || got.m.removed_at) return refuse(404, "not_found", "No such original manuscript.");
+  const owner = await env.DB.prepare("SELECT COALESCE(merged_into, id) AS id FROM users WHERE id = ?1").bind(got.m.uploader_id).first<string>("id");
+  if (owner !== userId) return refuse(403, "not_yours", "Only the account that uploaded a manuscript can change it.");
+  if (got.m.withdrawn_at) return refuse(409, "withdrawn", "That manuscript is withdrawn.");
+  return got;
+}
+
+/** Publish a new version, by the same rules as a new manuscript. The file and metadata of the current
+ *  version again are not a new one (a retry: duplicate). */
+export async function publishVersion(env: Env, userId: string, id: string, n: NewManuscript): Promise<PublishResult> {
+  const got = await ownManuscript(env, userId, id);
+  if ("ok" in got) return got;
+  const f = await checkFields(n);
+  if ("ok" in f) return f;
+  const cur = got.versions[0];
+  const [authors, orcids] = [JSON.stringify(f.authors), f.orcids ? JSON.stringify(f.orcids) : null];
+  if (cur.sha256 === f.sha && cur.title === f.title && cur.authors === authors && cur.author_orcids === orcids && cur.abstract === f.abstract) return { ok: true, id, duplicate: true };
+  const since = new Date(Date.now() - 86_400_000).toISOString();
+  const mine = await env.DB.prepare("SELECT count(*) AS n FROM manuscript_versions v JOIN manuscripts m ON m.id = v.manuscript_id WHERE m.uploader_id = ?1 AND v.v > 1 AND v.created_at > ?2")
+    .bind(got.m.uploader_id, since)
+    .first<number>("n");
+  if ((mine ?? 0) >= MAX_PER_DAY) return refuse(429, "daily_limit", `You can post up to ${MAX_PER_DAY} new versions a day. Try again tomorrow.`);
+  const bad = await checkFile(env, f.pdf, since);
+  if (bad) return bad;
+
+  const now = new Date().toISOString();
+  const v = cur.v + 1;
+  const key = `manuscripts/${crypto.randomUUID()}.pdf`;
+  await env.PDFS.put(key, f.pdf, { httpMetadata: { contentType: "application/pdf" }, customMetadata: { sha256: f.sha, uploader: userId } });
+  const added = `EXISTS (SELECT 1 FROM manuscript_versions WHERE file_key = ?1)`;
+  const taken = await env.DB.batch([
+    // Nothing if another version got there first, or the manuscript was withdrawn or removed meanwhile.
+    env.DB.prepare(
+      `INSERT INTO manuscript_versions (manuscript_id, v, title, authors, abstract, format, file_key, sha256, size, created_at, author_orcids)
+       SELECT id, ?2, ?4, ?5, ?6, 'pdf', ?1, ?7, ?8, ?9, ?10 FROM manuscripts
+        WHERE id = ?3 AND withdrawn_at IS NULL AND removed_at IS NULL AND (SELECT MAX(v) FROM manuscript_versions WHERE manuscript_id = ?3) = ?2 - 1`,
+    ).bind(key, v, id, f.title, authors, f.abstract, f.sha, f.pdf.byteLength, now, orcids),
+    env.DB.prepare(`${EVENT_COLS} SELECT ?2, 'manuscript.version', ?3, NULL, json_object('version', CAST(?4 AS INTEGER)) WHERE ${added}`).bind(key, now, id, v),
+    ...f.emails.map((e) =>
+      env.DB.prepare(`INSERT INTO manuscript_author_emails (manuscript_id, v, position, email) SELECT ?2, ?3, ?4, ?5 WHERE ${added}`).bind(key, id, v, e.position, e.email),
+    ),
+    // The form never shows an email it was given before: one left out is kept, for an author of the same name.
+    ...f.authors.flatMap((name, i) => {
+      const was = authorsOf(cur).indexOf(name);
+      return was < 0 || f.emails.some((e) => e.position === i)
+        ? []
+        : [
+            env.DB.prepare(
+              `INSERT INTO manuscript_author_emails (manuscript_id, v, position, email)
+               SELECT manuscript_id, ?3, ?5, email FROM manuscript_author_emails WHERE manuscript_id = ?2 AND v = ?3 - 1 AND position = ?4 AND ${added}`,
+            ).bind(key, id, v, was, i),
+          ];
+    }),
+    ...movePositions(env, id, authorsOf(cur), f.authors, { sql: added, key }),
+    ...(n.viaToken ? [env.DB.prepare(`INSERT OR IGNORE INTO manuscript_tokens (manuscript_id, token_id) SELECT ?2, ?3 WHERE ${added}`).bind(key, id, n.viaToken)] : []),
+  ])
+    .then(([r]) => !r.meta.changes)
+    .catch(async (e) => {
+      await env.PDFS.delete(key).catch(() => {});
+      throw e;
+    });
+  if (taken) {
+    await env.PDFS.delete(key).catch(() => {});
+    return refuse(409, "conflict", "The manuscript changed while you were posting. Look at it and try again.");
+  }
+  await syncManuscript(env, id).catch((e) => console.error("manuscript authorship", e instanceof Error ? e.stack : String(e)));
+  return { ok: true, id, duplicate: false };
+}
+
+const MAX_REASON = 1000;
+
+/** Withdraw a manuscript: its page gets a notice (with the reason, if any), and its versions stay readable. */
+export async function withdrawManuscript(env: Env, userId: string, id: string, reason: string): Promise<{ ok: true } | Refusal> {
+  const got = await ownManuscript(env, userId, id);
+  if ("ok" in got) return got;
+  const text = reason.replace(/\s+/g, " ").trim();
+  if (text.length > MAX_REASON) return refuse(400, "reason_too_long", "The reason is over 1,000 characters.");
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE manuscripts SET withdrawn_at = ?2, withdrawn_reason = ?3 WHERE id = ?1 AND withdrawn_at IS NULL AND removed_at IS NULL").bind(id, now, text || null),
+    env.DB.prepare(`${EVENT_COLS} SELECT ?2, 'manuscript.withdrawn', ?1, NULL, NULL WHERE changes() > 0`).bind(id, now),
+  ]);
+  return { ok: true };
 }
 
 /** The same PDF from the same account in the last 24 hours: that manuscript if the metadata
@@ -741,7 +852,7 @@ async function sameFileAs(
     ok: false,
     status: 409,
     code: "duplicate_pdf",
-    message: `You posted this PDF as ${d.id} with different details. Changing a manuscript needs a new version, which isn't available yet.`,
+    message: `You posted this PDF as ${d.id} with different details. Changing a manuscript needs a new version, at ${d.id}.`,
     existing: d.id,
   };
 }
@@ -757,15 +868,58 @@ async function submitPost(env: Env, req: Request, uploaderId: string): Promise<R
     title: cleanTitle(String(form.get("title") ?? "")),
     authors: cleanAuthors(names.map((name, i) => ({ name, orcid: orcids[i] ?? "", email: emails[i] ?? "" }))),
     abstract: String(form.get("abstract") ?? "").trim(),
+    of: String(form.get("of") ?? "") || undefined,
   };
   const file = form.get("file");
-  const r = await publishManuscript(env, uploaderId, {
+  const post = {
     ...f,
     file: file instanceof File ? file : null,
     license: { accepted: form.get("agree") === "yes", message: "Tick the box to agree to the terms and the CC BY 4.0 license." },
-  });
+  };
+  const r = f.of ? await publishVersion(env, uploaderId, f.of, post) : await publishManuscript(env, uploaderId, post);
+  if (!r.ok && [403, 404, 409].includes(r.status) && f.of) return messagePage(env, r.status, "Can't add a version", html`<p>${r.message}</p>`, NO_STORE);
   if (!r.ok) return submitPage(env, { ...f, err: r.message }, r.status === 429 ? 429 : 400);
-  return redirect303(`/${r.id}`);
+  return redirect303(`/${r.id}${f.of ? "?comment=seen" : ""}`); // past the browser's copy of the page (app.js drops the parameter)
+}
+
+/** /submit?of=<id>: the form for a new version, filled in with the current one. */
+async function newVersionPage(env: Env, userId: string, id: string): Promise<Response> {
+  const got = await ownManuscript(env, userId, id);
+  if ("ok" in got) return messagePage(env, got.status, "Can't add a version", html`<p>${got.message}</p>`, NO_STORE);
+  const v = got.versions[0];
+  const orcids = orcidsOf(v);
+  return submitPage(env, { of: id, title: v.title, abstract: v.abstract, authors: authorsOf(v).map((name, i) => ({ name, orcid: orcids[i] ?? "" })) });
+}
+
+/** /manuscripts/withdraw?id=<id>: the uploader says why, and confirms. */
+async function withdrawPage(env: Env, req: Request, url: URL): Promise<Response> {
+  const post = req.method === "POST";
+  const form = post ? await req.formData().catch(() => null) : null;
+  const id = String((post ? form?.get("id") : url.searchParams.get("id")) ?? "");
+  const a = post ? await requireUser(env, req) : null;
+  if (a && isAuthFailure(a) && a.code !== "signin") return messagePage(env, 403, "Rejected", html`<p>Cross-site requests aren't accepted.</p>`, NO_STORE);
+  const user = a ? (isAuthFailure(a) ? null : a.user) : (await currentUser(env, req))?.user;
+  if (!user) return redirect303(`/account?next=${encodeURIComponent(`/manuscripts/withdraw?id=${id}`)}`);
+  if (user.suspended) return messagePage(env, 403, "Account suspended", html`<p>Your account is suspended.</p>`, NO_STORE);
+  const r = post ? await withdrawManuscript(env, user.id, id, String(form?.get("reason") ?? "")) : await ownManuscript(env, user.id, id);
+  if ("ok" in r) return r.ok ? redirect303(`/${id}?comment=seen`) : messagePage(env, r.status, "Can't withdraw", html`<p>${r.message}</p>`, NO_STORE);
+  return page(env, {
+    title: `Withdraw ${id}`,
+    katex: true,
+    ...NO_STORE,
+    width: "narrow",
+    body: html`<div class="sb">
+  <h1 class="page-title">Withdraw <a href="/${id}">${id}</a></h1>
+  <p class="tex">${r.versions[0].title}</p>
+  <p class="text-muted">Its page will say it's withdrawn. Every version stays public, and this can't be undone.</p>
+  <form class="ms-form" method="post" action="/manuscripts/withdraw">
+    <input type="hidden" name="id" value="${id}">
+    <label class="form-label" for="wd-reason">Reason <span class="sb-sub">shown on the page, optional</span></label>
+    <textarea class="form-control" id="wd-reason" name="reason" rows="3" maxlength="${MAX_REASON}"></textarea>
+    <div class="mt-3"><button type="submit" class="btn btn-outline-dark">Withdraw</button></div>
+  </form>
+</div>`,
+  });
 }
 
 
@@ -871,8 +1025,14 @@ export async function handleManuscripts(req: Request, env: Env, url: URL): Promi
       return submitPost(env, req, r.user.id);
     }
     if (!isGet) return messagePage(env, 405, "Method not allowed", html`<p>Use the form.</p>`, NO_STORE);
-    if (!a) return redirect303("/account?next=/submit");
+    if (!a) return redirect303(`/account?next=${encodeURIComponent(path + url.search)}`);
+    const of = url.searchParams.get("of");
+    if (of) return newVersionPage(env, a.user.id, of);
     return submitPage(env, { title: "", authors: [], abstract: "" });
+  }
+  if (path === "/manuscripts/withdraw") {
+    if (!isGet && req.method !== "POST") return messagePage(env, 405, "Method not allowed", html`<p>Use the form.</p>`, NO_STORE);
+    return withdrawPage(env, req, url);
   }
   if (path === "/manuscripts/remove") {
     if (req.method !== "POST") return messagePage(env, 405, "Method not allowed", html`<p>Use the form on the review page.</p>`, NO_STORE);
