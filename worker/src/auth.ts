@@ -481,7 +481,7 @@ function saveEmail(env: Env, v: Verified): D1PreparedStatement | null {
   ).bind(v.provider, v.providerUserId, v.email, nowIso());
 }
 
-/** An account's emails, keyed "provider:providerUserId". For its owner's /account page only. */
+/** An account's emails, keyed "provider:providerUserId". For its owner's settings only. */
 export async function accountEmails(env: Env, userId: string): Promise<Map<string, string>> {
   const { results } = await env.DB.prepare(
     `SELECT e.provider, e.provider_user_id, e.email FROM identity_emails e
@@ -535,7 +535,7 @@ export async function signInWith(env: Env, v: Verified): Promise<string> {
 async function identityDone(env: Env, req: Request, v: Verified, mode: "login" | "link", next: string, extraCookies: string[] = [], ctx?: ExecutionContext, sessionToken?: string): Promise<Response> {
   if (mode === "link") {
     const me = await currentUser(env, req);
-    if (!me) return authMessage(env, 401, "Logged out", "Log in again, then add the account.", "/account", extraCookies);
+    if (!me) return authMessage(env, 401, "Logged out", "Log in again, then add the account.", "/account/login", extraCookies);
     const owner = await identityOwner(env, v);
     if (owner && owner !== me.user.id) return redirect303("/account/merge", [...extraCookies, await offerMerge(env, me.user.id, owner, v)]);
     const email = saveEmail(env, v);
@@ -545,7 +545,7 @@ async function identityDone(env: Env, req: Request, v: Verified, mode: "login" |
     const u = await loadUser(env, me.user.id);
     // Back to where they connected it: the settings page, or the paper they are claiming.
     const to = safeNext(next);
-    return redirect303(to === "/account" ? "/account?saved=linked" : to, [...extraCookies, ...(u ? [loginCookie(u)] : [])]);
+    return redirect303(/^\/account(\/login|\/notifications)?$/.test(to) ? `${to}?saved=linked` : to, [...extraCookies, ...(u ? [loginCookie(u)] : [])]);
   }
   const user = await loadUser(env, await signInWith(env, v));
   if (!user) return authMessage(env, 500, "Log-in failed", "Please try again.", "/account", extraCookies);

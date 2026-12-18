@@ -93,11 +93,11 @@ test("how often is theirs to choose: right away, hourly, weekly, never", async (
   assert.equal((await settings(t, ada, { every: "7" })).status, 400);
   await settings(t, ada, { every: "off" });
   assert.equal(isOff(t, ada), true);
-  assert.match(await t.text("/account", ada), /<option value="off" selected>Never/);
+  assert.match(await t.text("/account/notifications", ada), /<option value="off" selected>Never/);
   await post(t, bob, "while off");
   assert.equal(await run(t, 30 * DAY), 0);
   await settings(t, ada, { every: "0" });
-  assert.match(await t.text("/account", ada), /<option value="0" selected>Right away/);
+  assert.match(await t.text("/account/notifications", ada), /<option value="0" selected>Right away/);
   assert.equal(await run(t), 0, "turning them on starts from now");
 });
 
@@ -149,7 +149,7 @@ test("what it is about is theirs to choose: to them, their papers, what they fol
   await settings(t, ada, { types: [] });
   assert.deepEqual(await all(), []);
   assert.equal(t.d1.rows("SELECT 1 FROM notifications WHERE emailed_at IS NULL AND kind <> 'scan'").length, 0, "left out, not kept for later");
-  assert.doesNotMatch(await t.text("/account", ada), /name="type"[^>]* checked/);
+  assert.doesNotMatch(await t.text("/account/notifications", ada), /name="type"[^>]* checked/);
 });
 
 test("only news is emailed: not what was posted before someone became an author", async () => {
@@ -199,14 +199,14 @@ test("off: with the email's link, or with the mail app's button", async () => {
   assert.match(await (await t.form(link, { on: "0" })).text(), /Email notifications are off/);
   assert.equal((await t.get("/notifications/email?key=aaaaaaaaaaaaaaaaaaaaaaaa")).status, 404);
   assert.equal((await t.form("/notifications/email", { on: "0" }, bob)).status, 404);
-  assert.equal((await t.get("/notifications/email", bob)).headers.get("location"), "/account#email");
+  assert.equal((await t.get("/notifications/email", bob)).headers.get("location"), "/account/notifications");
 });
 
 test("the address: the first log-in method's, or the one they pick; without one, how to add it", async () => {
   const { t, ada, bob } = await setup({ GOOGLE_CLIENT_ID: "g", GITHUB_CLIENT_ID: "h" });
   t.d1.run("INSERT INTO identities (provider, provider_user_id, user_id, handle, url, name, avatar, created_at) VALUES ('github', '7', ?1, 'ada', '', 'Ada', '', '2999')", ada.id);
   t.d1.run("INSERT INTO identity_emails (provider, provider_user_id, email, updated_at) VALUES ('github', '7', 'ada@work.test', 'x')");
-  assert.match(await t.text("/account", ada), /<select[^>]* name="to">\s*<option value="ada@example.test" selected>[^]*ada@work.test/, "two addresses: a choice");
+  assert.match(await t.text("/account/notifications", ada), /<select[^>]* name="to">\s*<option value="ada@example.test" selected>[^]*ada@work.test/, "two addresses: a choice");
   assert.equal((await settings(t, ada, { to: "someone@else.test" })).status, 400);
   await settings(t, ada, { every: "0" });
   await post(t, bob, "one");
@@ -215,23 +215,23 @@ test("the address: the first log-in method's, or the one they pick; without one,
   await post(t, bob, "two");
   await run(t);
   t.d1.run("DELETE FROM identity_emails WHERE provider = 'github'");
-  const one = await t.text("/account", ada);
-  assert.match(one, /Send to<\/span>\s*<span class="acct-input">ada@example.test</, "one address: it is just shown");
+  const one = await t.text("/account/notifications", ada);
+  assert.match(one, /Email address<\/span><span class="set-value">ada@example.test</, "one address: it is just shown");
   assert.doesNotMatch(one, /<select[^>]* name="to"/);
   await post(t, bob, "three");
   await run(t);
   assert.deepEqual(t.mail.map((m) => m.to), ["ada@example.test", "ada@work.test", "ada@example.test"]);
-  // Bob has no address: the account page, the notifications page and the bell's panel say how to get one.
+  // Bob has no address: the settings, the notifications page and the bell's panel say how to get one.
   const google = (next: string) => new RegExp(`action="/auth/google"><input type="hidden" name="link" value="1"><input type="hidden" name="next" value="${next}"><button type="submit" class="[^"]*">(<svg[^]*?</svg>)?(Connect Google|<strong>Get notifications by email</strong> <span>Connect Google</span>)<`);
-  const none = await t.text("/account", bob);
+  const none = await t.text("/account/notifications", bob);
   assert.ok(none.includes("Connect Google to get email notifications") && none.includes("connect GitHub"));
-  assert.match(none, google("/account#email"));
+  assert.match(none, google("/account/notifications"));
   assert.doesNotMatch(none, /How often/);
   assert.match(await t.text("/notifications", bob), google("/notifications"));
-  assert.match(await t.text("/notifications/panel", bob), google("/account#email"));
+  assert.match(await t.text("/notifications/panel", bob), google("/account/notifications"));
   for (const path of ["/notifications", "/notifications/panel"]) assert.doesNotMatch(await t.text(path, ada), /nt-invite/, "not for someone with an address");
   t.d1.run("UPDATE identities SET provider = 'github' WHERE user_id = ?1", bob.id);
-  assert.doesNotMatch(await t.text("/account", bob), /connect GitHub/, "GitHub is connected already: Google is the way");
+  assert.doesNotMatch(await t.text("/account/notifications", bob), /connect GitHub/, "GitHub is connected already: Google is the way");
 });
 
 test("a link in the email: read for its owner, leads on for anyone holding it, and needs the key", async () => {

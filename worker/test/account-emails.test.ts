@@ -38,7 +38,7 @@ test("orcidEmail takes a verified public email, the primary one first", () => {
   assert.equal(orcidEmail(null), null);
 });
 
-test("sign-ins keep their emails, shown only on the owner's /account", async () => {
+test("sign-ins keep their emails, shown only in the owner's settings", async () => {
   const t = await dev();
   const me = await signIn(t, "/auth/dev-google?sub=7&email=Ada%40Lovelace-Lab.test&name=Ada");
   assert.deepEqual(emails(t), ["google:ada@lovelace-lab.test"]);
@@ -47,7 +47,7 @@ test("sign-ins keep their emails, shown only on the owner's /account", async () 
   await signIn(t, "/auth/dev-login?login=ada&ghid=42&email=ada%40github.test&link=1", me);
   assert.deepEqual(emails(t), ["github:ada@github.test", "google:ada@lovelace-lab.test"]);
 
-  const page = await t.text("/account", me);
+  const page = await t.text("/account/login", me);
   assert.match(page, /ada@lovelace-lab\.test/);
   assert.match(page, /ada@github\.test/);
   assert.doesNotMatch(await t.text("/api/me", me), /@lovelace-lab\.test|@github\.test/);

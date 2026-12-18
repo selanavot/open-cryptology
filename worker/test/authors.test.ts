@@ -392,7 +392,7 @@ test("a request: pending, emailed, visible to its sender; approved, it links and
   const asked = await t.text("/2025/542/authors/claim", me);
   assert.match(asked, /pending/);
   assert.doesNotMatch(asked, FOLDED);
-  assert.match(await t.text("/account", me), /requested, pending/);
+  assert.match(await t.text("/account/papers", me), /requested, pending/);
   assert.equal(t.mail.filter((m) => /authorship/.test(m.subject)).length, 1);
   assert.doesNotMatch(await t.text("/2025/542"), /cm-flair-author/);
 
@@ -692,7 +692,7 @@ test("with ORCID, papers listing the person's name are suggested and add in one 
   assert.deepEqual(links(t).map((l) => l.target), ["2025/542"]);
 
   assert.equal((await t.get("/authors/find")).headers.get("location"), `/account?next=${encodeURIComponent("/authors/find")}`);
-  assert.match(await t.text("/account", ada), /href="\/authors\/find"/);
+  assert.match(await t.text("/account/papers", ada), /href="\/authors\/find"/);
   assert.match(await t.text(`/u/${ada.id}`), new RegExp(`class="profile-more" data-owner="${ada.id}"`));
   let page = await t.text("/authors/find", ada);
   assert.match(page, /<strong>A\. Lovelace<\/strong>/);
@@ -741,7 +741,7 @@ test("a person unlinks a paper from their page of papers, with or without ORCID"
   const ada = await orcidSignIn(t, ADA);
   let page = await t.text("/authors/find", ada);
   assert.match(page, /Linked to you[\s\S]*value="2025\/542"[\s\S]*>Remove from my profile</);
-  assert.match(await t.text("/account", ada), /href="\/2025\/542"><span class="acct-main">/);
+  assert.match(await t.text("/account/papers", ada), /href="\/2025\/542"><span class="acct-main">/);
   const r = await t.form("/authors/find", { action: "remove", paper: "2025/542" }, ada);
   assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "removed");
   assert.ok(links(t).find((l) => l.target === "2025/542")!.removed_at);

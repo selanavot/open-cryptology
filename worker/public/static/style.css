@@ -520,29 +520,13 @@ ul.versions small { display: block; }
 .settings-notice { background: #fff4cc; border: 1px solid #f0d27a; border-radius: .5rem; padding: .55rem .9rem; margin: 0 0 1rem; font-size: .95rem; }
 .settings-notice-err { background: #fdecec; border-color: #f1b5b5; }
 
-/* header: photo, name, edit */
-.settings-head { display: flex; gap: 1.1rem; align-items: flex-start; padding: .5rem .25rem 1.25rem; }
 .avatar-lg { width: 4.5rem; height: 4.5rem; font-size: 1.5rem; box-shadow: none; border: 1px solid var(--line); }
-.settings-who { min-width: 0; flex: 1; }
-.settings-logout { margin: .35rem 0 0; flex: none; }
-.settings-name-row { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
-.settings-name { font-size: 1.6rem; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
-.settings-badge { font-size: .75rem; padding: .1rem .5rem; border-radius: 1rem; background: #fff4cc; border: 1px solid #f0d27a; }
 .settings-link {
   display: inline-flex; align-items: center; gap: .3rem; padding: 0; border: 0; background: none;
   color: var(--link); font: inherit; font-size: .85rem; cursor: pointer;
 }
 .settings-link:hover { color: var(--link-hover); text-decoration: underline; }
 /* /account's profile card: a label column, then the field */
-.acct-status { margin: .25rem 0 0; color: var(--muted); overflow-wrap: anywhere; }
-.acct-field { flex: 0 0 5.5rem; font-weight: 600; font-size: .9rem; }
-.acct-row-top > .acct-field { padding-top: .35rem; }
-.acct-input { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; }
-.acct-input .form-control, .acct-input .form-select { max-width: 26rem; }
-.acct-section[id] { scroll-margin-top: calc(var(--nav-h) + 1rem); }
-.profile-form .acct-check { white-space: normal; }
-.acct-row-end { justify-content: flex-end; gap: 1rem; }
-.profile-form .acct-row-top { flex-wrap: wrap; }
 .photo-pick { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: .9rem; }
 .photo-opt { display: flex; flex-direction: column; align-items: center; gap: .3rem; cursor: pointer; margin: 0; }
 .photo-opt .avatar { width: 3rem; height: 3rem; font-size: 1rem; margin: 0; box-shadow: none; border: 1px solid var(--line); }
@@ -552,19 +536,6 @@ ul.versions small { display: block; }
 .photo-opt-label { color: var(--muted); font-size: .8rem; }
 .photo-opt input:checked ~ .photo-opt-label { color: var(--text); }
 .photo-plus { background: var(--sand); color: var(--muted); font-size: 1.4rem !important; font-weight: 400; }
-.photo-remove { flex-basis: 100%; padding-left: 6.35rem; text-align: left; }
-@media (max-width: 575.98px) {
-  .profile-form .acct-row:not(.acct-row-end) { flex-direction: column; align-items: stretch; gap: .4rem; }
-  .profile-form .acct-field, .photo-pick { flex: none; }
-  .profile-form .acct-row { padding: .7rem 1rem; }
-  .profile-form .acct-row:not(.acct-row-end) { gap: .35rem; }
-  .settings-head.acct-head { align-items: flex-start; }
-  .settings-head.acct-head .settings-logout { margin-top: .2rem; }
-  .acct-status { font-size: .9rem; line-height: 1.35; }
-  .acct-row-top > .acct-field { padding-top: 0; }
-  .photo-remove { padding-left: 0; }
-}
-
 /* rows: label · value · state or button */
 .settings-rows { list-style: none; margin: 0; padding: 0; }
 .settings-row { display: flex; align-items: center; gap: .75rem; padding: .65rem 0; border-top: 1px solid var(--line); }
@@ -577,11 +548,7 @@ ul.versions small { display: block; }
 
 .btn-danger-outline { color: #b42318; border-color: #d9534f; background: #fff; }
 .btn-danger-outline:hover { color: #fff; background: #b42318; border-color: #b42318; }
-/* /account: profile header, then titled sections of rows on the site's own paper */
-.acct-head { align-items: center; padding: .25rem 0 1.5rem; margin-bottom: .5rem; border-bottom: 1px solid #efece4; }
-.acct-head .avatar-lg { width: 4.75rem; height: 4.75rem; font-size: 1.6rem; border: 0; box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--nav); }
-.acct-head .settings-name { font-size: 1.75rem; letter-spacing: -.01em; }
-.acct-head .settings-logout { margin: 0; }
+/* titled sections of rows on the site's own paper */
 .acct-section { margin: 1.5rem 0 0; }
 .acct-h { font-size: 1rem; font-weight: 600; margin: 0 0 .5rem; }
 .acct-card { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: .75rem; background: #fff; overflow: hidden; }
@@ -602,12 +569,36 @@ ul.versions small { display: block; }
 .acct-chevron { width: 1rem; height: 1rem; color: var(--muted); flex: none; }
 .acct-link:hover .acct-chevron { color: var(--text); }
 .acct-row .btn-sm { border-radius: .4rem; }
-.acct-head .btn-sm { border-radius: .4rem; }
 .danger-confirm > summary { list-style: none; white-space: nowrap; }
 .danger-confirm > summary::-webkit-details-marker { display: none; }
 .danger-confirm[open] > summary { display: none; }
-.danger-form { display: flex; flex-direction: column; align-items: flex-end; gap: .5rem; }
+.danger-form { display: flex; flex-direction: column; align-items: flex-start; gap: .6rem; }
 .acct-check { white-space: nowrap; font-size: .9rem; }
+
+/* the settings (account.ts): their menu down the left, one section beside it; on a phone the menu
+   is one line along the top. The menu is .pills (ui.ts). */
+.set { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 1.5rem; }
+.set-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin: 0 0 1.1rem; font-size: .9rem; }
+.set-head h2 { font-size: 1.25rem; font-weight: 650; margin: 0; }
+.set-form { max-width: 30rem; }
+.set-field { margin: 0 0 1.35rem; padding: 0; border: 0; min-width: 0; }
+.set-field > label { display: block; margin: 0; }
+.set-label { display: block; float: none; width: auto; padding: 0; margin: 0 0 .4rem; font-size: .95rem; font-weight: 600; line-height: 1.4; }
+.set-field > .settings-link { margin-top: .4rem; }
+.set-value { overflow-wrap: anywhere; }
+.set-check { display: flex; align-items: baseline; gap: .55rem; padding: .25rem 0; cursor: pointer; }
+.set-check input { flex: none; margin: 0; width: .95rem; height: .95rem; accent-color: var(--text); position: relative; top: .1rem; }
+.set-save { padding: .4rem 1.1rem; }
+.set-group + .set-group { margin-top: 2rem; }
+@media (min-width: 768px) {
+  .set { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 3rem; align-items: start; }
+  .set > .pills { flex-direction: column; gap: .1rem; margin: 0; font-size: .95rem; }
+  .set > .pills a { padding: .4rem .75rem; border-radius: .4rem; }
+}
+@media (max-width: 767.98px) {
+  .set { padding-top: .6rem; }
+  .set > .pills { flex-wrap: nowrap; margin: 0 0 1.25rem -.5rem; white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+}
 
 /* log in */
 .settings-login { max-width: 26rem; margin: 1rem auto; padding: 1.5rem; }
@@ -642,13 +633,8 @@ ul.versions small { display: block; }
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 @media (max-width: 575.98px) {
-  .settings-head { gap: .8rem; }
   .avatar-lg { width: 3.5rem; height: 3.5rem; font-size: 1.15rem; }
-  .acct-head .avatar-lg { width: 3.5rem; height: 3.5rem; font-size: 1.15rem; }
-  .acct-head .settings-name { font-size: 1.35rem; }
-  .settings-name { font-size: 1.3rem; }
   .settings-card { padding: 1rem; }
-  .danger-form { align-items: flex-start; }
   .merge-grid { grid-template-columns: 1fr; }
 }
 

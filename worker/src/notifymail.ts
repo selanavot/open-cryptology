@@ -1,5 +1,5 @@
 // Emails about notifications (notifications.ts). A new one is emailed within minutes; after an email
-// the person gets no other for a while (a day, unless they choose otherwise on /account), and then
+// the person gets no other for a while (a day, unless they choose otherwise in their settings), and then
 // one only if something is still unread. To everyone with an email on a log-in method, until they
 // turn it off there or with the link in the email. Sent by Cloudflare Email Sending (the MAILER
 // binding) from NOTIFY_FROM; without that variable nothing is sent. docs/NOTIFICATIONS.md.
@@ -23,7 +23,7 @@ export const MAIL_CRON = "*/5 * * * *";
 /** A notification waits this long for its email: a burst of them is one email, and one the person
  *  is looking at is read first. */
 const SETTLE_MS = 5 * 60_000;
-/** How long after an email the next may go, in minutes: the choices on /account. */
+/** How long after an email the next may go, in minutes: the choices in the settings. */
 export const EVERY: [number, string][] = [
   [0, "Right away"],
   [60, "At most once an hour"],
@@ -108,7 +108,7 @@ export async function setEmails(env: Env, userId: string, on: boolean): Promise<
   ]);
 }
 
-/** Save the choices on /account. `to` null: no emails. False when `to` isn't one of the account's
+/** Save the choices in the settings. `to` null: no emails. False when `to` isn't one of the account's
  *  addresses, or `every` isn't one of the choices. */
 export async function saveEmailChoice(env: Env, userId: string, c: { to: string | null; every: number; types: string[] }): Promise<boolean> {
   if (!EVERY.some(([m]) => m === c.every)) return false;
@@ -300,9 +300,9 @@ export async function handleEmailPage(req: Request, env: Env, url: URL): Promise
   const key = url.searchParams.get("key");
   const id = await keyOwner(env, key);
   // Without a key: the same choice, on the account page.
-  if (!key && req.method !== "POST") return new Response(null, { status: 303, headers: { location: "/account#email", "cache-control": "no-store" } });
+  if (!key && req.method !== "POST") return new Response(null, { status: 303, headers: { location: "/account/notifications", "cache-control": "no-store" } });
   const NO_STORE = { cache: "no-store", noindex: true } as const;
-  if (!id) return messagePage(env, 404, "That link doesn’t work", html`<p>Turn the emails off on your <a href="/account#email">account page</a>.</p>`, NO_STORE);
+  if (!id) return messagePage(env, 404, "That link doesn’t work", html`<p>Turn the emails off in your <a href="/account/notifications">settings</a>.</p>`, NO_STORE);
   if (req.method === "POST") {
     // A mail app's one click sends List-Unsubscribe=One-Click; the button here sends on=0 or on=1.
     const f = await req.formData().catch(() => new FormData());
@@ -318,6 +318,6 @@ export async function handleEmailPage(req: Request, env: Env, url: URL): Promise
     width: "narrow",
     body: html`${pageTitle("Email notifications")}
 ${on ? html`<p>You get emails about new notifications.</p>${button(0, "Turn them off")}` : html`<p>Email notifications are off.</p>${button(1, "Turn them back on")}`}
-<p class="mt-3"><a href="/account#email">Change how often, or what about</a></p>`,
+<p class="mt-3"><a href="/account/notifications">Change how often, or what about</a></p>`,
   });
 }

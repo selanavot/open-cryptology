@@ -712,7 +712,7 @@ async function openRequest(env: Env, target: string, userId: string): Promise<Re
   return env.DB.prepare("SELECT * FROM author_requests WHERE target = ?1 AND user_id = ?2 AND decided_at IS NULL").bind(target, userId).first<RequestRow>();
 }
 
-/** An account's open requests, with the papers' titles (its /account page). */
+/** An account's open requests, with the papers' titles (its settings). */
 export async function pendingRequestsOf(env: Env, userId: string): Promise<{ target: string; title: string }[]> {
   const r = await env.DB.prepare("SELECT target FROM author_requests WHERE user_id = ?1 AND kind = 'paper' AND decided_at IS NULL ORDER BY created_at DESC LIMIT 100").bind(userId).all<{ target: string }>();
   const out: { target: string; title: string }[] = [];
@@ -933,7 +933,7 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
       ? html`<span class="acct-main"><span class="acct-label">${orcid.name}</span><span class="acct-sub"><a href="https://orcid.org/${orcid.providerUserId}" rel="noopener">${orcid.providerUserId}</a></span></span>
     ${button("add", "Claim")}`
       : html`<span class="acct-main"><span class="acct-label">ORCID</span><span class="acct-sub">If your name there matches, the paper links to you right away.</span></span>
-    ${providerButton(env, "orcid", claimHref(t.id, as), true, "btn btn-sm btn-outline-dark", "Connect") ?? html`<a class="btn btn-sm btn-outline-dark" href="/account">Connect</a>`}`}</li>`;
+    ${providerButton(env, "orcid", claimHref(t.id, as), true, "btn btn-sm btn-outline-dark", "Connect") ?? html`<a class="btn btn-sm btn-outline-dark" href="/account/login">Connect</a>`}`}</li>`;
 
   const pendingRow =
     !mine &&
@@ -1159,7 +1159,7 @@ async function findPage(env: Env, a: Actor, url: URL, notice: Notice): Promise<R
 
   const suggested = !orcid
     ? html`<div class="acct-row acct-row-top"><span class="acct-main"><span class="acct-sub">Sign in with ORCID to see papers that list your name.</span>
-    ${providerButton(env, "orcid", FIND, true, "btn btn-sm btn-outline-dark mt-2", "Connect ORCID") ?? html`<a class="btn btn-sm btn-outline-dark mt-2" href="/account">Connect ORCID</a>`}</span></div>`
+    ${providerButton(env, "orcid", FIND, true, "btn btn-sm btn-outline-dark mt-2", "Connect ORCID") ?? html`<a class="btn btn-sm btn-outline-dark mt-2" href="/account/login">Connect ORCID</a>`}</span></div>`
     : !names
       ? html`<div class="acct-row"><span class="acct-sub">ORCID didn't answer. Try again in a minute.</span></div>`
       : !sugg.length

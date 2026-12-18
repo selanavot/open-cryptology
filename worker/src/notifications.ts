@@ -288,7 +288,7 @@ async function notificationsPage(env: Env, req: Request, url: URL, u: User): Pro
     width: "list",
     katex: tex,
     body: html`<div id="notifications">
-${pageTitle("Notifications", html`<span class="nt-actions">${unread && show !== "following" ? markAll(link(show, n)) : ""}<a class="nt-text" href="/account#email">Email settings</a></span>`)}
+${pageTitle("Notifications", html`<span class="nt-actions">${unread && show !== "following" ? markAll(link(show, n)) : ""}<a class="nt-text" href="/account/notifications">Email settings</a></span>`)}
 <div class="nt-pills">${pills("Show", [pill("", "All"), pill("unread", "Unread", unread), pill("papers", "Your papers"), pill("conversations", "Conversations"), pill("following", "Following")])}</div>
 ${await emailInvite(env, u.id, "/notifications")}
 ${body.length ? body : html`<p class="mt-3 text-muted">${show === "unread" ? "All caught up." : "None yet."}</p>`}
@@ -302,7 +302,7 @@ async function panel(env: Env, u: User): Promise<Response> {
   const unread = await count(env, u.id, "unread");
   const body = html`<div class="nt-head"><h2>Notifications</h2>${unread ? markAll("/notifications") : ""}</div>
 <div class="nt-scroll">${list.length ? rows(await entryRows(env, list, { states: await followStates(env, u.id, list.map((e) => e.target)), next: "/notifications" })) : html`<p class="nt-none">None yet.</p>`}</div>
-${await emailInvite(env, u.id, "/account#email")}
+${await emailInvite(env, u.id, "/account/notifications")}
 <a class="nt-foot" href="/notifications">See all</a>`;
   return new Response(body.value, { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", ...NO_STORE } });
 }
