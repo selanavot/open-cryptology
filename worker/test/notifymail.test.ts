@@ -181,6 +181,7 @@ test("the address: the first log-in method's, or the one they pick; without one,
   const { t, ada, bob } = await setup({ GOOGLE_CLIENT_ID: "g", GITHUB_CLIENT_ID: "h" });
   t.d1.run("INSERT INTO identities (provider, provider_user_id, user_id, handle, url, name, avatar, created_at) VALUES ('github', '7', ?1, 'ada', '', 'Ada', '', '2999')", ada.id);
   t.d1.run("INSERT INTO identity_emails (provider, provider_user_id, email, updated_at) VALUES ('github', '7', 'ada@work.test', 'x')");
+  assert.match(await t.text("/account", ada), /<select[^>]* name="to">\s*<option value="ada@example.test" selected>[^]*ada@work.test/, "two addresses: a choice");
   assert.equal((await settings(t, ada, { to: "someone@else.test" })).status, 400);
   await settings(t, ada, { every: "0" });
   await post(t, bob, "one");
@@ -189,6 +190,9 @@ test("the address: the first log-in method's, or the one they pick; without one,
   await post(t, bob, "two");
   await run(t);
   t.d1.run("DELETE FROM identity_emails WHERE provider = 'github'");
+  const one = await t.text("/account", ada);
+  assert.match(one, /Send to<\/span>\s*<span class="acct-input">ada@example.test</, "one address: it is just shown");
+  assert.doesNotMatch(one, /<select[^>]* name="to"/);
   await post(t, bob, "three");
   await run(t);
   assert.deepEqual(t.mail.map((m) => m.to), ["ada@example.test", "ada@work.test", "ada@example.test"]);

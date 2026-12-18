@@ -215,7 +215,8 @@ function profileCard(u: User, d: { name: string; status: string; website: string
 </section>`;
 }
 
-/** Emails about notifications: where they go, how often, and about what. Without an address on a
+/** Emails about notifications: where they go (a choice only for an account whose log-in methods
+ *  have different addresses), how often, and about what. Without an address on a
  *  log-in method: how to add one. Google always gives one, also when it is connected already (from
  *  before addresses were kept); GitHub gives its primary one. */
 async function emailCard(env: Env, u: User): Promise<Html> {
@@ -238,12 +239,17 @@ async function emailCard(env: Env, u: User): Promise<Html> {
   <h2 class="acct-h">Email notifications</h2>
   <form method="post" action="/account" class="acct-card profile-form">
     <input type="hidden" name="action" value="email">
-    <label class="acct-row">
+    ${c.addresses.length > 1
+      ? html`<label class="acct-row">
       <span class="acct-field">Send to</span>
       <span class="acct-input"><select class="form-select form-select-sm" name="to">
         ${c.addresses.map((x) => html`<option value="${x}"${x === (c.to ?? c.addresses[0]) ? raw(" selected") : ""}>${x}</option>`)}
       </select></span>
-    </label>
+    </label>`
+      : html`<div class="acct-row">
+      <span class="acct-field">Send to</span>
+      <span class="acct-input">${c.addresses[0]}<input type="hidden" name="to" value="${c.addresses[0]}"></span>
+    </div>`}
     <label class="acct-row">
       <span class="acct-field">How often</span>
       <span class="acct-input"><select class="form-select form-select-sm" name="every">

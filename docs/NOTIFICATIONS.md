@@ -45,7 +45,9 @@ when the page shows it.
 - Everyone with an email on a log-in method gets them until they turn them off: on `/account`, or with
   the link in the email, which needs no log-in. Mail apps' own unsubscribe button works too
   (RFC 8058). Without an address, `/account` offers to connect Google or GitHub.
-- On `/account` a person also picks which address, and what the emails are about: what is said to
+- They go to the address of the person's log-in method. Only an account whose log-in methods have
+  different addresses gets to pick one (the first method's until then).
+- On `/account` a person also picks what the emails are about: what is said to
   them, their papers, what they follow, and what bots post. These choices are about emails only: the
   bell shows everything they follow. To hear nothing of a paper or a conversation, they unfollow it.
 - The end of a scan isn't emailed: the person asked for it and is likely watching.
