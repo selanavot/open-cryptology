@@ -45,7 +45,7 @@ async function setup() {
 
 test("a paper's followers hear of new posts and replies; nobody else, nor the writer", async () => {
   const { t, ada, bob, eve } = await setup();
-  assert.deepEqual(await follow(t, bob), { was: null, unread: 0, following: true, posts: {}, scans: [], news: [] });
+  assert.deepEqual(await follow(t, bob), { was: null, unread: 0, noEmail: true, following: true, posts: {}, scans: [], news: [] });
   await follow(t, eve);
   const post = await posts(t, eve, "Lemma 3");
   await replies(t, eve, post);
