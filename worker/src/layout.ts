@@ -184,6 +184,8 @@ function searchIcon(): Html {
 
 /** Small inline icons used on buttons (our own drawings). */
 export const icons = {
+  // a bell with a gear in its corner
+  notifySettings: html`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9.2a6 6 0 0 0-12 0c0 5-2.2 6.6-2.2 7.6h6.4M9.4 20.6a2.6 2.6 0 0 0 1.6 1"/><circle cx="17.4" cy="17.2" r="2.9"/></g><circle cx="17.4" cy="17.2" r="4.7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="1.85 1.84"/></svg>`,
   pdf: html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 1h5.5L13 4.5V14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M9 1v4h4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 9h5M5.5 11.5h3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
   copy: html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="5" y="5" width="9" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.5 11H3a1 1 0 0 1-1-1V2.5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1V3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`,
 };

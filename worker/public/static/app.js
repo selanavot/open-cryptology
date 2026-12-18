@@ -662,8 +662,8 @@
   // The bell, the Follow buttons and /notifications (notifications.ts). Pages are cached for everyone,
   // so the server renders every Follow as not followed; this shows the person's own state, and does
   // the forms' POSTs in place. Signed out, Follow opens the log-in pop-up and is done on the way back.
-  // A settings form that is saved as it is changed: <form data-autosave="email"> (account.ts) goes to
-  // its action, which answers with ?saved=email. If it can't be saved, it goes back to how it was.
+  // A settings form that is saved as it is changed: <form data-autosave="notifications"> (account.ts)
+  // goes to its action, which answers with ?saved=notifications. If it can't be saved, it goes back to how it was.
   function setupAutosave() {
     document.querySelectorAll("form[data-autosave]").forEach(function (form) {
       var fields = [].slice.call(form.elements);
@@ -1506,7 +1506,7 @@
     var me = d && d.user;
     if (!me || me.id !== more.getAttribute("data-owner")) return;
     var a = more.querySelector("a");
-    a.href = "/authors/find";
+    a.href = "/account/papers";
     a.removeAttribute("rel");
     a.textContent = "Add or remove papers";
     more.hidden = false;

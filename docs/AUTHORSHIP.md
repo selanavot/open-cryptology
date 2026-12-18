@@ -29,7 +29,7 @@ about the ones nobody else backs.
    record's name matches one of the paper's authors in ePrint's metadata. Papers the record lists
    (by ePrint URL or title) link on their own at sign-in and whenever the record is re-read
    (`orcid-work`); any other paper links when the person claims it, on its claim page or at
-   `/authors/find` (`orcid-name`).
+   `/account/papers` (`orcid-name`).
 
    Anyone can make an ORCID record with any name, so these are checked afterwards. A record is
    **vouched for** if a publisher or university put at least one of our papers on it under a matching

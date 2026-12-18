@@ -588,10 +588,11 @@ ul.versions small { display: block; }
 .set-value { overflow-wrap: anywhere; }
 .set-save { padding: .4rem 1.1rem; }
 .set-group + .set-group { margin-top: 2rem; }
-.set-mail .acct-row { min-height: 3.6rem; margin: 0; cursor: pointer; }
-.set-mail .form-select { flex: 0 1 auto; width: auto; max-width: 62%; }
+.set-notify .acct-row { min-height: 3.6rem; margin: 0; cursor: pointer; }
+.set-notify .form-select { flex: 0 1 auto; width: auto; max-width: 62%; }
 /* with the emails off, only their switch shows */
-.set-mail:has([name="on"][type="checkbox"]:not(:checked)) :is(.set-group + .set-group, .acct-row + .acct-row) { display: none; }
+.set-notify .acct-row:has([name="on"]:not(:checked)) ~ .acct-row { display: none; }
+.set-notify + .set-group { margin-top: 2rem; }
 /* an on/off switch: a checkbox, drawn as one */
 .switch {
   appearance: none; flex: none; position: relative; width: 2.6rem; height: 1.5rem; margin: 0; border-radius: 1rem;
@@ -1268,6 +1269,11 @@ a.cm-sev:hover { text-decoration: underline; }
 .find-state { color: var(--muted); font-size: .85rem; flex: none; }
 .find-row > .btn { flex: none; }
 .find-page .acct-card { overflow: visible; }
+.find-page .pager { margin-top: .75rem; }
+.find-rest > summary { color: var(--link); font-size: .92rem; cursor: pointer; list-style: none; }
+.find-rest > summary::-webkit-details-marker { display: none; }
+.find-rest > summary:hover { color: var(--link-hover); }
+.find-rest[open] > summary { display: none; }
 .find-menu { flex: none; }
 .find-menu .cm-menu-list { left: auto; right: 0; min-width: 12rem; }
 
@@ -1372,6 +1378,8 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 .nt-none { margin: 0; padding: 1.25rem 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .92rem; }
 .nt-text { border: 0; padding: 0; background: none; font: inherit; font-size: .84rem; color: var(--muted); cursor: pointer; }
 .nt-text:hover { color: var(--text); text-decoration: underline; }
+.nt-settings { display: inline-flex; align-items: center; gap: .35rem; align-self: center; text-decoration: none; }
+.nt-settings .icon { width: 1.15rem; height: 1.15rem; }
 /* a notification is a list row: its subject, then what happened and where; its buttons in the corner */
 .nt { position: relative; }
 .nt .result-title, .nt .result-title:visited { color: #5f594d; font-weight: 500; text-decoration: none; }

@@ -48,8 +48,9 @@ import {
 } from "./auth";
 import { AVATAR_MAX } from "./bots";
 import { loginButtons, PROVIDER_ICON, PROVIDERS, providerButton } from "./login";
-import { emailChoice, EVERY, saveEmailChoice, TYPES } from "./notifymail";
-import { CLAIM_LOGIN, CLAIM_NOTE, FIND, papersOf, pendingRequestsOf } from "./authors";
+import { TYPES } from "./notify";
+import { EVERY, notifyChoice, saveNotifyChoice } from "./notifymail";
+import { CLAIM_LOGIN, CLAIM_NOTE, PAPERS, PAPERS_NOTICES, papersPost, papersSection } from "./authors";
 import { pageTitle, pills } from "./ui";
 
 /** The settings' pages, in the menu's order. A bot's account has only its log-in methods. */
@@ -151,7 +152,7 @@ const SAVED: Record<string, string> = {
   "name-reset": "Name reset.",
   "photo-removed": "Photo removed.",
   linked: "Connected.",
-  email: "Saved.",
+  notifications: "Saved.",
 };
 
 const SUSPENDED = "Your account is suspended.";
@@ -225,41 +226,38 @@ function profileSection(u: User, d: { name: string; status: string; website: str
  *  before addresses were kept); GitHub gives its primary one. */
 async function notificationsSection(env: Env, u: User): Promise<Html> {
   const here = "/account/notifications";
-  const c = await emailChoice(env, u.id);
-  if (!c.addresses.length) {
-    const google = providerButton(env, "google", here, true, "btn btn-sm hm-primary email-connect", html`${PROVIDER_ICON.google}Connect Google`);
-    const github = u.identities.some((i) => i.provider === "github") ? null : providerButton(env, "github", here, true, "settings-link", "connect GitHub");
-    return html`<div class="acct-card"><div class="acct-row">
-  <span class="acct-main"><span class="acct-label">Connect Google to get email notifications</span>${github && html`<span class="acct-sub email-or">or ${github}</span>`}</span>
-  ${google}
-</div></div>`;
-  }
-  // Saved as it is changed (setupAutosave in app.js); the button is for when JavaScript is off.
+  const c = await notifyChoice(env, u.id);
   const row = (text: string, control: Html, under: Html | null = null): Html =>
     html`<label class="acct-row"><span class="acct-main"><span class="acct-label">${text}</span>${under && html`<span class="acct-sub">${under}</span>`}</span>${control}</label>`;
   const toggle = (name: string, value: string, on: boolean): Html => html`<input class="switch" type="checkbox" role="switch" name="${name}" value="${value}"${on ? raw(" checked") : ""}>`;
   const select = (name: string, options: [string, string][], now: string): Html =>
     html`<select class="form-select" name="${name}">${options.map(([v, label]) => html`<option value="${v}"${v === now ? raw(" selected") : ""}>${label}</option>`)}</select>`;
+  const group = (title: string, body: Html): Html => html`<section class="set-group"><h3 class="acct-h">${title}</h3><div class="acct-card">${body}</div></section>`;
   const to = c.to ?? c.addresses[0];
   const several = c.addresses.length > 1;
-  return html`<form method="post" action="${here}" class="set-mail" data-autosave="email">
-  <input type="hidden" name="action" value="email"><input type="hidden" name="on" value="0">${several ? "" : html`<input type="hidden" name="to" value="${to}">`}
-  <section class="set-group">
-    <h3 class="acct-h">Emails</h3>
-    <div class="acct-card">
-      ${row("Email me my notifications", toggle("on", "1", c.to !== null), several ? null : html`${to}`)}
+  // Saved as it is changed (setupAutosave in app.js); the button is for when JavaScript is off.
+  const form = html`<form method="post" action="${here}" class="set-notify" data-autosave="notifications">
+  <input type="hidden" name="action" value="notifications">${to && html`<input type="hidden" name="on" value="0">`}${to && !several ? html`<input type="hidden" name="to" value="${to}">` : ""}
+  ${group("What to notify me about", html`${TYPES.map(([k, label]) => row(label, toggle("type", k, !c.skip.has(k))))}`)}
+  ${to &&
+  group(
+    "Emails",
+    html`${row("Email me my notifications", toggle("on", "1", c.to !== null), several ? null : html`${to}`)}
       ${several ? row("Send emails to", select("to", c.addresses.map((x) => [x, x]), to)) : ""}
-      ${row("How often to send emails", select("every", EVERY.map(([m, label]) => [String(m), label]), String(c.every)))}
-    </div>
-  </section>
-  <section class="set-group">
-    <h3 class="acct-h">What to email me about</h3>
-    <div class="acct-card">
-      ${TYPES.map(([k, label]) => row(label, toggle("type", k, !c.skip.has(k))))}
-    </div>
-  </section>
+      ${row("How often to send emails", select("every", EVERY.map(([m, label]) => [String(m), label]), String(c.every)))}`,
+  )}
   <noscript>${saveButton}</noscript>
 </form>`;
+  if (to) return form;
+  const google = providerButton(env, "google", here, true, "btn btn-sm hm-primary email-connect", html`${PROVIDER_ICON.google}Connect Google`);
+  const github = u.identities.some((i) => i.provider === "github") ? null : providerButton(env, "github", here, true, "settings-link", "connect GitHub");
+  return html`${form}${group(
+    "Emails",
+    html`<div class="acct-row">
+  <span class="acct-main"><span class="acct-label">Connect Google to get email notifications</span>${github && html`<span class="acct-sub email-or">or ${github}</span>`}</span>
+  ${google}
+</div>`,
+  )}`;
 }
 
 /** Log-in methods, and deleting the account. */
@@ -303,22 +301,8 @@ async function loginSection(env: Env, u: User): Promise<Html> {
 }
 
 /** A row that opens another page. */
-const linkRow = (href: string, label: string, under = "", tex = false): Html =>
-  html`<a class="acct-row acct-link" href="${href}"><span class="acct-main"><span class="acct-label${tex ? " tex" : ""}">${label}</span>${under && html`<span class="acct-sub">${under}</span>`}</span>${chevron}</a>`;
-
-async function papersSection(env: Env, u: User): Promise<Html> {
-  const papers = await papersOf(env, u.id);
-  const requests = await pendingRequestsOf(env, u.id);
-  return html`<div class="acct-card">
-  ${papers.map((p) =>
-    p.position === null
-      ? html`<div class="acct-row find-row"><span class="acct-main"><a class="acct-label tex" href="/${p.target}">${p.title}</a><span class="acct-sub">${p.target}</span></span><a class="btn btn-sm btn-outline-dark" href="/${p.target}/authors/claim">Which author?</a></div>`
-      : linkRow(`/${p.target}`, p.title, p.target, true),
-  )}
-  ${requests.map((r) => linkRow(`/${r.target}`, r.title, `${r.target} · requested, pending`, true))}
-  ${linkRow(FIND, "Add or remove papers")}
-</div>`;
-}
+const linkRow = (href: string, label: string): Html =>
+  html`<a class="acct-row acct-link" href="${href}"><span class="acct-main"><span class="acct-label">${label}</span></span>${chevron}</a>`;
 
 const maintainerSection = (): Html => html`<div class="acct-card">
   ${linkRow("/account/bots", "Manage bot accounts")}
@@ -327,7 +311,7 @@ const maintainerSection = (): Html => html`<div class="acct-card">
 </div>`;
 
 /** The settings: their menu (down the left, or along the top on a phone) and one section. */
-async function accountPage(env: Env, a: Actor, want: Section, notice: Notice, status = 200): Promise<Response> {
+async function accountPage(env: Env, a: Actor, url: URL, want: Section, notice: Notice, status = 200): Promise<Response> {
   const u = a.user;
   const menu = SECTIONS.filter((s) => s.show(u));
   const at = menu.find((s) => s.key === want) ?? menu[0];
@@ -339,7 +323,7 @@ async function accountPage(env: Env, a: Actor, want: Section, notice: Notice, st
         : at.key === "login"
           ? await loginSection(env, u)
           : at.key === "papers"
-            ? await papersSection(env, u)
+            ? await papersSection(env, u, url)
             : maintainerSection();
   return page(env, {
     title: `${at.label} · Settings`,
@@ -402,7 +386,7 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
   if (!sameOrigin(req, env)) return messagePage(env, 403, "Rejected", html`<p>Cross-site requests aren’t accepted.</p>`, NO_STORE);
   const a = await currentUser(env, req);
   if (!a) return redirect303("/account");
-  const back = (section: Section, notice: Notice, status: number) => accountPage(env, a, section, notice, status);
+  const back = (section: Section, notice: Notice, status: number) => accountPage(env, a, new URL(req.url), section, notice, status);
   const form = await req.formData();
   const action = form.get("action")?.toString();
   const withCookie = async (saved: string) => {
@@ -455,18 +439,15 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     else if (PHOTO_CHOICES.includes(choice) && choice !== shownPhoto(u) && photoOptions(u).some((o) => o.value === choice)) await setPhoto(env, u.id, choice);
     return withCookie("profile");
   }
-  if (action === "email") {
-    // The switch's "1" comes after the form's own "0"; with neither, it isn't our form.
+  if (action === "notifications") {
+    // Without an address the form has no emails part. The switch's "1" comes after the form's own "0".
     const on = form.getAll("on").at(-1)?.toString();
-    const ok =
-      (on === "0" || on === "1") &&
-      (await saveEmailChoice(env, a.user.id, {
-        to: on === "1" ? (form.get("to")?.toString() ?? "") : null,
-        every: Number(form.get("every")?.toString() || NaN),
-        types: form.getAll("type").map(String),
-      }));
+    const ok = await saveNotifyChoice(env, a.user.id, {
+      types: form.getAll("type").map(String),
+      ...(on === undefined ? {} : { email: { to: on === "1" ? (form.get("to")?.toString() ?? "") : null, every: Number(form.get("every")?.toString() || NaN) } }),
+    });
     if (!ok) return back("notifications", { err: "Couldn’t save that. Try again." }, 400);
-    return redirect303("/account/notifications?saved=email");
+    return redirect303("/account/notifications?saved=notifications");
   }
   if (action === "photo-remove") {
     await removePhoto(env, a.user.id);
@@ -480,7 +461,7 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
 }
 
 export async function handleAccount(req: Request, env: Env, url: URL): Promise<Response> {
-  if (req.method === "POST") return accountPost(env, req);
+  if (req.method === "POST") return url.pathname === PAPERS ? papersPost(env, req, url) : accountPost(env, req);
   if (req.method !== "GET" && req.method !== "HEAD") return messagePage(env, 405, "Method not allowed", html`<p>Use the forms on this page.</p>`, NO_STORE);
   const a = await currentUser(env, req);
   // Logging in happens on /account, which keeps where the person was headed.
@@ -498,5 +479,6 @@ export async function handleAccount(req: Request, env: Env, url: URL): Promise<R
   const section = SECTIONS.find((s) => s.path === url.pathname)!;
   // A section this account doesn't have (the maintainers' one, say).
   if (!section.show(a.user) && section.key !== "profile") return redirect303("/account");
-  return accountPage(env, a, section.key, { ok: SAVED[url.searchParams.get("saved") ?? ""] });
+  const notice = section.key === "papers" ? PAPERS_NOTICES[url.searchParams.get("n") ?? ""] : { ok: SAVED[url.searchParams.get("saved") ?? ""] };
+  return accountPage(env, a, url, section.key, notice ?? {});
 }

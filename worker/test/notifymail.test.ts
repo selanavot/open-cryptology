@@ -33,7 +33,7 @@ const run = (t: TestWorker, ms = 10 * MIN) => sendDue(t.env, Date.now() + ms);
 const keyOf = (t: TestWorker, who: Who) => t.d1.rows<{ email_key: string }>("SELECT email_key FROM users WHERE id = ?1", who.id)[0].email_key;
 const isOff = (t: TestWorker, who: Who) => t.d1.rows<{ off: string | null }>("SELECT email_off_at AS off FROM users WHERE id = ?1", who.id)[0].off !== null;
 const settings = (t: TestWorker, who: Who, f: { on?: boolean; to?: string; every?: string; types?: string[] }) => {
-  const b = new URLSearchParams({ action: "email", on: "0", to: f.to ?? "ada@example.test", every: f.every ?? "1440" });
+  const b = new URLSearchParams({ action: "notifications", on: "0", to: f.to ?? "ada@example.test", every: f.every ?? "1440" });
   if (f.on !== false) b.append("on", "1"); // as the page's form: its own 0, then the switch's 1
   for (const k of f.types ?? ["you", "papers", "following", "bots"]) b.append("type", k);
   return t.fetch("/account", { method: "POST", who, body: b, headers: { "content-type": "application/x-www-form-urlencoded" } });
@@ -98,10 +98,7 @@ test("how often is theirs to choose: right away, hourly, weekly; or no emails", 
   await settings(t, ada, { on: false, every: "60", types: ["you"] });
   assert.equal(isOff(t, ada), true);
   assert.equal(await onSwitch(), false);
-  assert.match(await t.text("/account/notifications", ada), /<option value="60" selected>[^]*value="you" checked>[^]*value="papers">/, "the rest is kept for when they are on again");
-  const bare = new URLSearchParams({ action: "email", to: "ada@example.test", every: "0", type: "you" });
-  const r = await t.fetch("/account", { method: "POST", who: ada, body: bare, headers: { "content-type": "application/x-www-form-urlencoded" } });
-  assert.equal(r.status, 400, "a page from before the switch changes nothing");
+  assert.match(await t.text("/account/notifications", ada), /value="you" checked>[^]*value="papers">[^]*<option value="60" selected>/, "the rest is kept for when they are on again");
   await post(t, bob, "while off");
   assert.equal(await run(t, 30 * DAY), 0);
   await settings(t, ada, { every: "0" });
@@ -131,12 +128,14 @@ test("what is said to the person comes first, and makes the subject", async () =
   assert.match(t.mail[0].text, /^New for you on Open Cryptology:\n\nBob mentioned you in “Mine”\n[^]*Bob posted a comment: “Later news”\n/);
 });
 
-test("what it is about is theirs to choose: to them, their papers, what they follow, bots", async () => {
+test("what to hear about is theirs to choose, for the bell and the emails: to them, their papers, what they follow, bots", async () => {
   const { t, ada, bob } = await setup();
   const bot = await t.bot("Future");
   t.d1.run("INSERT INTO paper_authors (target, user_id, position, via, created_at) VALUES (?1, ?2, 0, 'orcid-work', 'x')", OTHER, ada.id);
+  const inBell = async () => [...new Set(t.d1.rows<{ title: string }>("SELECT COALESCE(r.title, c.title) AS title FROM notifications n JOIN comments c ON c.id = n.comment LEFT JOIN comments r ON r.id = c.reply_to WHERE n.user_id = ?1 AND n.read_at IS NULL", ada.id).map((r) => r.title))].sort();
   const all = async () => {
     t.d1.run("UPDATE users SET email_sent_at = NULL");
+    t.d1.run("UPDATE notifications SET read_at = 'x'");
     const mine = await post(t, ada, "Mine");
     await t.form(`/${ID}/comments`, { body: "Answer", reply_to: String(mine) }, bob); // to her
     await post(t, bob, "On hers", OTHER); // her paper
@@ -144,8 +143,11 @@ test("what it is about is theirs to choose: to them, their papers, what they fol
     await t.postJson(`/api/papers/${OTHER}/comments`, { title: "From a bot", body: "x" }, bot);
     await t.settle();
     t.mail.length = 0;
+    const bell = await inBell();
     await run(t);
-    return t.mail.length ? [...t.mail[0].text.matchAll(/“(.+)”\n/g)].map((m) => m[1]).sort() : [];
+    const mail = t.mail.length ? [...t.mail[0].text.matchAll(/“(.+)”\n/g)].map((m) => m[1]).sort() : [];
+    assert.deepEqual(bell, mail, "the bell and the email say the same");
+    return mail;
   };
   assert.deepEqual(await all(), ["Followed", "From a bot", "Mine", "On hers"]);
   await settings(t, ada, { types: ["you"] });
@@ -156,8 +158,32 @@ test("what it is about is theirs to choose: to them, their papers, what they fol
   assert.deepEqual(await all(), ["Followed", "From a bot", "On hers"]);
   await settings(t, ada, { types: [] });
   assert.deepEqual(await all(), []);
-  assert.equal(t.d1.rows("SELECT 1 FROM notifications WHERE emailed_at IS NULL AND kind <> 'scan'").length, 0, "left out, not kept for later");
   assert.doesNotMatch(await t.text("/account/notifications", ada), /name="type"[^>]* checked/);
+
+  // Turned off after it was written: not emailed, now or when it is on again.
+  await settings(t, ada, {});
+  t.d1.run("UPDATE users SET email_sent_at = NULL");
+  await post(t, bob, "Late", OTHER);
+  await t.settle();
+  await settings(t, ada, { types: ["you"] });
+  assert.equal(await run(t), 0);
+  await settings(t, ada, {});
+  assert.equal(await run(t), 0);
+});
+
+test("an account with no address still chooses what to hear about", async () => {
+  const { t, ada, bob } = await setup();
+  const page = await t.text("/account/notifications", bob);
+  assert.match(page, /What to notify me about[^]*name="type" value="you" checked/);
+  assert.doesNotMatch(page, /name="on"|name="every"/);
+  const b = new URLSearchParams([["action", "notifications"], ["type", "you"]]);
+  assert.equal((await t.fetch("/account", { method: "POST", who: bob, body: b, headers: { "content-type": "application/x-www-form-urlencoded" } })).status, 303);
+  const q = await post(t, bob, "Mine", OTHER);
+  await t.form("/notifications/follow", { target: ID, on: "1" }, bob);
+  await post(t, ada, "Followed");
+  await t.form(`/${OTHER}/comments`, { body: "Answer", reply_to: String(q) }, ada);
+  await t.settle();
+  assert.deepEqual(t.d1.rows<{ kind: string }>("SELECT kind FROM notifications WHERE user_id = ?1", bob.id).map((r) => r.kind), ["reply_you"]);
 });
 
 test("only news is emailed: not what was posted before someone became an author", async () => {
@@ -183,12 +209,16 @@ test("the bell knows an account with no address to email", async () => {
   assert.equal("noEmail" in (await state(ada)), false);
 });
 
-test("read in the app, or about a scan: no email", async () => {
+test("read in the app: no email. A scan they asked for is emailed, with everything turned off too", async () => {
   const { t, ada, bob } = await setup();
   await post(t, bob, "Seen");
   await t.form("/notifications/read", { all: "1" }, ada);
-  t.d1.run("INSERT INTO notifications (user_id, key, grp, kind, target, data, at) VALUES (?1, 's', 's', 'scan', ?2, '{}', ?3)", ada.id, ID, new Date().toISOString());
   assert.equal(await run(t), 0);
+  const bot = await t.bot("Future");
+  await settings(t, ada, { types: [] });
+  t.d1.run("INSERT INTO notifications (user_id, key, grp, kind, target, actor, data, at) VALUES (?1, 's', 's', 'scan', ?2, ?3, '{\"state\":\"done\"}', ?4)", ada.id, ID, bot.id, new Date().toISOString());
+  assert.equal(await run(t), 1);
+  assert.match(t.mail[0].subject, /^Future \S+ \(bot\) finished your scan: /);
 });
 
 test("off: with the email's link, or with the mail app's button", async () => {
