@@ -15,6 +15,7 @@ import type { Env } from "./db";
 import { OWN_SQL } from "./follows";
 import { html, type Html } from "./html";
 import { messagePage, page } from "./layout";
+import { providerHref } from "./login";
 import { describe, groupsOf } from "./notifications";
 import { pageTitle } from "./ui";
 
@@ -78,6 +79,14 @@ export async function emailChoice(env: Env, userId: string): Promise<EmailChoice
   const every = EVERY.some(([m]) => m === row?.email_every) ? row.email_every! : DEFAULT_EVERY;
   const skip = new Set((row?.email_skip ?? "").split(" ").filter((t): t is EmailType => TYPES.some(([k]) => k === t)));
   return { addresses, to: row && !row.email_off_at ? chosen : null, every, skip };
+}
+
+/** For someone with no email on a log-in method, beside their notifications: how to get them by
+ *  email. Google always gives an address. "" for everyone else. */
+export async function emailInvite(env: Env, userId: string, next: string): Promise<Html | ""> {
+  const href = providerHref(env, "google", next, true);
+  if (!href || (await emailChoice(env, userId)).addresses.length) return "";
+  return html`<a class="author-claim nt-invite" href="${href}"><strong>Get notifications by email</strong> <span>Connect Google</span></a>`;
 }
 
 /** Turn the emails off, or on. Turning them on starts from now: what is unread already isn't sent. */

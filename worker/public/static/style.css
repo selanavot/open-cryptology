@@ -1380,6 +1380,11 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 @media (hover: none) { .ib { padding: .55rem; } .nt .nt-tools { margin: 0 -.55rem -.45rem 0; } } /* fingers */
 .nt-day { margin: 1.4rem 0 .4rem; font-size: .84rem; font-weight: 600; color: var(--muted); }
 .nt-pills + .nt-day { margin-top: 1rem; }
+/* for someone with no email address: how to get notifications by email (the yellow invitation) */
+.nt-invite { display: block; margin: 1rem 0 0; }
+.nt-panel .nt-invite { margin: .7rem .8rem; }
+.email-connect { display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.email-connect .provider-icon { background: #fff; border-radius: 50%; padding: .12rem; width: 1.3rem; height: 1.3rem; }
 .nt-actions { display: inline-flex; align-items: baseline; gap: 1.1rem; }
 .nt-actions form { display: contents; }
 .nt-pills .pills a:last-child { margin-left: auto; }

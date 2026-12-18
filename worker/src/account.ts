@@ -222,15 +222,13 @@ function profileCard(u: User, d: { name: string; status: string; website: string
 async function emailCard(env: Env, u: User): Promise<Html> {
   const c = await emailChoice(env, u.id);
   if (!c.addresses.length) {
-    const connect = (["google", "github"] as const)
-      .filter((p) => p === "google" || !u.identities.some((i) => i.provider === p))
-      .map((p) => [p, providerHref(env, p, "/account#email", true)] as const)
-      .filter(([, h]) => h);
+    const href = (p: "google" | "github") => providerHref(env, p, "/account#email", true);
+    const github = !u.identities.some((i) => i.provider === "github") && href("github");
     return html`<section class="acct-section" id="email">
   <h2 class="acct-h">Email notifications</h2>
   <div class="acct-card"><div class="acct-row">
-    <span class="acct-main"><span class="acct-sub">No email address on this account yet.</span></span>
-    ${connect.map(([p, h]) => html`<a class="btn btn-sm btn-outline-dark" href="${h}">Connect ${PROVIDER_LABEL[p]}</a>`)}
+    <span class="acct-main"><span class="acct-label">Connect Google to get email notifications</span>${github && html`<span class="acct-sub">or <a href="${github}">connect GitHub</a></span>`}</span>
+    ${href("google") && html`<a class="btn btn-sm hm-primary email-connect" href="${href("google")}">${PROVIDER_ICON.google}Connect Google</a>`}
   </div></div>
 </section>`;
   }

@@ -237,7 +237,7 @@
   //   log in, like /report): it is what works without JS, on a modifier- or middle-click, for
   //   people already logged in, and on /account itself.
   // - Clicks are delegated from the document, so elements added later work too.
-  // - From script: window.ocLogin(heading, next) opens it (both optional); it returns false when
+  // - From script: window.ocLogin(heading, next, note) opens it (all optional); it returns false when
   //   there is no pop-up on the page (logging in isn't switched on).
   function setupLoginDialog() {
     var dlg = document.getElementById("login-dialog");
@@ -264,7 +264,7 @@
       dlg.showModal();
       return true;
     }
-    window.ocLogin = function (heading, next) { return open(heading, next); };
+    window.ocLogin = function (heading, next, line) { return open(heading, next, line); };
 
     document.addEventListener("click", function (ev) {
       if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
@@ -799,7 +799,7 @@
       done();
       var next = f.post ? "/comments/" + f.post : "/" + f.target;
       remember(f);
-      if (!(window.ocLogin && window.ocLogin("Log in or create an account to follow " + f.what, next))) location.assign("/account?next=" + encodeURIComponent(next));
+      if (!(window.ocLogin && window.ocLogin("Log in or create an account to follow " + f.what, next, "Log in with Google to get email notifications too."))) location.assign("/account?next=" + encodeURIComponent(next));
     });
     var dlg = document.getElementById("login-dialog");
     if (dlg) dlg.addEventListener("close", function () { try { sessionStorage.removeItem(PENDING); } catch (x) { /* none */ } });
