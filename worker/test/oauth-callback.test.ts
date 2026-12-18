@@ -34,7 +34,7 @@ function fakeOrcid(delayMs = 0) {
 
 /** Start an ORCID sign-in; returns the callback ORCID would send the browser to, and its cookie. */
 async function startOrcid(t: TestWorker, next = "/2026/1779/authors/claim") {
-  const r = await t.get(`/auth/orcid?next=${encodeURIComponent(next)}`);
+  const r = await t.form("/auth/orcid", { next });
   assert.equal(r.status, 303);
   const state = new URL(r.headers.get("location")!).searchParams.get("state")!;
   const oauth = r.headers.getSetCookie().find((c) => c.startsWith("__Host-oc_oauth="))!.split(";")[0];
@@ -110,7 +110,7 @@ test("the callback URL alone doesn't sign anyone in", async () => {
 test("a sign-in may take a while at the provider, and a failed one goes back to where it started", async () => {
   fakeOrcid();
   const t = await setup();
-  const r = await t.get(`/auth/orcid?next=${encodeURIComponent("/2026/1779/authors/claim")}`);
+  const r = await t.form("/auth/orcid", { next: "/2026/1779/authors/claim" });
   const set = r.headers.getSetCookie().find((c) => c.startsWith("__Host-oc_oauth="))!;
   assert.match(set, /Max-Age=86400/);
   const oauth = set.split(";")[0];

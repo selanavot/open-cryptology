@@ -4,7 +4,9 @@ import { publishUpload } from "./publish";
 import { activeContentScan, ipHash, overLimit, scanPdf } from "./uploadguard";
 import { authoredAt, verifyPdf } from "./verify";
 import { turnstileOk, turnstileWidget } from "./turnstile";
-import { aheadOfHarvest, canonicalId, commentStats, confirmCurrent, eprintSize, getPaper, getSources, getVersion, getVersions, knownCopy, parseAuthors, type Env, type Paper } from "./db";
+import { responseFacts } from "./burst";
+import type { PdfFacts } from "./prebuilt";
+import { aheadOfHarvest, canonicalId, type CommentStats, commentStats, confirmCurrent, eprintSize, getPaper, getSources, getVersion, getVersions, knownCopy, parseAuthors, type Env, type Paper } from "./db";
 import { coverageChanged } from "./years";
 import { versionJson, versionsList } from "./versions";
 import { html, safeUrl, type Html } from "./html";
@@ -37,7 +39,7 @@ export async function paperPage(
   const orig = originalUrl(env.ORIGIN_BASE, id);
   // Everything that needs only the id starts at once: with a coalesced DB (burst.ts) these
   // queries go to D1 as one batch.
-  const parts = Promise.all([getVersions(env, id), loadThread(env, id), paperReads(env, id), linkedPositions(env, id)]);
+  const parts = Promise.all([getVersions(env, id), loadThread(env, id), paperReads(env, id), linkedPositions(env, id), commentStats(env, [id])]);
   parts.catch(() => {}); // awaited below; not left unhandled if getPaper fails first
   const p = await getPaper(env, id);
   if (!p) {
@@ -51,7 +53,7 @@ export async function paperPage(
   const authors = parseAuthors(p.authors);
   const affs = parseAffiliations(p.affiliations);
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
-  const [[versions, thread, reads, linked], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
+  const [[versions, thread, reads, linked, counts], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
   const scans = await loadScans(env, thread, !withdrawn);
   const title = p.title || `Withdrawn paper ${id}`;
 
@@ -97,7 +99,7 @@ ${commentsSection(thread, url)}`;
 
   const origin = siteOrigin(env, url);
   const description = `${withdrawn ? "Withdrawn. " : ""}${(p.abstract ?? "").replace(/\s+/g, " ")}`.slice(0, 200);
-  return page(env, {
+  const res = page(env, {
     title: `${id}: ${title}${withdrawn ? " (withdrawn)" : ""}`,
     description,
     body,
@@ -113,6 +115,15 @@ ${commentsSection(thread, url)}`;
     cache: url.searchParams.has("upload") || url.searchParams.has("comment") || url.searchParams.has("scan") || scans.bots.some((b) => b.run) ? "no-store" : pdfHref && !p.pdf_maybe_stale ? "public, max-age=600" : "no-cache",
     headers: lic.url ? { link: `<${lic.url}>; rel="license"` } : undefined,
   });
+  // Kept with the pre-built copy (prebuilt.ts), so a signed-out /YYYY/NNNN.pdf needs no D1.
+  if (p.pdf_key) {
+    const facts: PdfFacts = {
+      k: p.pdf_key, h: p.pdf_sha256, z: p.pdf_size, d: p.pdf_source_date, m: p.pdf_maybe_stale ? 1 : 0, w: p.withdrawn ? 1 : 0,
+      lc: p.license_code, lu: p.license_url, c: counts ? counts(id) : null,
+    };
+    responseFacts.set(res, facts);
+  }
+  return res;
 }
 
 
@@ -242,10 +253,12 @@ export async function servePdf(
   num: number,
   ctx?: ExecutionContext,
   stamp?: string,
+  facts?: PdfFacts | null,
 ): Promise<Response> {
   const id = canonicalId(year, num);
   const orig = originalUrl(env.ORIGIN_BASE, id);
-  const [p, comments] = await Promise.all([getPaper(env, id), commentStats(env, [id])]);
+  // A signed-out request for the default PDF: what the paper page's pre-built copy knows (no D1).
+  const [p, comments] = facts && !stamp ? factsPaper(id, facts) : await Promise.all([getPaper(env, id), commentStats(env, [id])]);
   const origin = new URL(req.url).origin;
   const missing = (msg: string, forScripts = msg, early = false) =>
     pdfProblem(req, 404, {
@@ -388,6 +401,17 @@ export async function servePdf(
     return new Response(a, { headers });
   }
   return new Response(obj.body, { headers });
+}
+
+/** The paper as servePdf needs it, from a pre-built copy's PDF facts. */
+function factsPaper(id: string, f: PdfFacts): [Paper, (id: string) => CommentStats | null] {
+  const [year, num] = id.split("/").map(Number);
+  const p: Paper = {
+    id, year, num, title: "", authors: "[]", abstract: null, category: null, license_url: f.lu, license_code: f.lc, retro_license: 0,
+    submitted: null, updated: null, withdrawn: f.w, withdrawn_on: null, affiliations: null, pdf_key: f.k, pdf_sha256: f.h, pdf_size: f.z,
+    pdf_source: null, pdf_source_date: f.d, pdf_maybe_stale: f.m, pdf_latest_size: null, pdf_latest_at: null,
+  };
+  return [p, () => f.c];
 }
 
 function pdfCacheKey(req: Request, p: { pdf_key: string | null; pdf_size: number | null; pdf_source_date: string | null }): Request {

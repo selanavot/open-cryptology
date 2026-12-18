@@ -7,6 +7,7 @@
 // stored, and it's minted when the agent collects it. A token can post and read manuscripts, and
 // post and edit comments (comments.ts), as that person, nothing else: it can't change the account
 // or remove anything.
+import { rememberCredential } from "./budget";
 import type { Env } from "./db";
 import { html, type Html } from "./html";
 import { messagePage, page } from "./layout";
@@ -106,8 +107,9 @@ export async function tokenActor(env: Env, req: Request, origin: string, scope: 
   const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.get("authorization") ?? "");
   if (!m) return unauthorized("no_token", `Send "Authorization: Bearer ${TOKEN_PREFIX}...". To get a token, connect first: see ${origin}/llms.txt.`);
   if (!m[1].startsWith(TOKEN_PREFIX)) return unauthorized("bad_token", "That isn't an Open Cryptology token.");
+  const hash = await sha256hex(m[1]);
   const t = await env.DB.prepare("SELECT id, user_id, scopes, expires_at FROM api_tokens WHERE hash = ?1 AND revoked_at IS NULL")
-    .bind(await sha256hex(m[1]))
+    .bind(hash)
     .first<TokenRow>();
   if (!t) return unauthorized("token_revoked", `That token is unknown or was revoked. ${CONNECT_AGAIN}`);
   if (Date.parse(t.expires_at) < Date.now()) return unauthorized("token_expired", `This token expired. ${CONNECT_AGAIN}`);
@@ -116,6 +118,8 @@ export async function tokenActor(env: Env, req: Request, origin: string, scope: 
   const user = await loadUser(env, t.user_id);
   if (!user) return unauthorized("token_revoked", "The account behind this token is gone.");
   if (user.suspended) return err(403, "suspended", "This account is suspended.");
+  // A real token: its requests skip the signed-out budget from now on (budget.ts).
+  await rememberCredential(env, hash);
   return { user, token: t };
 }
 

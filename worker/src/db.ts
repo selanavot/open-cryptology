@@ -62,6 +62,13 @@ export interface Env {
   TRAFFIC?: AnalyticsEngineDataset;
   /** Papers whose text to make again (textjob.ts): consumed by the open-cryptology-text Worker. */
   TEXT_QUEUE?: Queue<{ paper: string }>;
+  /** Pre-built signed-out pages and remembered credentials (prebuilt.ts, budget.ts). Unset = every
+   *  page is made on request and every credential is taken at its word. */
+  PAGES?: KVNamespace;
+  /** The global work budget for D1 (budget.ts). Unset = no budget. */
+  BUDGET?: DurableObjectNamespace;
+  /** Requests per logged-in person or agent token (budget.ts), keyed by the credential's hash. */
+  MEMBER_LIMITER?: RateLimit;
 }
 
 export interface Paper {
