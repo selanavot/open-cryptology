@@ -311,15 +311,16 @@ const NOTES: Record<string, string> = {
   origin: "Cross-site requests aren’t accepted.",
 };
 
-/** A row's mark. It is the only thing that says "this version", so it carries that as its name (and tooltip). */
-const svg = (label: string, inner: Html): Html =>
-  html`<svg class="scan-icon" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="${label}"><title>${label}</title>${inner}</svg>`;
-const TICK = "M4.6 8.3l2.2 2.2 4.6-4.8";
-const ICON: Record<BotScan["read"] | "running", Html> = {
-  current: svg("Scanned this version", html`<circle cx="8" cy="8" r="8" fill="currentColor"/><path d="${TICK}" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`),
-  older: svg("Scanned an older version", html`<circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="${TICK}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`),
-  none: svg("Not scanned yet", html`<circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.9 2.2"/>`),
-  running: svg("Scanning now", html`<circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".25"/><path d="M8 1.25a6.75 6.75 0 0 1 6.75 6.75" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>`),
+/** The badge on a row's picture: which copy the bot read. It is the only thing that says "this version", so it
+ *  carries that as its name (and tooltip). */
+const badge = (label: string, inner: Html): Html =>
+  html`<svg class="scan-badge" viewBox="0 0 16 16" role="img" aria-label="${label}"><title>${label}</title>${inner}</svg>`;
+const DISC = html`<circle cx="8" cy="8" r="8" fill="currentColor"/>`;
+const BADGE: Record<BotScan["read"] | "running", Html> = {
+  current: badge("Scanned this version", html`${DISC}<path d="M4.4 8.3l2.4 2.4 4.8-5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`),
+  older: badge("Scanned an older version", html`${DISC}<path d="M8 4v4.2l2.7 1.7" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`),
+  none: badge("Not scanned yet", html`${DISC}<path d="M4.8 8h6.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>`),
+  running: badge("Scanning now", html`${DISC}<g fill="#212529"><circle cx="4.4" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="11.6" cy="8" r="1.25"/></g>`),
 };
 
 /** A model's name as people say it: "gemini-4-carbon" is "Gemini 4 Carbon"; any other is shown as the bot sent it. */
@@ -397,8 +398,8 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     // What the run says about the paper, under the row, each severity word a link to what it means.
     const summary = !review && c.summary && html`<span class="scan-summary">${severityLinks(c.summary)}</span>`;
     return html`<li class="scan${review ? " scan-review" : ""}" data-state="${mark}">
-        ${ICON[mark]}
-        <a class="scan-bot" href="/u/${c.bot.id}">${avatar(c.bot, "avatar-xs")}${c.bot.displayName}</a>
+        <span class="scan-pic"><a href="/u/${c.bot.id}" tabindex="-1" aria-hidden="true">${avatar(c.bot)}</a>${BADGE[mark]}</span>
+        <a class="scan-bot" href="/u/${c.bot.id}">${c.bot.displayName}</a>
         <span class="scan-line">${c.read === "none"
           ? step || "Not scanned yet"
           : c.read === "current"
@@ -426,7 +427,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
       <h2>Bot scans${s.bots.length > 1 && html` <span class="cm-count">${current} of ${s.bots.length} on this version</span>`}</h2>
       <span class="scans-own">Want to run your own bot? <a href="/contact">Contact us</a></span>
     </div>
-    <ul class="scans${shown.some((c) => c.canRun) ? " has-run" : ""}">${shown.map(row)}</ul>
+    <ul class="scans">${shown.map(row)}</ul>
     ${quiet.length ? html`<details class="meta-more"><summary>${quiet.length} more with no comments</summary><ul class="scans">${quiet.map(row)}</ul></details>` : ""}
   </section>`;
 }
