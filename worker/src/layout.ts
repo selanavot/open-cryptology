@@ -10,9 +10,10 @@ const KATEX_SRI = {
   js: "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE",
   autoRender: "sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz",
 };
-/** Bumped by hand when app.js or style.css change: every page links them by it, and a pre-built
- *  page made under another value is made again (prebuilt.ts). */
-export const ASSET_VER = "169";
+/** A hash of app.js, style.css and the icons every page links by it. When one changes,
+ *  test/asset-version.test.ts fails and prints the new value to put here. A pre-built page made
+ *  under another value is made again (prebuilt.ts). */
+export const ASSET_VER = "00b8b46d5f";
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": [
