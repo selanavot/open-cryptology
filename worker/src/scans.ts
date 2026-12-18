@@ -154,7 +154,8 @@ export interface Scans {
   soon: User | null; // the bot listed as coming soon (SOON)
 }
 
-/** A registered bot listed under the others as "Coming soon". Approving it ends that (then drop this). */
+/** A registered bot listed under the others as "Coming soon" until it first asks for work (GET /api/scans/requests),
+ *  approved or not: it can be approved and connected before launch, and opening its gate ends the row. Drop after launch. */
 const SOON = "bot-ai-reviewer";
 
 const rank = (sev: string | null): number => {
@@ -185,7 +186,9 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
         WHERE ${APPROVED} AND (u.id IN (SELECT value FROM json_each(?1)) OR u.id IN (SELECT bot_id FROM scans WHERE target = ?2)
               OR u.id IN (SELECT bot_id FROM scan_bots WHERE listening_at > ?3))`,
     ).bind(JSON.stringify([...posted.keys()]), t.target, new Date(now - LISTENING_MS).toISOString()),
-    env.DB.prepare("SELECT id FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND bot_approved_at IS NULL AND deleted_at IS NULL AND suspended_at IS NULL").bind(SOON),
+    env.DB.prepare(
+      "SELECT id FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND deleted_at IS NULL AND suspended_at IS NULL AND id NOT IN (SELECT bot_id FROM scan_bots)",
+    ).bind(SOON),
   ]);
   const rows = scanned.results as Row[];
   const bots = approved.results as { id: string; listening_at: string | null; reports: number }[];
@@ -272,7 +275,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
   }
   const order = ["current", "older", "none"];
   out.sort((a, b) => rank(a.open) - rank(b.open) || b.own + b.ids.away.length + b.ids.got.length - (a.own + a.ids.away.length + a.ids.got.length) || order.indexOf(a.read) - order.indexOf(b.read) || (a.bot.displayName < b.bot.displayName ? -1 : 1));
-  return { target: t.target, versions: t.versions.list, bots: out, soon: coming.results.length ? (t.people.get(SOON) ?? others.get(SOON) ?? null) : null };
+  return { target: t.target, versions: t.versions.list, bots: out, soon: coming.results.length && !out.some((b) => b.bot.id === SOON) ? (t.people.get(SOON) ?? others.get(SOON) ?? null) : null };
 }
 
 // ---------------------------------------------------------------------------------------------
