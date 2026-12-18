@@ -1,6 +1,7 @@
 // Original manuscripts: results shared faster than papers, including AI-generated ones.
 // Ids are the UTC date of first publication plus that day's number: /2026-11-15/3 (the page),
-// /2026-11-15/3.pdf (the file, in R2 under manuscripts/). PDFs pass the same safety checks as
+// /2026-11-15/3.pdf (the latest version's file, in R2 under manuscripts/), /2026-11-15/3/v1.pdf (one
+// version's). PDFs pass the same safety checks as
 // mirror uploads (verify.ts inspectPdf); one with scripts is refused, never queued for review.
 // Tables: the "original manuscripts" section of db/schema.sql. Uploaders are accounts (auth.ts),
 // always shown as "uploaded by", separately from the free-text authors. The uploader may give each
@@ -19,11 +20,12 @@ import { siteOrigin } from "./seo";
 import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, commentsSection, loadThread } from "./comments";
-import { scannedCard } from "./scans";
+import { loadScans, scannedCard, scansSection } from "./scans";
+import { paperReads, readsBlock, readsJson } from "./reads";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
 import { authorHref, authorSearchHref, claimLink, linkedPositions, papersOfPage, syncManuscript } from "./authors";
 
-export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf)?\/?$/;
+export const MS_RE = /^\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})(\.pdf|\/v\d{1,6}\.pdf)?\/?$/;
 const AVATAR_RE = /^\/u\/([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})\/avatar\.jpg$/;
 const PROFILE_RE = /^\/u\/([a-z2-7]{12}|bot-[a-z0-9][a-z0-9-]{0,39})\/?$/;
 
@@ -201,7 +203,7 @@ export async function manuscriptJson(env: Env, origin: string, id: string): Prom
   const { m, versions } = got;
   if (m.removed_at) return { id: m.id, removed: true };
   const v = versions[0];
-  const [people, comments] = await Promise.all([publicUsers(env, [m.uploader_id]), commentInfo(env, m.id)]);
+  const [people, comments, reads] = await Promise.all([publicUsers(env, [m.uploader_id]), commentInfo(env, m.id), paperReads(env, m.id)]);
   const up = people.get(m.uploader_id);
   return {
     id: m.id,
@@ -215,11 +217,12 @@ export async function manuscriptJson(env: Env, origin: string, id: string): Prom
     uploaded_by: up && !up.deleted ? { name: up.displayName, profile_url: `${origin}/u/${up.id}` } : null,
     created_at: m.created_at,
     version: v.v,
-    versions: versions.map((x) => ({ v: x.v, created_at: x.created_at })),
+    versions: versions.map((x) => ({ v: x.v, created_at: x.created_at, pdf_url: `${origin}/${m.id}/v${x.v}.pdf`, size: x.size, sha256: x.sha256 })),
     withdrawn: m.withdrawn_at ? { at: m.withdrawn_at, reason: m.withdrawn_reason } : null,
     comments: commentsJson(origin, m.id, comments),
     cite_as: `Open Cryptology ${m.id}`,
     bibtex: bibtex(m, v, origin),
+    reads: readsJson(reads),
   };
 }
 
@@ -270,8 +273,8 @@ async function manuscriptPage(env: Env, url: URL, id: string): Promise<Response>
   const authors = authorsOf(v);
   const orcids = orcidsOf(v);
   const fileHref = `/${m.id}.pdf`;
-  const thread = await loadThread(env, m.id);
-  const linked = await linkedPositions(env, m.id);
+  const [thread, linked, reads] = await Promise.all([loadThread(env, m.id), linkedPositions(env, m.id), paperReads(env, m.id)]);
+  const scans = await loadScans(env, thread, !m.withdrawn_at);
   const head = html`<meta name="citation_title" content="${v.title}">
 ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
 <meta name="citation_publication_date" content="${m.day.replace(/-/g, "/")}">
@@ -286,6 +289,7 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
     <h3 class="paper-title tex"><a href="${fileHref}">${v.title}</a></h3>
     <div class="ms-authors">${authors.map((a, i) => html`${i ? ", " : ""}${linked.has(i) ? html`<a href="${authorHref(m.id, i, linked)}">${a}</a>` : html`<a href="${authorHref(m.id, i, linked)}" rel="nofollow">${a}</a>`}${orcids[i] && orcidLink(orcids[i]!)}`)} · ${claimLink(m.id)}</div>
     ${up && !up.deleted ? html`<div class="ms-uploader">Uploaded by ${person(up)}</div>` : html`<div class="ms-uploader">Uploaded by a deleted account</div>`}
+    ${scansSection(scans, url)}
     <h5 class="mt-3">Abstract</h5>
     <p class="paper-abstract tex">${v.abstract}</p>
   </div>
@@ -294,7 +298,8 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
       <a class="btn btn-pdf" href="${fileHref}">${icons.pdf}PDF</a>
       ${followButton(m.id, 0, { style: "button" })}
     </div>
-    ${versionsLine(versions.map((x) => html`<span>v${x.v} <time class="text-muted" datetime="${x.created_at}">${x.created_at.slice(0, 10)}</time></span>`))}
+    ${versionsLine(versions.map((x) => html`<a href="/${m.id}/v${x.v}.pdf" rel="nofollow">v${x.v} <time class="text-muted" datetime="${x.created_at}">${x.created_at.slice(0, 10)}</time></a>`))}
+    ${reads && readsBlock(reads)}
     <div class="meta-links">
       ${citeControl(bibtex(m, v, origin), html`<a href="${LICENSE_URL}" rel="license noopener">CC BY</a><a href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`)}
     </div>
@@ -309,20 +314,22 @@ ${commentsSection(thread, url)}`;
     katex: true,
     canonical: `${origin}/${m.id}`,
     ogType: "article",
-    cache: url.searchParams.has("comment") ? "no-store" : "public, max-age=120",
+    // As on a paper's page: not cached while a scan runs, or when it says why one didn't start.
+    cache: url.searchParams.has("comment") || url.searchParams.has("scan") || scans.bots.some((b) => b.run) ? "no-store" : "public, max-age=120",
     headers: { link: `<${LICENSE_URL}>; rel="license"` },
   });
 }
 
 // ---------------------------------------------------------------------------------------------
-// /<id>.pdf: the latest version's file
+// /<id>.pdf: the latest version's file; /<id>/v<n>.pdf: version n's
 
-async function manuscriptFile(env: Env, req: Request, id: string): Promise<Response> {
+async function manuscriptFile(env: Env, req: Request, id: string, want: number | null): Promise<Response> {
   const got = await getManuscript(env, id);
   if (!got) return messagePage(env, 404, "No such original manuscript", html`<p>There's no original manuscript ${id}.</p>`);
   const { m, versions } = got;
   if (m.removed_at) return goneResponse(env, m);
-  const v = versions[0];
+  const v = want === null ? versions[0] : versions.find((x) => x.v === want);
+  if (!v) return messagePage(env, 404, "No such version", html`<p>Original manuscript <a href="/${m.id}">${m.id}</a> has no version ${want}.</p>`);
   const etag = `"${v.sha256}"`;
   const headers = new Headers({
     "content-type": "application/pdf",
@@ -865,5 +872,6 @@ export async function handleManuscripts(req: Request, env: Env, url: URL): Promi
   const id = `${mm[1]}/${Number(mm[2])}`;
   const want = `/${id}${mm[3] ?? ""}`;
   if (path !== want) return new Response(null, { status: 301, headers: { location: want + url.search } });
-  return mm[3] ? manuscriptFile(env, req, id) : manuscriptPage(env, url, id);
+  const v = /^\/v(\d+)/.exec(mm[3] ?? "");
+  return mm[3] ? manuscriptFile(env, req, id, v ? Number(v[1]) : null) : manuscriptPage(env, url, id);
 }

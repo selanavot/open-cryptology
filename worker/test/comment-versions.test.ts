@@ -106,12 +106,12 @@ test("manuscripts: comments are about a version number, v2 being current", async
     );
   const agent = await t.token(me);
   const a = (await (await t.postJson(`/api/manuscripts/${MS}/comments`, { title: "On v1", body: "b", version: "v1" }, agent)).json()) as CommentJson;
-  assert.deepEqual(a.version, { v: 1, created_at: "2026-11-15T10:00:00Z", current: false });
+  assert.deepEqual(a.version, { v: 1, created_at: "2026-11-15T10:00:00Z", url: "https://opencryptology.test/2026-11-15/3/v1.pdf", current: false });
   const b = (await (await t.postJson(`/api/manuscripts/${MS}/comments`, { title: "Now", body: "b" }, agent)).json()) as CommentJson;
   assert.equal(b.version?.v, 2);
   assert.equal((await t.postJson(`/api/manuscripts/${MS}/comments`, { title: "T", body: "b", version: 3 }, agent)).status, 400);
   const page = await t.text(`/${MS}`);
-  assert.match(page, /<span class="cm-ver">on v1<\/span>/);
+  assert.match(page, /<a class="cm-ver" href="\/2026-11-15\/3\/v1\.pdf" rel="nofollow">on v1<\/a>/);
   assert.equal(page.match(/class="cm-ver"/g)?.length, 1);
 });
 

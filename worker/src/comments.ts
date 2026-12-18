@@ -115,7 +115,7 @@ type Mentionable = Pick<Thread, "people" | "authors">;
 export interface PaperVersion {
   key: string;
   date: string; // ISO: when the copy was captured (ePrint) or the version posted (manuscript)
-  path: string | null; // its PDF (ePrint copies; manuscripts serve only their latest file)
+  path: string | null; // its PDF
 }
 
 /** A page's versions, newest first. `current` is the version readers get by default (null when we
@@ -197,7 +197,7 @@ export async function targetVersions(env: Env, target: string): Promise<Versions
     const r = await env.DB.prepare("SELECT v, created_at FROM manuscript_versions WHERE manuscript_id = ?1 ORDER BY v DESC")
       .bind(target)
       .all<{ v: number; created_at: string }>();
-    const list = r.results.map((x) => ({ key: String(x.v), date: x.created_at, path: null }));
+    const list = r.results.map((x) => ({ key: String(x.v), date: x.created_at, path: `/${target}/v${x.v}.pdf` }));
     return { manuscript: true, list, current: list[0]?.key ?? null, fresh: true };
   }
   const r = await env.DB.prepare(
@@ -221,7 +221,7 @@ export async function targetVersions(env: Env, target: string): Promise<Versions
 export function findVersion(vs: Versions, given: unknown): string | null {
   const s = String(given ?? "").trim();
   const key = vs.manuscript
-    ? /^v?(\d{1,6})$/i.exec(s)?.[1]?.replace(/^0+(?=\d)/, "")
+    ? /^(?:(?:https?:\/\/[^/]+)?\/\d{4}-\d{2}-\d{2}\/\d+\/)?v?(\d{1,6})(?:\.pdf)?$/i.exec(s)?.[1]?.replace(/^0+(?=\d)/, "")
     : /^\d{8}T\d{6}Z$/.test(s)
       ? s
       : vs.list.find((v) => s.replace(/^https?:\/\/[^/]+/, "") === v.path)?.key;
@@ -1247,13 +1247,13 @@ function personJson(origin: string, p: Person | undefined) {
 }
 
 /** The version a comment is about: {stamp, captured_at, url, current} on an ePrint paper,
- *  {v, created_at, current} on a manuscript; null if unknown. current is null when we can't tell. */
+ *  {v, created_at, url, current} on a manuscript; null if unknown. current is null when we can't tell. */
 function versionJson(origin: string, t: Thread, c: Row) {
   const v = c.version == null ? undefined : t.versions.list.find((x) => x.key === c.version);
   if (!v) return null;
   const current = t.versions.current == null ? null : v.key === t.versions.current;
   return t.versions.manuscript
-    ? { v: Number(v.key), created_at: v.date, current }
+    ? { v: Number(v.key), created_at: v.date, url: `${origin}${v.path}`, current }
     : { stamp: v.key, captured_at: v.date, url: `${origin}${v.path}`, current };
 }
 

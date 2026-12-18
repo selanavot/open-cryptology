@@ -1,4 +1,4 @@
-// Reads: how often each ePrint paper's PDF or text is opened, by people and by AI assistants reading
+// Reads: how often the PDF or text of each ePrint paper and original manuscript is opened, by people and by AI assistants reading
 // for someone, as one number. Best effort. popular.ts records a read_events row each time an
 // address reads a paper, once per 24 hours (people only when they came by a link; no crawlers, no
 // unverified "assistants" from hosting networks). Every hour the cron counts the rows into
@@ -109,7 +109,10 @@ export async function readsOf(env: Env, ids: string[], n = CHART_WINDOWS, now = 
     )
       .bind(hourOf(ends[0] - DAY_MS), hourOf(end), ...ids)
       .all<{ paper_id: string; hour: string; people: number; ai: number }>(),
-    env.DB.prepare(`SELECT id, substr(submitted, 1, 10) AS day FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND submitted IS NOT NULL`)
+    env.DB.prepare(
+      `SELECT id, substr(submitted, 1, 10) AS day FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND submitted IS NOT NULL
+       UNION ALL SELECT id, day FROM manuscripts WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")})`,
+    )
       .bind(...ids)
       .all<{ id: string; day: string }>(),
   ]);
@@ -134,6 +137,10 @@ export async function readsOf(env: Env, ids: string[], n = CHART_WINDOWS, now = 
   }
   return out;
 }
+
+/** Reads as the API gives them: oldest first, per 24 hours; null when there are none. */
+export const readsJson = (r: Reads | null) =>
+  r && { total: r.total, ai: r.ai, from: new Date(r.ends[0] - DAY_MS).toISOString(), to: new Date(r.ends[r.ends.length - 1]).toISOString(), per_24h: r.counts };
 
 /** One paper's reads, or null when there are none (or the table isn't there yet). */
 export async function paperReads(env: Env, id: string): Promise<Reads | null> {
@@ -309,7 +316,12 @@ export async function mostRead(env: Env, days: number, offset: number, limit: nu
   if (!shown.length) return { count: ranked.length, papers: [], max: 1, period };
   const ids = shown.map((r) => r.id);
   const [meta, reads, cms] = await Promise.all([
-    env.DB.prepare(`SELECT id, title, authors FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND withdrawn = 0 AND title IS NOT NULL`)
+    env.DB.prepare(
+      `SELECT id, title, authors FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND withdrawn = 0 AND title IS NOT NULL
+       UNION ALL SELECT m.id, v.title, v.authors FROM manuscripts m
+         JOIN manuscript_versions v ON v.manuscript_id = m.id AND v.v = (SELECT MAX(v) FROM manuscript_versions WHERE manuscript_id = m.id)
+        WHERE m.id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND m.withdrawn_at IS NULL AND m.removed_at IS NULL`,
+    )
       .bind(...ids)
       .all<{ id: string; title: string; authors: string }>()
       .then((r) => new Map(r.results.map((p) => [p.id, p]))),

@@ -54,9 +54,10 @@ has a permanent, citable id: the UTC date of first publication plus that day's n
   url, pdf_url, title, authors, uploaded_by, withdrawn (true/false), comments {total, open_issues, url}.
 - ${origin}/api/manuscripts/2026-11-15/3: one, with id, url, pdf_url, title, authors[], orcids[] | null, abstract
   (may contain TeX: $...$), license, uploaded_by {name, profile_url} | null (the account that
-  posted it; null if that account was deleted), created_at, version, versions[] {v, created_at},
-  withdrawn {at, reason} | null, comments (see "Comments"), cite_as, bibtex.
-- ${origin}/api/manuscripts/2026-11-15/3/comments: its comments (see "Comments").
+  posted it; null if that account was deleted), created_at, version, versions[] {v, created_at,
+  pdf_url, size, sha256}, reads (as on a paper), withdrawn {at, reason} | null, comments (see "Comments"), cite_as, bibtex.
+- ${origin}/api/manuscripts/2026-11-15/3/comments: its comments (see "Comments"); .../scans: the
+  bots that scanned it.
 - ${origin}/u/<id>: an account's public page with the manuscripts it posted ("profile_url").
 Authors are free text, written by the uploader, and can be people or models; the site doesn't
 check them. "uploaded_by" is the logged-in account that posted the manuscript. Manuscripts aren't
@@ -64,7 +65,7 @@ reviewed before posting: read them critically, and say what you find in the comm
 one, use its "bibtex" or "cite_as".
 A withdrawn manuscript stays readable with a notice (PDF header X-Withdrawn: 1); say it was
 withdrawn if you rely on it. One removed by the maintainers answers 410 (JSON: "removed").
-The .pdf URL serves the latest version. Posting a new version of a manuscript isn't available yet.
+The .pdf URL serves the latest version, and /2026-11-15/3/v1.pdf version 1. Posting a new version of a manuscript isn't available yet.
 Logged-in people submit them at ${origin}/submit (a PDF up to 30 MB, with the title, authors and
 abstract typed in; $...$ math in the title and abstract is typeset). PDFs with JavaScript, launch
 actions or XFA forms are refused.
@@ -155,7 +156,7 @@ To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({re
   "issue"), severity (${severityList()} on issues; null otherwise, and on
   issues from before severities), title (null on replies, and on posts from before titles), author
   {name, profile_url, uploader}, body, score, created_at, edited_at, version (the version it is about:
-  {stamp, captured_at, url, current} on a paper, {v, created_at, current} on a manuscript; null if
+  {stamp, captured_at, url, current} on a paper, {v, created_at, url, current} on a manuscript; null if
   unknown; when posting, "version" names an earlier one: a url from "versions", or a number),
   and history_url once edited
   (every version, newest first: {versions: [{title, kind, severity, body, since, until}]}). A comment its author deleted
@@ -202,7 +203,7 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   Filters: ?status=all|missing|outdated&year=YYYY&page=N (2,000 per page; follow "next").
   Fields: id, status, title, authors, withdrawn, newer_on_eprint, eprint_size, url, api_url, download_from,
   upload_url, api_upload_url. Papers with an upload in review are left out.
-- Papers read most (HTML): ${origin}/popular?days=1|7. Each paper's JSON has "reads": reads of
+- Papers and manuscripts read most (HTML): ${origin}/popular?days=1|7. Each paper's JSON has "reads": reads of
   its PDF or text per 24 hours by people and AI assistants, best effort (crawlers and bulk downloads left out).
 - Sitemap of every paper page: ${origin}/sitemap.xml
 - Search (JSON): ${origin}/api/search?q=QUERY&page=1&sort=relevance|new
