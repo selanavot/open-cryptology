@@ -1,5 +1,5 @@
 // Bot scans (scans.ts): an approved bot reports which copy of a paper it read, people ask a
-// listening bot for a run (Run now), and the paper's page shows both.
+// bot that takes requests for a run (Run now), and the paper's page shows both.
 // Run: npm --prefix worker test
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -149,7 +149,7 @@ test("Run now: a listening bot gets the request, and who asked is never sent", a
   paper(t);
   const bot = await approvedBot(t);
   const me = await t.person();
-  assert.equal(new URL((await runNow(t, me, bot)).headers.get("location")!, "https://x").searchParams.get("scan"), "bot_off", "the bot isn't listening yet");
+  assert.equal(new URL((await runNow(t, me, bot)).headers.get("location")!, "https://x").searchParams.get("scan"), "bot_off", "the bot has never asked for its requests");
 
   const first = (await (await listen(t, bot)).json()) as Requests;
   assert.deepEqual([first.requests, first.poll_seconds], [[], 10]);
@@ -400,7 +400,37 @@ test("a row's comments open as cards: where each is, its text, its score and the
   assert.equal((await t.get(`/2025/999/scans/comments?bot=${bot.id}&ids=${away}`)).status, 404);
 });
 
-test("a request nobody picked up lapses, and a run that goes quiet has failed", async () => {
+test("a bot that is away keeps its row and Run now, and the request waits for it", async () => {
+  const t = await testWorker();
+  paper(t);
+  const bot = await approvedBot(t);
+  const me = await t.person();
+  await listen(t, bot);
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+  const away = (hours: number) => t.d1.run("UPDATE scan_bots SET listening_at = ?1", ago(hours));
+  away(6);
+  assert.match(await box(t), /Not scanned yet[\s\S]*Run now/);
+  assert.equal((await runNow(t, me, bot)).headers.get("location"), `/${ID}?scan=asked#bot-scans`);
+  // days later it is still waiting, asked for once, and the bot gets it when it is back
+  t.d1.run("UPDATE scans SET requested_at = ?1, updated_at = ?1", ago(72));
+  away(78);
+  const b = await box(t);
+  assert.match(b, /Waiting for the bot/);
+  assert.doesNotMatch(b, /Run now|Scanning now/);
+  await runNow(t, await t.person(), bot);
+  assert.deepEqual(asker(t), [{ requested_by: me.id, state: "requested" }]);
+  assert.deepEqual(((await (await listen(t, bot)).json()) as Requests).requests.map((x) => x.paper), [ID]);
+
+  // gone for over a week: no row on a paper it never read, and no requests
+  const other = "2025/543";
+  paper(t, other);
+  assert.match(await box(t, other), /Run now/);
+  away(8 * 24);
+  assert.equal(await box(t, other), "");
+  assert.match((await runNow(t, me, bot, other)).headers.get("location")!, /scan=bot_off/);
+});
+
+test("a request nobody picked up in a week lapses, and a run that goes quiet has failed", async () => {
   const t = await testWorker();
   paper(t);
   const bot = await approvedBot(t);
@@ -408,7 +438,7 @@ test("a request nobody picked up lapses, and a run that goes quiet has failed", 
   await listen(t, bot);
   await runNow(t, me, bot);
   const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-  t.d1.run("UPDATE scans SET requested_at = ?1, updated_at = ?1", ago(11));
+  t.d1.run("UPDATE scans SET requested_at = ?1, updated_at = ?1", ago(8 * 1440));
   assert.deepEqual(((await (await listen(t, bot)).json()) as Requests).requests, []);
   let b = await box(t);
   assert.match(b, /Not scanned yet[\s\S]*Run now/);
