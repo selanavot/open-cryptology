@@ -22,8 +22,8 @@
 // Run now (POST /<id>/scans, bot=<id>): a signed-in person asks a bot for a run on the copy we
 // serve. It shows for a bot that takes requests (it asked for them in the last week) and hasn't read
 // that copy. A bot that is paused or down keeps its row and its button: the request waits on its list
-// ("Waiting for the bot") until it is back. RUNS_DAILY a day per account, and runsDailyFor(bot) a day for each bot from
-// everyone together; maintainers have neither. Who asked is kept (scans.requested_by)
+// ("Waiting for the bot") until it is back. runsPerPerson(bot) a day for each account and bot, and runsDailyFor(bot) a day for
+// each bot from everyone together; maintainers have neither. Who asked is kept (scans.requested_by)
 // for that limit and for maintainers; no page or API shows it, not even to the bot.
 //   GET  /<id>/scans              the box alone, for app.js to refresh during a run
 //   GET  /<id>/scans/comments?bot=<id>&kind=left|got&ids=<ids>   that bot's comments as cards, for the row to open in place
@@ -46,7 +46,9 @@ import { cached, gridHead, papersWord, tiles, yearStats, type YearStat } from ".
 import { scanEnded } from "./notify";
 
 /** Runs one account may ask for in 24 hours, over all papers and bots (as comments.ts counts DAILY). */
-export const RUNS_DAILY = 5;
+/** Runs a day one account may ask a given bot for. AI Reviewer's cost its operator about $8 each. */
+export const RUNS_PERSON: Record<string, number> = { "bot-ai-reviewer": 5 };
+export const runsPerPerson = (botId: string): number => RUNS_PERSON[botId] ?? 20;
 /** And everyone together, for each bot (its operator pays for every run), not counting maintainers' runs. */
 const RUNS_DAILY_ALL = 200;
 const RUNS_DAILY_BOT: Record<string, number> = { "bot-ai-reviewer": 100 }; // a review costs its operator about $5
@@ -305,8 +307,8 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
 const RUN_LOGIN = "Log in to run a bot (FREE!)";
 const RUN_NOTE = "Your name stays private. The results are public.";
 /** Why a run wasn't started (?scan=<code>&bot=<id> on the page after Run now), under that bot's row. */
-const NOTES: Record<string, string> = {
-  limit: `That’s ${RUNS_DAILY} runs in 24 hours. Try again tomorrow.`,
+const NOTES: Record<string, string | ((botId: string) => string)> = {
+  limit: (botId) => `That’s ${runsPerPerson(botId)} runs in 24 hours. Try again tomorrow.`,
   busy: "This bot is at its limit for today. Try again tomorrow.",
   bot_off: "This bot isn’t taking requests right now.",
   suspended: "Your account is suspended.",
@@ -359,7 +361,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
   const row = (c: BotScan): Html => {
     const sev = SEVERITY.find((l) => l.key === c.open);
     const old = c.read === "older" ? s.versions.find((v) => v.key === c.version) : undefined;
-    const said = note && noteBot === c.bot.id ? note : "";
+    const said = note && noteBot === c.bot.id ? (typeof note === "function" ? note(c.bot.id) : note) : "";
     const chip = sev && html` <a class="cm-flair cm-flair-issue cm-sev cm-sev-${sev.key}" href="/severity#${sev.key}" title="${sev.label}: ${sev.short}">${sev.label} issue</a>`;
     const n = (k: number) => `${k} ${k === 1 ? "comment" : "comments"}`;
     // Each count opens the comments in place (app.js); without it, it is a link to the first of them.
@@ -414,7 +416,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
         ${reviewLines}
         ${summary}
         ${c.reports && (c.ids.got.length > 0 || (!review && !REVIEWERS.has(c.bot.id))) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
-        ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${RUNS_DAILY} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
+        ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${runsPerPerson(c.bot.id)} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
         ${c.failed && !said && html`<span class="scan-note">Last run failed</span>`}
         ${said && html`<span class="scan-note scan-refused" role="alert">${said}</span>`}
         ${(c.own > 0 || there > 0) && panel("left", [...c.ids.own, ...c.ids.away])}
@@ -725,21 +727,21 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
   const r = await env.DB.prepare(
     `INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at)
      SELECT ?1, ?2, ?3, 'requested', ?4, ?5, ?5
-      WHERE (?11 OR (SELECT COUNT(*) FROM scans WHERE requested_by = ?4 AND requested_at > ?6) < ?7)
+      WHERE (?11 OR (SELECT COUNT(*) FROM scans WHERE bot_id = ?1 AND requested_by = ?4 AND requested_at > ?6) < ?7)
         AND (?11 OR (SELECT COUNT(*) FROM scans WHERE bot_id = ?1 AND requested_at > ?6 AND requested_by NOT IN (SELECT value FROM json_each(?12))) < ?8)
      ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'requested', progress = NULL, posted = NULL, summary = NULL, found = NULL, model = NULL, requested_by = excluded.requested_by,
        requested_at = excluded.requested_at, updated_at = excluded.updated_at, started_at = NULL, finished_at = NULL
       WHERE scans.state = 'failed' OR (scans.state = 'requested' AND scans.requested_at < ?9) OR (scans.state = 'running' AND scans.updated_at < ?10)`,
   )
-    .bind(botId, id, t.versions.current, a.user.id, iso(now), since, RUNS_DAILY, runsDailyFor(botId), iso(now - AWAY_MS), iso(now - QUIET_MS), free, maintainers)
+    .bind(botId, id, t.versions.current, a.user.id, iso(now), since, runsPerPerson(botId), runsDailyFor(botId), iso(now - AWAY_MS), iso(now - QUIET_MS), free, maintainers)
     .run();
   if (r.meta.changes || free) return back("asked");
   const n = await env.DB.prepare(
-    "SELECT (SELECT COUNT(*) FROM scans WHERE requested_by = ?1 AND requested_at > ?2) AS mine, (SELECT COUNT(*) FROM scans WHERE bot_id = ?3 AND requested_at > ?2 AND requested_by NOT IN (SELECT value FROM json_each(?4))) AS everyone",
+    "SELECT (SELECT COUNT(*) FROM scans WHERE bot_id = ?3 AND requested_by = ?1 AND requested_at > ?2) AS mine, (SELECT COUNT(*) FROM scans WHERE bot_id = ?3 AND requested_at > ?2 AND requested_by NOT IN (SELECT value FROM json_each(?4))) AS everyone",
   )
     .bind(a.user.id, since, botId, maintainers)
     .first<{ mine: number; everyone: number }>();
-  return back((n?.mine ?? 0) >= RUNS_DAILY ? "limit" : (n?.everyone ?? 0) >= runsDailyFor(botId) ? "busy" : "asked");
+  return back((n?.mine ?? 0) >= runsPerPerson(botId) ? "limit" : (n?.everyone ?? 0) >= runsDailyFor(botId) ? "busy" : "asked");
 }
 
 // ---------------------------------------------------------------------------------------------
