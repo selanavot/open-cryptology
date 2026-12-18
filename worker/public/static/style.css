@@ -1014,6 +1014,16 @@ a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underli
 .cm-body { font-size: .95rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: break-word; margin: .1rem 0 .15rem; }
 .cm-body .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; white-space: normal; }
 .cm-body-gone { color: var(--muted); font-style: italic; }
+/* A long comment shows its first lines and "Show more" over the end of the last one (app.js,
+   setupFolds; without JS it shows whole). The linked comment is always whole. */
+@media (scripting: enabled) {
+  :is(.cm-thread, .scan-card) .cm-body:not(.is-open, .cm-body-gone, .cm:target > .cm-content > .cm-body) {
+    position: relative; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
+  }
+}
+.cm-show { position: absolute; right: 0; bottom: 0; padding: 0 0 0 2.5rem; border: 0; background: linear-gradient(to right, transparent, var(--paper) 2rem); color: var(--link); font: inherit; font-size: .85rem; font-weight: 600; line-height: 1.74; cursor: pointer; user-select: none; }
+.cm-show:hover { color: var(--link-hover); text-decoration: underline; }
+.cm-body.is-open > .cm-show { position: static; display: block; padding: 0; background: none; }
 .cm-mention .cm-flair { margin-left: .25rem; vertical-align: .1em; }
 .cm-actions { display: flex; align-items: center; gap: .15rem; margin-left: -.55rem; }
 .cm-act {

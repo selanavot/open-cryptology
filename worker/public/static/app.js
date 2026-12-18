@@ -511,6 +511,68 @@
     texLoading.then(cb);
   }
 
+  // Long comments show their first lines (style.css clamps them); this adds "Show more" to the ones
+  // that are cut, again when their width changes (a resize, a thread or a tab shown). One that
+  // would hide a single line shows whole. `is-open` is whole, for either reason.
+  var folds = window.ResizeObserver && new ResizeObserver(function (es) {
+    fold(es.filter(function (e) { return e.target.foldWidth !== e.target.clientWidth; }).map(function (e) { return e.target; }));
+  });
+  function fold(bodies) {
+    bodies = bodies.filter(function (b) {
+      b.foldWidth = b.clientWidth;
+      if (b.classList.contains("is-open") && !b.foldShort) return false; // opened by the reader or a link
+      b.classList.remove("is-open");
+      return b.clientWidth > 0;
+    });
+    var cut = bodies.map(function (b) { return b.scrollHeight - b.clientHeight; });
+    bodies.forEach(function (b, i) {
+      var btn = b.querySelector(":scope > .cm-show");
+      b.foldShort = cut[i] < 1.5 * parseFloat(getComputedStyle(b).lineHeight);
+      if (b.foldShort) {
+        b.classList.add("is-open");
+        if (btn) btn.remove();
+      } else if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cm-show";
+        btn.textContent = "Show more";
+        btn.setAttribute("aria-expanded", "false");
+        b.append(btn);
+      }
+    });
+  }
+  function openBody(b, open) {
+    var btn = b.querySelector(":scope > .cm-show");
+    b.foldShort = false;
+    b.classList.toggle("is-open", open);
+    b.scrollTop = 0;
+    if (!btn) return;
+    btn.textContent = open ? "Show less" : "Show more";
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  function foldIn(el) {
+    if (!folds) return;
+    var bodies = Array.prototype.slice.call(el.querySelectorAll(":is(.cm-thread, .scan-card) .cm-body:not(.cm-body-gone)"));
+    fold(bodies);
+    bodies.forEach(function (b) { folds.observe(b); });
+  }
+  function setupFolds() {
+    document.addEventListener("click", function (e) {
+      var btn = e.target.closest && e.target.closest(".cm-show");
+      if (!btn) return;
+      var b = btn.parentElement;
+      openBody(b, !b.classList.contains("is-open"));
+      var c = b.closest(".cm, .scan-card");
+      if (!b.classList.contains("is-open") && c.getBoundingClientRect().top < (parseFloat(getComputedStyle(c).scrollMarginTop) || 0)) c.scrollIntoView({ block: "start" });
+    });
+    // Find in page, or Tab to a link, in the hidden part scrolls the box: show it all.
+    document.addEventListener("scroll", function (e) {
+      var b = e.target;
+      if (b.classList && b.classList.contains("cm-body") && !b.classList.contains("is-open") && b.scrollTop > 0) openBody(b, true);
+    }, true);
+    foldIn(document);
+  }
+
   // Comments (comments.ts), Reddit-like. Pages are cached for everyone, so the server renders the
   // public view: this shows the person's own controls (from /api/me), opens reply and edit boxes,
   // and sends signed-out people to log in when they try to write. The server checks everything.
@@ -606,7 +668,7 @@
         .then(function (text) {
           panel.classList.remove("is-loading");
           panel.innerHTML = text;
-          withTex(function () { texIn(panel); });
+          withTex(function () { texIn(panel); foldIn(panel); });
         })
         .catch(function () { location.assign(tg.href); });
     });
@@ -1381,6 +1443,8 @@
       }
       var all = filters && filters.querySelector('.cm-filter[data-filter=""]');
       if (all && !c.getClientRects().length) all.click();
+      var b = c.querySelector(":scope > .cm-content > .cm-body");
+      if (b) openBody(b, true);
       c.scrollIntoView({ block: "start" });
     }
     window.addEventListener("hashchange", function () { reveal(false); });
@@ -1464,6 +1528,7 @@
   setupComments();
   setupScans();
   renderTex();
+  setupFolds();
   setupAccountLink();
   setupLoginDialog();
   scrollToHash();
