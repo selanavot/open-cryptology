@@ -147,44 +147,64 @@ interface Mail {
 /** A title on one line, simple math without its dollar signs: nothing typesets an email. */
 const plain = (s: string): string => s.replace(/\s+/g, " ").replace(/\$([^$\\]+)\$/g, "$1");
 
-/** The email about these notifications (ids), or null when none is there to show any more. */
+/** The email about these notifications (ids), or null when none is there to show any more. It says
+ *  what it is first, then one entry each: what happened (the link), which paper, and what else is
+ *  new in that conversation. As plain as an email gets: no styles. */
 export async function digest(env: Env, origin: string, userId: string, ids: number[], key: string): Promise<Mail | null> {
   const groups = await groupsOf(env, userId, "AND n.id IN (SELECT value FROM json_each(?4))", [JSON.stringify(ids)], ids.length);
   if (!groups.length) return null;
   // What is said to the person first: it also makes the subject.
   const rank = (k: string) => (k === "mention" ? 0 : k === "reply_you" ? 1 : 2);
   groups.sort((a, b) => rank(a.kind) - rank(b.kind));
-  const items = (await describe(env, groups)).map((d, i) => ({
-    subject: plain(d.subject),
-    did: `${d.who ? `${d.who}${d.bot ? " (bot)" : ""} ` : ""}${d.did}`,
-    more: d.more,
-    paper: d.paper === null ? null : plain(d.paper),
-    href: `${origin}/notifications/${groups[i].id}?key=${key}`,
-  }));
+  const own = new Set(
+    (
+      await env.DB.prepare(`SELECT target FROM (${OWN_SQL(1)}) WHERE target IN (SELECT value FROM json_each(?2))`)
+        .bind(userId, JSON.stringify([...new Set(groups.map((g) => g.target))]))
+        .all<{ target: string }>()
+    ).results.map((r) => r.target),
+  );
+  const items = (await describe(env, groups)).map((d, i) => {
+    const g = groups[i];
+    const did = `${d.who ? `${d.who}${d.bot ? " (bot)" : ""} ` : ""}${d.did}`;
+    // With a conversation's title: "Bob posted a comment: “Title”", "Eve replied in “Title”".
+    const title = d.paper === null ? null : plain(d.subject);
+    const paper = plain(d.paper ?? d.subject);
+    return {
+      did,
+      what: title === null ? did : `${did}${g.kind === "post" || g.kind === "state" ? ":" : " in"} “${title}”`,
+      alone: title === null ? `${did}: ${paper}` : null,
+      paper: `${own.has(g.target) ? "Your paper" : "Paper"}: ${paper}`,
+      more: d.extra ? `${d.extra} more new in this conversation` : null,
+      href: `${origin}/notifications/${g.id}?key=${key}`,
+    };
+  });
   const shown = items.slice(0, IN_EMAIL);
   const rest = items.length - shown.length;
-  const line = (x: (typeof items)[number]) => `${x.did}${x.more}${x.paper ? ` · ${x.paper}` : ""}`;
   const all = `${origin}/notifications`;
-  const settings = `${origin}/account#email`;
   const off = `${origin}/notifications/email?key=${key}`;
-  const why = `You have an account on ${env.SITE_NAME}.`;
+  const intro = `New for you on ${env.SITE_NAME}:`;
+  const why = `You get these emails because you have an account on ${env.SITE_NAME}.`;
+  const others = items.length - 1;
   return {
-    subject: items.length === 1 ? `${items[0].did}: ${items[0].subject}` : `${items[0].did}, and ${items.length - 1} more`,
+    subject: others ? `${items[0].did}, and ${others} more ${others === 1 ? "notification" : "notifications"}` : (items[0].alone ?? items[0].what),
     text: [
-      ...shown.map((x) => `${x.subject}\n${line(x)}\n${x.href}\n`),
+      intro,
+      "",
+      ...shown.map((x) => `${x.what}\n${x.paper}\n${x.more ? `${x.more}\n` : ""}${x.href}\n`),
       ...(rest ? [`And ${rest} more.\n`] : []),
+      "-- ",
       why,
       `All notifications: ${all}`,
-      `Settings: ${settings}`,
-      `Turn off these emails: ${off}`,
+      `Turn off or change these emails: ${off}`,
       "",
     ].join("\n"),
-    // As plain as an email gets: no styles, the mail app's own font and link colour.
-    html: html`${shown.map(
-      (x) => html`<p><a href="${x.href}">${x.subject}</a><br>${line(x)}</p>
+    html: html`<p>${intro}</p>
+${shown.map(
+  (x) => html`<p><a href="${x.href}">${x.what}</a><br>${x.paper}${x.more ? html`<br>${x.more}` : ""}</p>
 `,
-    )}${rest ? html`<p>And ${rest} more.</p>
-` : ""}<p>${why}<br><a href="${all}">All notifications</a> · <a href="${settings}">Settings</a> · <a href="${off}">Turn off these emails</a></p>`.value,
+)}${rest ? html`<p>And ${rest} more.</p>
+` : ""}<hr>
+<p>${why}<br><a href="${all}">All notifications</a> · <a href="${off}">Turn off or change these emails</a></p>`.value,
   };
 }
 
@@ -298,6 +318,6 @@ export async function handleEmailPage(req: Request, env: Env, url: URL): Promise
     width: "narrow",
     body: html`${pageTitle("Email notifications")}
 ${on ? html`<p>You get emails about new notifications.</p>${button(0, "Turn them off")}` : html`<p>Email notifications are off.</p>${button(1, "Turn them back on")}`}
-<p class="mt-3"><a href="/account#email">Settings</a></p>`,
+<p class="mt-3"><a href="/account#email">Change how often, or what about</a></p>`,
   });
 }

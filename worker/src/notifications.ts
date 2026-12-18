@@ -139,18 +139,23 @@ const CHECK = raw(
 );
 
 /** What an entry says: its subject, who did what, and the paper it is on (null when that is the subject). */
-export async function describe(env: Env, list: Entry[]): Promise<{ subject: string; who: string | null; bot: boolean; did: string; more: string; paper: string | null }[]> {
+export async function describe(
+  env: Env,
+  list: Entry[],
+): Promise<{ subject: string; who: string | null; bot: boolean; did: string; more: string; extra: number; paper: string | null }[]> {
   const people = await publicUsers(env, list.flatMap((e) => e.actor ?? []));
   return list.map((e) => {
     const who = e.actor ? people.get(e.actor) : undefined;
     const paper = e.paper_title ?? e.target;
     const subject = !several(e) && e.post_title ? e.post_title : paper;
+    const extra = IN_CONVERSATION.has(e.kind) && e.unread > 1 ? e.unread - 1 : 0;
     return {
       subject,
       who: who?.displayName ?? null,
       bot: !!who && !who.deleted && who.botBio !== null,
       did: what(e),
-      more: IN_CONVERSATION.has(e.kind) && e.unread > 1 ? ` · ${e.unread - 1} more new` : "",
+      more: extra ? ` · ${extra} more new` : "",
+      extra,
       paper: subject === paper ? null : paper,
     };
   });
