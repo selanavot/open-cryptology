@@ -221,7 +221,9 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   Any other word: is an error, e.g. sort:new (sort= is a URL parameter). "2024/123" also fills "id_match".
   Each relevance result whose PDF text matches has "best_page": its best-matching PDF page, a
   snippet, and pdf_url ${origin}/YYYY/NNN.pdf#page=N, the form to cite (N is the PDF's page, not the
-  printed page number). ePrint papers only; original manuscripts: ${origin}/api/manuscripts.
+  printed page number). "results" are ePrint papers only.
+  Page 1 also has "manuscript_matches": up to 10 original manuscripts with every word of the query
+  in title/authors/abstract, newest first (id, title, authors, url, api_url, pdf_url, ...).
   Page 1 also has "comment_matches": the comments, on any paper, that hold every word of the
   query (see "Comments"): a paper can be worth reading for what was said about it.
 - Full-text search (JSON): ${origin}/api/fulltext?q=QUERY (or fulltext:"phrase" in /api/search).

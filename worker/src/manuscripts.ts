@@ -226,18 +226,18 @@ export async function manuscriptJson(env: Env, origin: string, id: string): Prom
   };
 }
 
-/** The newest manuscripts as JSON (for GET /api/manuscripts). */
-export async function latestManuscriptsJson(env: Env, origin: string, limit: number): Promise<Record<string, unknown>[]> {
-  const r = await env.DB.prepare(`${LIST_SQL} ORDER BY m.created_at DESC LIMIT ?1`).bind(limit).all<Row>();
+/** Rows of a manuscripts list as JSON. */
+async function listJson(env: Env, origin: string, rows: Row[]): Promise<Record<string, unknown>[]> {
   const [people, comments] = await Promise.all([
-    publicUsers(env, [...new Set(r.results.map((x) => x.uploader_id))]),
-    commentStats(env, r.results.map((x) => x.id)),
+    publicUsers(env, [...new Set(rows.map((x) => x.uploader_id))]),
+    commentStats(env, rows.map((x) => x.id)),
   ]);
-  return r.results.map((x) => {
+  return rows.map((x) => {
     const up = people.get(x.uploader_id);
     return {
       id: x.id,
       url: `${origin}/${x.id}`,
+      api_url: `${origin}/api/manuscripts/${x.id}`,
       pdf_url: `${origin}/${x.id}.pdf`,
       title: x.title,
       authors: authorsOf(x),
@@ -246,6 +246,17 @@ export async function latestManuscriptsJson(env: Env, origin: string, limit: num
       comments: countJson(origin, x.id, comments?.(x.id)),
     };
   });
+}
+
+/** The newest manuscripts as JSON (for GET /api/manuscripts). */
+export async function latestManuscriptsJson(env: Env, origin: string, limit: number): Promise<Record<string, unknown>[]> {
+  const r = await env.DB.prepare(`${LIST_SQL} ORDER BY m.created_at DESC LIMIT ?1`).bind(limit).all<Row>();
+  return listJson(env, origin, r.results);
+}
+
+/** "manuscript_matches" of /api/search: as on the search page, the newest manuscripts with every term. */
+export async function manuscriptMatchesJson(env: Env, origin: string, q: string, limit: number): Promise<Record<string, unknown>[]> {
+  return listJson(env, origin, await matchingManuscripts(env, q, limit));
 }
 
 function goneResponse(env: Env, m: Manuscript): Response {
@@ -410,7 +421,7 @@ export async function latestManuscripts(env: Env, limit: number): Promise<{ rows
 /** Manuscripts matching every term of `q` (search page), read like the ePrint search: a word or
  *  "a phrase", optionally limited to one field by `title:`, `author:` or `abstract:`. There are few
  *  enough manuscripts that a scan is fine; ePrint papers use the full-text index instead. */
-export async function searchManuscripts(env: Env, q: string, limit: number): Promise<{ rows: Html | null; count: number }> {
+async function matchingManuscripts(env: Env, q: string, limit: number): Promise<Row[]> {
   const cols: Record<string, string> = { title: "v.title", author: "v.authors", authors: "v.authors", abstract: "v.abstract" };
   const terms: { col: string; like: string }[] = [];
   const re = /(?:(title|authors?|abstract):)?(?:"([^"]*)"|(\S+))/gi;
@@ -423,12 +434,18 @@ export async function searchManuscripts(env: Env, q: string, limit: number): Pro
     } else for (const w of words) if (w.length > 1) terms.push({ col, like: `%${w}%` });
   }
   terms.splice(8);
-  if (!terms.length) return { rows: null, count: 0 };
+  if (!terms.length) return [];
   const where = terms.map((t, i) => `AND lower(${t.col}) LIKE ?${i + 1}`).join(" ");
   const r = await env.DB.prepare(`${LIST_SQL} ${where} ORDER BY m.created_at DESC LIMIT ${Math.floor(limit)}`)
     .bind(...terms.map((t) => t.like))
     .all<Row>();
-  return { rows: r.results.length ? await rowsHtml(env, r.results) : null, count: r.results.length };
+  return r.results;
+}
+
+/** The same as list rows (search page). */
+export async function searchManuscripts(env: Env, q: string, limit: number): Promise<{ rows: Html | null; count: number }> {
+  const found = await matchingManuscripts(env, q, limit);
+  return { rows: found.length ? await rowsHtml(env, found) : null, count: found.length };
 }
 
 /** A short plain-text bio may contain named HTTP(S) links. Escape all operator-supplied text. */
