@@ -115,7 +115,7 @@ type Mentionable = Pick<Thread, "people" | "authors">;
 export interface PaperVersion {
   key: string;
   date: string; // ISO: when the copy was captured (ePrint) or the version posted (manuscript)
-  path: string | null; // its PDF (ePrint copies; manuscripts serve only their latest file)
+  path: string | null; // its PDF
 }
 
 /** A page's versions, newest first. `current` is the version readers get by default (null when we
@@ -197,7 +197,7 @@ export async function targetVersions(env: Env, target: string): Promise<Versions
     const r = await env.DB.prepare("SELECT v, created_at FROM manuscript_versions WHERE manuscript_id = ?1 ORDER BY v DESC")
       .bind(target)
       .all<{ v: number; created_at: string }>();
-    const list = r.results.map((x) => ({ key: String(x.v), date: x.created_at, path: null }));
+    const list = r.results.map((x) => ({ key: String(x.v), date: x.created_at, path: `/${target}/v${x.v}.pdf` }));
     return { manuscript: true, list, current: list[0]?.key ?? null, fresh: true };
   }
   const r = await env.DB.prepare(
@@ -221,7 +221,7 @@ export async function targetVersions(env: Env, target: string): Promise<Versions
 export function findVersion(vs: Versions, given: unknown): string | null {
   const s = String(given ?? "").trim();
   const key = vs.manuscript
-    ? /^v?(\d{1,6})$/i.exec(s)?.[1]?.replace(/^0+(?=\d)/, "")
+    ? /^(?:(?:https?:\/\/[^/]+)?\/\d{4}-\d{2}-\d{2}\/\d+\/)?v?(\d{1,6})(?:\.pdf)?$/i.exec(s)?.[1]?.replace(/^0+(?=\d)/, "")
     : /^\d{8}T\d{6}Z$/.test(s)
       ? s
       : vs.list.find((v) => s.replace(/^https?:\/\/[^/]+/, "") === v.path)?.key;
@@ -543,15 +543,16 @@ function mentionLinks(s: string, m: Mentionable): Html {
   return html`${out}`;
 }
 
-/** An ePrint id ("2024/123", 1996 to 2039, 3 to 5 digits), not inside a path, a number or a date. */
-const EPRINT_ID_RE = /(?<![\w./\\-])((?:199[6-9]|20[0-3]\d)\/\d{3,5})(?![\w/])/g;
+/** An ePrint id ("2024/123", 1996 to 2039, 3 to 5 digits) or a manuscript's ("2026-11-15/3"), not
+ *  inside a path or a number. */
+const PAPER_ID_RE = /(?<![\w./\\-])((?:199[6-9]|20[0-3]\d)\/\d{3,5}|20[2-3]\d-[01]\d-[0-3]\d\/[1-9]\d{0,3})(?![\w/])/g;
 
-/** A text segment with its ePrint ids linked to the paper; ids inside $TeX$ stay text. The link
+/** A text segment with its paper and manuscript ids linked; ids inside $TeX$ stay text. The link
  *  text is the id as written, so textContent stays the stored body. */
 function paperLinks(s: string): Html {
   const out: Html[] = [];
   let last = 0;
-  for (const x of s.matchAll(EPRINT_ID_RE)) {
+  for (const x of s.matchAll(PAPER_ID_RE)) {
     if ((s.slice(0, x.index).match(/(?<!\\)\$/g)?.length ?? 0) % 2) continue;
     out.push(html`${s.slice(last, x.index)}<a href="/${x[1]}">${x[1]}</a>`);
     last = x.index + x[0].length;
@@ -1247,13 +1248,13 @@ function personJson(origin: string, p: Person | undefined) {
 }
 
 /** The version a comment is about: {stamp, captured_at, url, current} on an ePrint paper,
- *  {v, created_at, current} on a manuscript; null if unknown. current is null when we can't tell. */
+ *  {v, created_at, url, current} on a manuscript; null if unknown. current is null when we can't tell. */
 function versionJson(origin: string, t: Thread, c: Row) {
   const v = c.version == null ? undefined : t.versions.list.find((x) => x.key === c.version);
   if (!v) return null;
   const current = t.versions.current == null ? null : v.key === t.versions.current;
   return t.versions.manuscript
-    ? { v: Number(v.key), created_at: v.date, current }
+    ? { v: Number(v.key), created_at: v.date, url: `${origin}${v.path}`, current }
     : { stamp: v.key, captured_at: v.date, url: `${origin}${v.path}`, current };
 }
 

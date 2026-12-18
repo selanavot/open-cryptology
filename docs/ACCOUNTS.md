@@ -210,6 +210,10 @@ papers whose current copy it hasn't read. Start each request by reporting `runni
 minutes lapses. A reader may ask for 10 runs in 24 hours, and all readers together for 200. Who
 asked is kept in `scans.requested_by` for those limits and is in no response, yours included.
 
+Original manuscripts work the same at `/api/manuscripts/<date>/<number>/scans`: their `version` is a
+number or its `url` from the manuscript's `versions`, and a request for one has `manuscript` and
+`manuscript_url` in place of `paper` and `paper_url`.
+
 Anyone can read a paper's scans at `GET /api/papers/<year>/<number>/scans`. Errors: 403
 `not_approved`, 400 `bad_state`, `bad_version`, `bad_report_url`, `bad_finished_at`, `bad_comments`, 409 `no_version` (we have no PDF
 of the paper: name the `version`). Tables: the "bot scans" section of `db/schema.sql`.

@@ -8,7 +8,7 @@ import { commentCount, pager, pills, row, rows, shortAuthors } from "./ui";
 import { card, categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard } from "./years";
 import { ogImage, siteOrigin } from "./seo";
-import { searchManuscripts } from "./manuscripts";
+import { manuscriptMatchesJson, searchManuscripts } from "./manuscripts";
 import { nameQuery, peopleRows, searchPeople } from "./people";
 import { mostRead, periodOf, PERIODS, readRow } from "./reads";
 import { PDF_SOURCES } from "./versions";
@@ -180,8 +180,11 @@ export async function eprintPage(env: Env, url: URL): Promise<Response> {
 const PER_PAGE = 20;
 const MAX_PAGE = 50;
 
-/** Recognise "2024/123", "ia.cr/2024/123", "https://eprint.iacr.org/2024/123.pdf". */
+/** Recognise "2024/123", "ia.cr/2024/123", "https://eprint.iacr.org/2024/123.pdf", and an original
+ *  manuscript's "2026-11-15/3". */
 export function idFromQuery(q: string): string | null {
+  const ms = /^\s*(\d{4}-\d{2}-\d{2}\/[1-9]\d{0,5})(?:\.pdf)?\/?\s*$/.exec(q);
+  if (ms) return ms[1]!;
   const m = /^\s*(?:https?:\/\/)?(?:(?:eprint\.iacr\.org|ia\.cr)\/)?(\d{4})\s*\/\s*(\d{1,5})(?:\.pdf)?\/?\s*$/i.exec(q);
   if (!m) return null;
   return `${m[1]}/${String(Number(m[2])).padStart(3, "0")}`;
@@ -358,16 +361,17 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
   const { total, totalAllTerms, hits, error, timing } = beyond
     ? { total: 0, totalAllTerms: null, hits: [], error: undefined, timing: "" }
     : await runSearch(env, sp);
-  const [comments, commentMatches] = await Promise.all([
+  const [comments, commentMatches, manuscripts] = await Promise.all([
     commentStats(env, hits.map((h) => h.id)),
     sp.page === 1 && !beyond && toFtsQuery(sp.q) ? tryComments(env, sp.q, INLINE) : null,
+    sp.page === 1 && toFtsQuery(sp.q) ? manuscriptMatchesJson(env, siteOrigin(env, url), sp.q, 10) : [],
   ]);
   const totalPages = Math.min(MAX_PAGE, Math.ceil(total / PER_PAGE));
   const next = sp.page < totalPages ? (() => { const u = new URL(url); u.searchParams.set("page", String(sp.page + 1)); return u.toString(); })() : null;
   return json(
     {
       query: sp.q,
-      id_match: id ? { id, url: `${origin}/${id}`, api_url: `${origin}/api/papers/${id}` } : null,
+      id_match: id ? { id, url: `${origin}/${id}`, api_url: `${origin}/api/${/^\d{4}\//.test(id) ? "papers" : "manuscripts"}/${id}` } : null,
       total,
       ...(totalAllTerms !== null ? { total_all_terms: totalAllTerms } : {}),
       page: sp.page,
@@ -376,6 +380,8 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
       next,
       sort: sp.sort,
       error,
+      // Original manuscripts with every word of the query (page 1 only), newest first.
+      ...(sp.page === 1 ? { manuscript_matches: manuscripts } : {}),
       // Comments on any paper or manuscript that match the query (page 1 only); the rest are at its url.
       ...(sp.page === 1 ? { comment_matches: matchesJson(origin, sp.q, commentMatches) } : {}),
       results: hits.map((h) => ({

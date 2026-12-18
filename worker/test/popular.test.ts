@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testWorker } from "./harness";
-import { eprintIdOf, paperRead, prunePaperReads, readerOf } from "../src/popular";
+import { readIdOf, paperRead, prunePaperReads, readerOf } from "../src/popular";
 import { clearRankCache, countReads, hourOf, windowsEnd } from "../src/reads";
 
 // Claude Code fetches from people's own machines, unverified (a ChatGPT-User line would need Cloudflare's verification).
@@ -11,11 +11,12 @@ const claude = (ip: string) => ({ "user-agent": "Claude-User (claude-code/2.0; +
 const browser = (ip: string) => ({ "user-agent": "Mozilla/5.0 (Macintosh)", "accept-language": "en", "sec-fetch-site": "none", "cf-connecting-ip": ip });
 
 test("paper ids and readers", () => {
-  assert.equal(eprintIdOf("/2024/7.pdf"), "2024/007");
-  assert.equal(eprintIdOf("/2024/1234"), "2024/1234");
-  assert.equal(eprintIdOf("/api/papers/2024/085"), "2024/085");
-  assert.equal(eprintIdOf("/2026-11-15/3"), "");
-  assert.equal(eprintIdOf("/search"), "");
+  assert.equal(readIdOf("/2024/7.pdf"), "2024/007");
+  assert.equal(readIdOf("/2024/1234"), "2024/1234");
+  assert.equal(readIdOf("/api/papers/2024/085"), "2024/085");
+  assert.equal(readIdOf("/2026-11-15/3"), "2026-11-15/3");
+  assert.equal(readIdOf("/2026-11-15/3/v2.pdf"), "2026-11-15/3");
+  assert.equal(readIdOf("/search"), "");
   assert.equal(readerOf("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
   assert.equal(readerOf("2001:db8::1"), "2001:db8:0:0::/64");
   assert.equal(readerOf("2001:0db8:0001::"), "2001:db8:1:0::/64");
@@ -117,4 +118,41 @@ test("old rows are pruned by the cron", async () => {
   const t = await testWorker();
   t.d1.run("INSERT INTO read_events (paper_id, reader, at, client) VALUES ('2025/100', 'x', '2020-01-01T10:00:00.000Z', 'person'), ('2025/100', 'y', ?1, 'person')", new Date().toISOString());
   assert.equal(await prunePaperReads(t.env), 1);
+});
+
+test("an original manuscript's reads count like a paper's: its page, its JSON, /popular and the homepage", async () => {
+  const t = await testWorker();
+  const MS = "2026-11-15/3";
+  const ada = await t.person();
+  t.paper("2025/100", ["Alan Turing"]);
+  t.d1.run("INSERT INTO manuscripts (id, day, num, uploader_id, created_at) VALUES (?1, '2026-11-15', 3, ?2, '2026-11-15T10:00:00Z')", MS, ada.id);
+  for (const v of [1, 2]) {
+    t.d1.run(
+      "INSERT INTO manuscript_versions (manuscript_id, v, title, authors, abstract, format, file_key, sha256, size, created_at) VALUES (?1, ?2, ?3, '[\"Ada Lovelace\"]', 'a', 'pdf', ?4, ?5, 8, '2026-11-15T10:00:00Z')",
+      MS, v, `A note, v${v}`, `manuscripts/${v}.pdf`, `sha-${v}`,
+    );
+    await t.r2.put(`manuscripts/${v}.pdf`, `%PDF-1.${v}`);
+  }
+  assert.equal(await t.text(`/${MS}.pdf`), "%PDF-1.2", "the latest version");
+  assert.equal(await (await t.get(`/${MS}/v1.pdf`, undefined, claude("198.51.100.1"))).text(), "%PDF-1.1");
+  assert.equal((await t.get(`/${MS}/v3.pdf`)).status, 404);
+  await t.get(`/${MS}.pdf`, undefined, claude("198.51.100.1")); // the same address: once
+  await t.get(`/${MS}.pdf`, undefined, claude("198.51.100.2"));
+  await t.get(`/${MS}`, undefined, claude("198.51.100.3")); // the abstract page: not a read
+  await t.settle();
+  t.d1.run("UPDATE read_events SET at = ?1", new Date(Date.now() - 3600e3).toISOString());
+  await countReads(t.env);
+  t.d1.run("INSERT INTO paper_hourly_reads (paper_id, hour, people, ai) VALUES ('2025/100', ?1, 0, 1)", hourOf(windowsEnd() - 3600e3));
+  clearRankCache();
+  for (const path of ["/", "/popular"]) {
+    const list = await t.text(path);
+    assert.deepEqual([...list.matchAll(/<a class="result-title tex" href="\/([\d-]+\/\d+)"/g)].map((m) => m[1]).slice(0, 2), [MS, "2025/100"], path);
+    assert.match(list, /A note, v2<\/a>[\s\S]*?Ada Lovelace/);
+  }
+  assert.match(await t.text(`/${MS}`), /<div class="paper-reads">[\s\S]*?<strong>2<\/strong>/);
+  const j = (await (await t.get(`/api/manuscripts/${MS}`)).json()) as { reads: { total: number }; versions: { v: number; pdf_url: string }[] };
+  assert.equal(j.reads.total, 2);
+  assert.deepEqual(j.versions.map((v) => v.pdf_url), [2, 1].map((v) => `https://opencryptology.test/${MS}/v${v}.pdf`));
+  t.d1.run("UPDATE manuscripts SET removed_at = '2026-12-01T00:00:00Z'");
+  assert.doesNotMatch(await t.text("/popular"), /A note/);
 });

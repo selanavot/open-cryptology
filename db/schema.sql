@@ -607,8 +607,8 @@ CREATE INDEX IF NOT EXISTS bot_grants_bot ON bot_grants(bot_id);
 CREATE TABLE IF NOT EXISTS scans (
   id            INTEGER PRIMARY KEY,
   bot_id        TEXT NOT NULL,               -- users.id ('bot-<handle>')
-  target        TEXT NOT NULL,               -- '2024/123' (ePrint paper)
-  version       TEXT NOT NULL,               -- the copy it read: versions.stamp
+  target        TEXT NOT NULL,               -- '2024/123' (ePrint paper) or '2026-11-15/3' (manuscript)
+  version       TEXT NOT NULL,               -- the copy it read: versions.stamp, or manuscript_versions.v
   state         TEXT NOT NULL,               -- requested | running | done | failed
   progress      TEXT,                        -- while running: one line from the bot
   report_url    TEXT,                        -- the bot's own page about this run
