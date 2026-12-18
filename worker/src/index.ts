@@ -30,7 +30,7 @@ import { logRequest } from "./reqlog";
 import { prunePaperReads, recordPaperRead } from "./popular";
 import { countReads, popularPage, READS_CRON } from "./reads";
 import { syncVectors } from "./dense";
-import { emailUnvouchedLinks, handleAuthors, isAuthorsPath } from "./authors";
+import { emailUnvouchedLinks, handleAuthors, isAuthorsPath, linkUploaders } from "./authors";
 import { apiEvents } from "./events";
 import { apiComments, commentsPage } from "./commentsearch";
 import { settleHeld } from "./early";
@@ -515,6 +515,13 @@ export default {
             (e) => console.error("held uploads failed", e instanceof Error ? e.message : String(e)),
           ),
         );
+      // Manuscripts whose uploader isn't linked as an author yet (authors.ts).
+      ctx.waitUntil(
+        linkUploaders(env).then(
+          (n) => n && console.log("uploaders linked", n),
+          (e) => console.error("linking uploaders failed", e instanceof Error ? e.message : String(e)),
+        ),
+      );
       // Papers linked through ORCID records nobody vouches for: tell the maintainer (authors.ts).
       if (env.SITE_URL)
         ctx.waitUntil(
