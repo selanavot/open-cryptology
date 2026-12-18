@@ -1354,6 +1354,8 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 .nav-bell:not([hidden]) + .nav-account { margin-left: .85rem; }
 .bell-count { position: absolute; top: .1rem; right: -.05rem; min-width: 1.1rem; padding: 0 .28rem; border-radius: 999px; background: var(--text); color: #fff; font-size: .68rem; font-weight: 700; line-height: 1.1rem; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--nav); }
 .bell-count:empty { display: none; }
+/* no address to email yet: a red dot under the bell, until its panel has been opened (app.js) */
+.nav-bell.no-email > summary::after { content: ""; position: absolute; right: .2rem; bottom: .3rem; width: .55rem; height: .55rem; border-radius: 50%; background: #c0392b; box-shadow: 0 0 0 2px var(--nav); }
 .nt-panel { position: absolute; right: .75rem; top: 100%; z-index: 1040; width: 25rem; background: #fff; border: 1px solid #e6e4df; border-radius: .6rem; box-shadow: 0 6px 18px rgba(0, 0, 0, .14); overflow: hidden; }
 .nt-panel:empty { display: none; }
 .nt-head { display: flex; align-items: baseline; justify-content: space-between; padding: .75rem 1rem .6rem; }

@@ -52,7 +52,8 @@ test("something new is emailed within minutes, once, with links that say who it 
     m.text,
     `Lemma <3> for n+1\nBob posted a comment · Paper ${ID}\n${ORIGIN}/notifications/${id}?key=${key}\n\nYou have an account on Open Cryptology.\nAll notifications: ${ORIGIN}/notifications\nSettings: ${ORIGIN}/account#email\nTurn off these emails: ${ORIGIN}/notifications/email?key=${key}\n`,
   );
-  assert.match(m.html, /Lemma &lt;3&gt; for n\+1/);
+  assert.match(m.html, /^<p><a href="[^"]+">Lemma &lt;3&gt; for n\+1<\/a><br>Bob posted a comment · Paper/);
+  assert.doesNotMatch(m.html, /style=|<div|<span/, "plain: links and line breaks only");
   assert.equal(m.headers["List-Unsubscribe"], `<${ORIGIN}/notifications/email?key=${key}>`);
   assert.equal(m.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
   for (const ms of [20 * MIN, 2 * DAY]) assert.equal(await run(t, ms), 0, "never again");
@@ -148,6 +149,29 @@ test("what it is about is theirs to choose: to them, their papers, what they fol
   assert.deepEqual(await all(), []);
   assert.equal(t.d1.rows("SELECT 1 FROM notifications WHERE emailed_at IS NULL AND kind <> 'scan'").length, 0, "left out, not kept for later");
   assert.doesNotMatch(await t.text("/account", ada), /name="type"[^>]* checked/);
+});
+
+test("only news is emailed: not what was posted before someone became an author", async () => {
+  const { t, ada, bob } = await setup();
+  await post(t, bob, "Before", OTHER);
+  const at = new Date().toISOString();
+  t.d1.run("INSERT INTO paper_authors (target, user_id, position, via, created_at) VALUES (?1, ?2, 0, 'orcid-work', ?3)", OTHER, ada.id, at);
+  t.d1.run("INSERT INTO author_log (at, target, user_id, event, via) VALUES (?1, ?2, ?3, 'linked', 'orcid-work')", at, OTHER, ada.id);
+  await t.form("/notifications/follow", { target: ID, on: "1" }, bob); // any change runs the writer
+  await t.settle();
+  assert.equal(t.d1.rows("SELECT 1 FROM notifications WHERE user_id = ?1 AND read_at IS NULL", ada.id).length, 1, "it is in the bell");
+  assert.equal(await run(t), 0);
+  await post(t, bob, "After", OTHER);
+  assert.equal(await run(t), 1);
+  assert.match(t.mail[0].text, /^After\n/);
+  assert.doesNotMatch(t.mail[0].text, /Before/);
+});
+
+test("the bell knows an account with no address to email", async () => {
+  const { t, ada, bob } = await setup();
+  const state = async (who: Who) => (await (await t.get("/notifications/state", who)).json()) as { noEmail?: boolean };
+  assert.equal((await state(bob)).noEmail, true);
+  assert.equal("noEmail" in (await state(ada)), false);
 });
 
 test("read in the app, or about a scan: no email", async () => {

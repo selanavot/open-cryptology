@@ -681,9 +681,13 @@
       if (b.hasAttribute("aria-label")) b.setAttribute("aria-label", tip);
       if (s) s.textContent = on ? "Following" : "Follow";
     }
+    var HINTED = "oc_email_hint";
+    function hinted() { try { return !!localStorage.getItem(HINTED); } catch (x) { return false; } }
     function show(d) {
       bell.querySelector(".bell-count").textContent = d.unread ? (d.unread > 99 ? "99+" : d.unread) : "";
       bell.querySelector("summary").setAttribute("aria-label", "Notifications" + (d.unread ? ", " + d.unread + " unread" : ""));
+      // No address to email: a red dot, until the panel (which says how to add one) has been opened.
+      if ("unread" in d) bell.classList.toggle("no-email", !!d.noEmail && !hinted());
       if (!target || !d.posts) return;
       document.querySelectorAll("form.follow-form").forEach(function (f) {
         var post = f.elements.post && f.elements.post.value;
@@ -804,7 +808,14 @@
 
     if (!signedIn) return;
     bell.hidden = false;
-    bell.addEventListener("toggle", function () { if (bell.open) loadPanel(); });
+    bell.addEventListener("toggle", function () {
+      if (!bell.open) return;
+      loadPanel();
+      if (bell.classList.contains("no-email")) {
+        bell.classList.remove("no-email");
+        try { localStorage.setItem(HINTED, "1"); } catch (x) { /* it shows again next time */ }
+      }
+    });
     document.addEventListener("click", function (e) { if (bell.open && !bell.contains(e.target) && !(toastEl && toastEl.contains(e.target))) bell.open = false; });
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape" || !bell.open) return;

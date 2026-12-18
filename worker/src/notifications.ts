@@ -21,7 +21,7 @@ import { followButton, followsPost, followStates, OWN_SQL, setFollow, type Follo
 import { html, raw, type Html } from "./html";
 import { hasTex, messagePage, page } from "./layout";
 import type { NotificationKind } from "./notify";
-import { emailInvite, handleEmailPage, keyOwner } from "./notifymail";
+import { emailInvite, handleEmailPage, hasEmail, keyOwner } from "./notifymail";
 import { day } from "./pages";
 import { pager, pageTitle, pills, row, rows, shortAuthors } from "./ui";
 
@@ -306,17 +306,19 @@ ${await emailInvite(env, u.id, "/account#email")}
 // routes
 
 /** What app.js shows: the bell's count, and the Follow buttons of the paper it is on. `scans`: the
- *  unread news of scans of that paper, which its page may be showing already. */
+ *  unread news of scans of that paper, which its page may be showing already. `noEmail`: the account
+ *  has no address to email, which the bell marks until its panel (and the way to add one) is opened. */
 async function state(env: Env, userId: string, target: string | null): Promise<Record<string, unknown>> {
-  const unread = await count(env, userId, "unread");
-  if (!target || !TARGET_RE.test(target)) return { unread };
+  const [unread, email] = await Promise.all([count(env, userId, "unread"), hasEmail(env, userId)]);
+  const base = { unread, ...(email ? {} : { noEmail: true }) };
+  if (!target || !TARGET_RE.test(target)) return base;
   const s = (await followStates(env, userId, [target])).get(target)!;
   const scans = unread
     ? await env.DB.prepare("SELECT actor AS bot, json_extract(data, '$.state') AS state FROM notifications WHERE user_id = ?1 AND read_at IS NULL AND kind = 'scan' AND target = ?2")
         .bind(userId, target)
         .all<{ bot: string; state: string }>()
     : { results: [] };
-  return { unread, ...s, scans: scans.results, news: unread ? await newsOn(env, userId, target) : [] };
+  return { ...base, ...s, scans: scans.results, news: unread ? await newsOn(env, userId, target) : [] };
 }
 
 /** What is unread about one paper, for its page to mark read as the person sees it: [the comment the

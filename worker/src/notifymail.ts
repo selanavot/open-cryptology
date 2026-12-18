@@ -88,6 +88,14 @@ export async function emailInvite(env: Env, userId: string, next: string): Promi
   return providerButton(env, "google", next, true, "author-claim nt-invite", html`<strong>Get notifications by email</strong> <span>Connect Google</span>`) ?? "";
 }
 
+/** Whether any of the account's log-in methods has an email. */
+export const hasEmail = async (env: Env, userId: string): Promise<boolean> =>
+  !!(await env.DB.prepare(
+    "SELECT 1 FROM identities i JOIN identity_emails e ON e.provider = i.provider AND e.provider_user_id = i.provider_user_id WHERE i.user_id = ?1 LIMIT 1",
+  )
+    .bind(userId)
+    .first());
+
 /** Turn the emails off, or on. Turning them on starts from now: what is unread already isn't sent. */
 export async function setEmails(env: Env, userId: string, on: boolean): Promise<void> {
   if (!on) {
@@ -160,7 +168,6 @@ export async function digest(env: Env, origin: string, userId: string, ids: numb
   const settings = `${origin}/account#email`;
   const off = `${origin}/notifications/email?key=${key}`;
   const why = `You have an account on ${env.SITE_NAME}.`;
-  const link = "color:#8a4b00";
   return {
     subject: items.length === 1 ? `${items[0].did}: ${items[0].subject}` : `${items[0].did}, and ${items.length - 1} more`,
     text: [
@@ -172,13 +179,12 @@ export async function digest(env: Env, origin: string, userId: string, ids: numb
       `Turn off these emails: ${off}`,
       "",
     ].join("\n"),
-    html: html`<div style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:16px;line-height:1.45;color:#212529;max-width:36rem">
-${shown.map(
-  (x) => html`<p style="margin:0 0 18px"><a href="${x.href}" style="${link};font-weight:600;text-decoration:none">${x.subject}</a><br><span style="color:#696357;font-size:14px">${line(x)}</span></p>
+    // As plain as an email gets: no styles, the mail app's own font and link colour.
+    html: html`${shown.map(
+      (x) => html`<p><a href="${x.href}">${x.subject}</a><br>${line(x)}</p>
 `,
-)}${rest ? html`<p style="margin:0 0 18px">And ${rest} more.</p>
-` : ""}<p style="margin:24px 0 0;padding-top:12px;border-top:1px solid #ebe7dc;color:#696357;font-size:13px">${why}<br><a href="${all}" style="${link}">All notifications</a> · <a href="${settings}" style="${link}">Settings</a> · <a href="${off}" style="${link}">Turn off these emails</a></p>
-</div>`.value,
+    )}${rest ? html`<p>And ${rest} more.</p>
+` : ""}<p>${why}<br><a href="${all}">All notifications</a> · <a href="${settings}">Settings</a> · <a href="${off}">Turn off these emails</a></p>`.value,
   };
 }
 

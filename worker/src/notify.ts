@@ -240,8 +240,9 @@ async function fromAuthorLog(env: Env, cursor: number): Promise<number> {
     if (linked)
       posts.push(
         env.DB.prepare(
-          `INSERT OR IGNORE INTO notifications ${COLS}
-           SELECT ?1, 'c:' || c.id, CASE WHEN o.bot_bio IS NULL THEN 't:' || c.id ELSE 'p:' || c.target || ':' || o.id || ':' || substr(c.created_at, 1, 10) END, 'post', c.target, c.id, c.id, o.id, NULL, c.created_at
+          // For the bell only: they were posted before the person was an author, so they aren't news to email.
+          `INSERT OR IGNORE INTO notifications (user_id, key, grp, kind, target, post, comment, actor, data, at, emailed_at)
+           SELECT ?1, 'c:' || c.id, CASE WHEN o.bot_bio IS NULL THEN 't:' || c.id ELSE 'p:' || c.target || ':' || o.id || ':' || substr(c.created_at, 1, 10) END, 'post', c.target, c.id, c.id, o.id, NULL, c.created_at, c.created_at
              FROM comments c JOIN users u ON u.id = c.user_id JOIN users o ON o.id = COALESCE(u.merged_into, u.id)
             WHERE c.target = ?2 AND c.reply_to IS NULL AND c.state = 'visible' AND o.id != ?1 AND c.target IN (${OWN_SQL(1)})
               AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.user_id = ?1 AND f.target = c.target AND f.state = 0 AND f.post IN (0, c.id))`,
