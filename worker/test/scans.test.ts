@@ -469,3 +469,40 @@ test("a bot's profile shows the papers it scanned: a tile per year and a square 
   t.d1.run("UPDATE users SET bot_approved_at = NULL WHERE id = ?1", bot.id);
   assert.equal(await card(), "");
 });
+
+test("a finished run says what it found: the line under the row, with severity words linked, and the profile's squares", async () => {
+  const t = await testWorker();
+  paper(t);
+  paper(t, "2025/543");
+  const bot = await approvedBot(t, "AI Reviewer");
+  const line = "Scan complete (Carbon): 1 high issue, already reported by Future Work; 3 medium or below in the full report";
+  const found = { critical: 0, high: 1, medium: 1, low: 2 };
+
+  // while running, the fields are ignored; a done report keeps them
+  assert.equal((await put(t, bot, { state: "running", summary: line, found, model: "gemini-4-carbon" })).status, 200);
+  let r = (await (await put(t, bot, { state: "done", summary: ` ${line}\n`, found, model: "gemini-4-carbon" })).json()) as { summary: string; found: Record<string, number>; model: string };
+  assert.deepEqual([r.summary, r.found, r.model], [line, found, "gemini-4-carbon"]);
+  let b = await box(t);
+  assert.match(b, /<span class="scan-summary">Scan complete \(Carbon\): 1 <a class="scan-sev" href="\/severity#high" title="High: [^"]+">high<\/a> issue, already reported by Future Work; 3 <a class="scan-sev" href="\/severity#medium"[^>]*>medium<\/a> or below in the full report<\/span>/);
+  const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { summary: string; found: Record<string, number>; model: string }[] };
+  assert.deepEqual([pub.scans[0].summary, pub.scans[0].found, pub.scans[0].model], [line, found, "gemini-4-carbon"]);
+
+  // the profile's square takes the worst severity's colour and the line as its tooltip; the legend links the word
+  await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no issues found", found: { critical: 0, high: 0, medium: 0, low: 0 } }, "2025/543");
+  const card = /<section class="eprintCard bot-scanned"[\s\S]*?<\/section>/.exec(await t.text(`/u/${bot.id}`))?.[0] ?? "";
+  assert.match(card, /<a class="sev-high" href="\/2025\/542" title="2025\/542 · scanned · Scan complete \(Carbon\): 1 high issue, already reported by Future Work; 3 medium or below in the full report"/);
+  assert.match(card, /<a href="\/2025\/543" title="2025\/543 · scanned · Scan complete \(Carbon\): no issues found"/);
+  assert.match(card, /<li><i class="sev-high"><\/i>found a <a href="\/severity#high"[^>]*>high<\/a> issue<\/li>/);
+  assert.doesNotMatch(card, /sev-medium"><\/i>/);
+
+  // bad values are refused; a new run starts without them
+  assert.equal(await errorOf(await put(t, bot, { state: "done", found: { high: "one" } })), "bad_found");
+  assert.equal(await errorOf(await put(t, bot, { state: "done", found: [1] })), "bad_found");
+  assert.equal(await errorOf(await put(t, bot, { state: "done", summary: 7 })), "bad_summary");
+  assert.equal(await errorOf(await put(t, bot, { state: "done", model: "x".repeat(81) })), "bad_model");
+  await put(t, bot, { state: "running", progress: "Reading the paper" });
+  r = (await (await put(t, bot, { state: "done" })).json()) as typeof r;
+  assert.deepEqual([r.summary, r.found, r.model], [null, null, null]);
+  b = await box(t);
+  assert.doesNotMatch(b, /scan-summary/);
+});
