@@ -1274,6 +1274,12 @@ a.cm-sev:hover { text-decoration: underline; }
 .pills a:hover { background: #f2f1ec; }
 .pills a[aria-current] { background: var(--sand-2); font-weight: 650; }
 ol.rows { list-style: none; margin: 0; padding: 0; }
+/* comment search (commentsearch.ts): a comment as a row, on /comments and above the papers on /search */
+.cm-flair-plain { color: var(--muted); background: var(--sand-2); }
+.cs-row .cm-flair { display: inline-block; margin-right: .3rem; vertical-align: .12em; text-decoration: none; }
+.cs-snip { overflow-wrap: anywhere; }
+.cs-on { margin-top: .15rem; }
+.cs-more { margin: .5rem 0 0; font-size: .88rem; }
 /* a row: title and line on the left; details top right, a comment count (if any) bottom right */
 ol.rows > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1.5rem; align-items: baseline; padding: .7rem .75rem; margin: 0 -.75rem; border-top: 1px solid var(--line); line-height: 1.35; }
 ol.rows > li:nth-child(even) { background: var(--sand); }

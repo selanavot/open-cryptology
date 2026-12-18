@@ -640,7 +640,7 @@ function flairs(t: Thread, p: Person): Html {
 }
 
 /** An Issue's chip: with its severity, linked to what the level means. */
-function issueChip(severity: string | null): Html {
+export function issueChip(severity: string | null): Html {
   const l = severityLevel(severity);
   return l
     ? html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${l.label} issue</a>`

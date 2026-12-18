@@ -32,6 +32,7 @@ import { countReads, popularPage, READS_CRON } from "./reads";
 import { syncVectors } from "./dense";
 import { emailUnvouchedLinks, handleAuthors, isAuthorsPath } from "./authors";
 import { apiEvents } from "./events";
+import { apiComments, commentsPage } from "./commentsearch";
 import { settleHeld } from "./early";
 import { handleNotifications, isNotificationsPath } from "./notifications";
 import { fanOut } from "./notify";
@@ -258,6 +259,10 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       return apiMissing(env, url);
     case "/api/events":
       return apiEvents(env, req, url);
+    case "/comments":
+      return commentsPage(isGet ? nearestReplica(env, req) : env, url);
+    case "/api/comments":
+      return apiComments(isGet ? nearestReplica(env, req) : env, url);
     case "/api":
     case "/api/":
       return redirect(url, "/llms.txt", 302);
