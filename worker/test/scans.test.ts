@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deleteAccount } from "../src/auth";
-import { testWorker, type TestWorker, type Who } from "./harness";
+import { runsDailyFor } from "../src/scans";
+import { MAINTAINER_ID, testWorker, type TestWorker, type Who } from "./harness";
 
 const ID = "2025/542";
 const OLD = "20250301T120000Z";
@@ -209,6 +210,34 @@ test("ten runs a day for an account", async () => {
   assert.equal(asker(t).length, 10);
   // someone else still can
   assert.equal((await runNow(t, await t.person(), bot, last)).headers.get("location"), `/${last}?scan=asked#bot-scans`);
+});
+
+test("each bot has a daily cap for everyone together; a maintainer has no limit and doesn't count", async () => {
+  const t = await testWorker();
+  const bot = await approvedBot(t);
+  const other = await approvedBot(t, "Another bot");
+  const ids = Array.from({ length: 13 }, (_, i) => `2025/${800 + i}`);
+  for (const id of ids) paper(t, id);
+  await listen(t, bot);
+  await listen(t, other);
+  assert.equal(runsDailyFor(bot.id), 200);
+  assert.equal(runsDailyFor("bot-ai-reviewer"), 100);
+  // 199 runs of this bot asked for by others today, and one each of a maintainer's and of another bot's
+  const now = new Date().toISOString();
+  for (let i = 0; i < 199; i++)
+    t.d1.run("INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at) VALUES (?1, ?2, 'x', 'done', ?3, ?4, ?4)", bot.id, `2024/${1000 + i}`, `someone-${i}`, now);
+  t.d1.run("INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at) VALUES (?1, '2024/9', 'x', 'done', ?2, ?3, ?3)", bot.id, MAINTAINER_ID, now);
+  t.d1.run("INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at) VALUES (?1, '2024/8', 'x', 'done', 'someone', ?2, ?2)", other.id, now);
+  const me = await t.person();
+  assert.equal((await runNow(t, me, bot, ids[0])).headers.get("location"), `/${ids[0]}?scan=asked#bot-scans`, "the 200th");
+  const refused = await runNow(t, await t.person(), bot, ids[1]);
+  assert.equal(refused.headers.get("location"), `/${ids[1]}?scan=busy&bot=${bot.id}#bot-scans`);
+  assert.match(await t.text(`/${ids[1]}?scan=busy&bot=${bot.id}`), /This bot is at its limit for today\. Try again tomorrow\./);
+  // the other bot has its own
+  assert.equal((await runNow(t, me, other, ids[1])).headers.get("location"), `/${ids[1]}?scan=asked#bot-scans`);
+  // a maintainer has no limit: over the cap, and past ten of their own
+  const boss = await t.person({ maintainer: true });
+  for (const id of ids.slice(1, 13)) assert.equal((await runNow(t, boss, bot, id)).headers.get("location"), `/${id}?scan=asked#bot-scans`);
 });
 
 test("a bot's post counts as a read of the copy it is about", async () => {
