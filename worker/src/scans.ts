@@ -21,7 +21,8 @@
 //
 // Run now (POST /<id>/scans, bot=<id>): a signed-in person asks a bot for a run on the copy we
 // serve. It shows while the bot is listening (it asked for its requests in the last few minutes)
-// and hasn't read that copy. RUNS_DAILY a day per account. Who asked is kept (scans.requested_by)
+// and hasn't read that copy. RUNS_DAILY a day per account, and runsDailyFor(bot) a day for each bot from
+// everyone together; maintainers have neither. Who asked is kept (scans.requested_by)
 // for that limit and for maintainers; no page or API shows it, not even to the bot.
 //   GET  /<id>/scans              the box alone, for app.js to refresh during a run
 //   GET  /<id>/scans/comments?bot=<id>&kind=left|got&ids=<ids>   that bot's comments as cards, for the row to open in place
@@ -45,8 +46,10 @@ import { scanEnded } from "./notify";
 
 /** Runs one account may ask for in 24 hours, over all papers and bots (as comments.ts counts DAILY). */
 export const RUNS_DAILY = 10;
-/** And everyone together: a run costs the bot's operator money. */
+/** And everyone together, for each bot (its operator pays for every run), not counting maintainers' runs. */
 const RUNS_DAILY_ALL = 200;
+const RUNS_DAILY_BOT: Record<string, number> = { "bot-ai-reviewer": 100 }; // a review costs its operator about $5
+export const runsDailyFor = (botId: string): number => RUNS_DAILY_BOT[botId] ?? RUNS_DAILY_ALL;
 const LISTENING_MS = 5 * 60_000; // a bot takes requests while it asked for them this recently
 const PICKUP_MS = 10 * 60_000; // a request the bot hasn't started by then lapses: Run now comes back
 const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts as failed
@@ -304,7 +307,7 @@ const RUN_NOTE = "Your name stays private. The results are public.";
 /** Why a run wasn't started (?scan=<code>&bot=<id> on the page after Run now), under that bot's row. */
 const NOTES: Record<string, string> = {
   limit: `That’s ${RUNS_DAILY} runs in 24 hours. Try again tomorrow.`,
-  busy: "The bots are at their limit for today. Try again tomorrow.",
+  busy: "This bot is at its limit for today. Try again tomorrow.",
   bot_off: "This bot isn’t taking requests right now.",
   suspended: "Your account is suspended.",
   origin: "Cross-site requests aren’t accepted.",
@@ -721,23 +724,28 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
   const iso = (ms: number) => new Date(ms).toISOString();
   const since = iso(now - 86400_000);
   // One statement, so two clicks at once can't both slip under a limit. An earlier row for this
-  // copy is only taken over if its run failed, went quiet, or was never picked up.
+  // copy is only taken over if its run failed, went quiet, or was never picked up. A maintainer
+  // (?11) has no limit, and their runs don't count towards the bot's (?12: who they are).
+  const maintainers = JSON.stringify((env.MAINTAINER_ACCOUNT_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
+  const free = a.user.role === "maintainer" ? 1 : 0;
   const r = await env.DB.prepare(
     `INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at)
      SELECT ?1, ?2, ?3, 'requested', ?4, ?5, ?5
-      WHERE (SELECT COUNT(*) FROM scans WHERE requested_by = ?4 AND requested_at > ?6) < ?7
-        AND (SELECT COUNT(*) FROM scans WHERE requested_at > ?6) < ?8
+      WHERE (?11 OR (SELECT COUNT(*) FROM scans WHERE requested_by = ?4 AND requested_at > ?6) < ?7)
+        AND (?11 OR (SELECT COUNT(*) FROM scans WHERE bot_id = ?1 AND requested_at > ?6 AND requested_by NOT IN (SELECT value FROM json_each(?12))) < ?8)
      ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'requested', progress = NULL, posted = NULL, summary = NULL, found = NULL, model = NULL, requested_by = excluded.requested_by,
        requested_at = excluded.requested_at, updated_at = excluded.updated_at, started_at = NULL, finished_at = NULL
       WHERE scans.state = 'failed' OR (scans.state = 'requested' AND scans.requested_at < ?9) OR (scans.state = 'running' AND scans.updated_at < ?10)`,
   )
-    .bind(botId, id, t.versions.current, a.user.id, iso(now), since, RUNS_DAILY, RUNS_DAILY_ALL, iso(now - PICKUP_MS), iso(now - QUIET_MS))
+    .bind(botId, id, t.versions.current, a.user.id, iso(now), since, RUNS_DAILY, runsDailyFor(botId), iso(now - PICKUP_MS), iso(now - QUIET_MS), free, maintainers)
     .run();
-  if (r.meta.changes) return back("asked");
-  const n = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM scans WHERE requested_by = ?1 AND requested_at > ?2) AS mine, (SELECT COUNT(*) FROM scans WHERE requested_at > ?2) AS everyone")
-    .bind(a.user.id, since)
+  if (r.meta.changes || free) return back("asked");
+  const n = await env.DB.prepare(
+    "SELECT (SELECT COUNT(*) FROM scans WHERE requested_by = ?1 AND requested_at > ?2) AS mine, (SELECT COUNT(*) FROM scans WHERE bot_id = ?3 AND requested_at > ?2 AND requested_by NOT IN (SELECT value FROM json_each(?4))) AS everyone",
+  )
+    .bind(a.user.id, since, botId, maintainers)
     .first<{ mine: number; everyone: number }>();
-  return back((n?.mine ?? 0) >= RUNS_DAILY ? "limit" : (n?.everyone ?? 0) >= RUNS_DAILY_ALL ? "busy" : "asked");
+  return back((n?.mine ?? 0) >= RUNS_DAILY ? "limit" : (n?.everyone ?? 0) >= runsDailyFor(botId) ? "busy" : "asked");
 }
 
 // ---------------------------------------------------------------------------------------------
