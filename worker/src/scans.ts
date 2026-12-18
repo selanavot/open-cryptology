@@ -157,12 +157,7 @@ export interface Scans {
   target: string;
   versions: PaperVersion[];
   bots: BotScan[];
-  soon: User | null; // the bot listed as coming soon (SOON)
 }
-
-/** A registered bot listed under the others as "Coming soon" until it first asks for work (GET /api/scans/requests),
- *  approved or not: it can be approved and connected before launch, and opening its gate ends the row. Drop after launch. */
-const SOON = "bot-ai-reviewer";
 
 const rank = (sev: string | null): number => {
   const i = SEVERITY.findIndex((l) => l.key === sev);
@@ -184,7 +179,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
     if (r.kind === "issue" && r.issue_state !== "closed" && rank(r.severity) < rank(p.open)) p.open = r.severity;
     posted.set(u.id, p);
   }
-  const [scanned, approved, coming] = await env.DB.batch([
+  const [scanned, approved] = await env.DB.batch([
     env.DB.prepare(`SELECT ${COLS} FROM scans WHERE target = ?1`).bind(t.target),
     env.DB.prepare(
       `SELECT u.id, (SELECT listening_at FROM scan_bots b WHERE b.bot_id = u.id) AS listening_at,
@@ -192,13 +187,10 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
         WHERE ${APPROVED} AND (u.id IN (SELECT value FROM json_each(?1)) OR u.id IN (SELECT bot_id FROM scans WHERE target = ?2)
               OR u.id IN (SELECT bot_id FROM scan_bots WHERE listening_at > ?3))`,
     ).bind(JSON.stringify([...posted.keys()]), t.target, new Date(now - LISTENING_MS).toISOString()),
-    env.DB.prepare(
-      "SELECT id FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND deleted_at IS NULL AND suspended_at IS NULL AND id NOT IN (SELECT bot_id FROM scan_bots)",
-    ).bind(SOON),
   ]);
   const rows = scanned.results as Row[];
   const bots = approved.results as { id: string; listening_at: string | null; reports: number }[];
-  const missing = [...bots, ...(coming.results as { id: string }[])].map((b) => b.id).filter((id) => !t.people.has(id));
+  const missing = bots.map((b) => b.id).filter((id) => !t.people.has(id));
   const others = missing.length ? await publicUsers(env, missing) : new Map<string, User & { deleted: boolean }>();
   const cur = t.versions.current;
 
@@ -295,7 +287,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
   }
   const order = ["current", "older", "none"];
   out.sort((a, b) => rank(a.open) - rank(b.open) || b.own + b.ids.away.length + b.ids.got.length - (a.own + a.ids.away.length + a.ids.got.length) || order.indexOf(a.read) - order.indexOf(b.read) || (a.bot.displayName < b.bot.displayName ? -1 : 1));
-  return { target: t.target, versions: t.versions.list, bots: out, soon: coming.results.length && !out.some((b) => b.bot.id === SOON) ? (t.people.get(SOON) ?? others.get(SOON) ?? null) : null };
+  return { target: t.target, versions: t.versions.list, bots: out };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -323,15 +315,6 @@ const ICON: Record<BotScan["read"] | "running", Html> = {
   none: svg("Not scanned yet", html`<circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.9 2.2"/>`),
   running: svg("Scanning now", html`<circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".25"/><path d="M8 1.25a6.75 6.75 0 0 1 6.75 6.75" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>`),
 };
-
-const CLOCK = svg("Coming soon", html`<circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.2V8l2.6 1.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`);
-
-/** The coming-soon bot's row: always one line, so narrow boxes drop .scan-soon-more. */
-const soonRow = (bot: User): Html => html`<li class="scan scan-soon">
-        ${CLOCK}
-        <a class="scan-bot" href="/u/${bot.id}">${avatar(bot, "avatar-xs")}${bot.displayName}</a>
-        <span class="scan-line"><strong>Coming soon</strong> · <a href="/contact?topic=ai-review" rel="nofollow">Opinions<span class="scan-soon-more"> on doing it responsibly</span>?</a></span>
-      </li>`;
 
 /** A model's name as people say it: "gemini-4-carbon" is "Gemini 4 Carbon"; any other is shown as the bot sent it. */
 export const modelName = (m: string): string =>
@@ -437,7 +420,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
       <h2>Bot scans${s.bots.length > 1 && html` <span class="cm-count">${current} of ${s.bots.length} on this version</span>`}</h2>
       <span class="scans-own">Want to run your own bot? <a href="/contact">Contact us</a></span>
     </div>
-    <ul class="scans${shown.some((c) => c.canRun) ? " has-run" : ""}">${shown.map(row)}${s.soon && soonRow(s.soon)}</ul>
+    <ul class="scans${shown.some((c) => c.canRun) ? " has-run" : ""}">${shown.map(row)}</ul>
     ${quiet.length ? html`<details class="meta-more"><summary>${quiet.length} more with no comments</summary><ul class="scans">${quiet.map(row)}</ul></details>` : ""}
   </section>`;
 }

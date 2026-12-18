@@ -425,37 +425,6 @@ test("a request nobody picked up lapses, and a run that goes quiet has failed", 
   assert.equal(asker(t).length, 1);
 });
 
-test("a registered bot that is coming soon is listed under the others until it first asks for work, approved or not", async () => {
-  const t = await testWorker();
-  paper(t);
-  const soon = "bot-ai-reviewer";
-  t.d1.run("INSERT INTO users (id, custom_name, bot_bio, created_at) VALUES (?1, 'AI Reviewer', '', '2026-12-15T00:00:00Z')", soon);
-  assert.equal(await box(t), "", "it doesn't bring up the box by itself");
-
-  const bot = await approvedBot(t);
-  await put(t, bot, { state: "done" });
-  const b = await box(t);
-  assert.match(b, /AI Reviewer<\/a>\s*<span class="scan-line"><strong>Coming soon<\/strong>/);
-  assert.match(b, /href="\/contact\?topic=ai-review"/);
-  assert.ok(b.indexOf("Future Work") < b.indexOf("AI Reviewer"), "last in the list");
-  assert.doesNotMatch(b, /on this version/, "it doesn't count as a bot that could have scanned the paper");
-  assert.match(await t.text("/contact?topic=ai-review"), /<option value="ai-review" selected>/);
-  const api = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: unknown[] };
-  assert.equal(api.scans.length, 1, "the API lists scans only");
-
-  // approved and connected, but its gate is shut: still coming soon, and no Run now for it
-  t.d1.run("UPDATE users SET bot_approved_at = '2026-12-16T00:00:00Z' WHERE id = ?1", soon);
-  const approved = await box(t);
-  assert.match(approved, /AI Reviewer<\/a>\s*<span class="scan-line"><strong>Coming soon<\/strong>/);
-  assert.equal((approved.match(/AI Reviewer/g) ?? []).length, 1, "one row for it");
-
-  // its first ask for work ends the row: it is now a listening bot like the others
-  t.d1.run("INSERT INTO scan_bots (bot_id, listening_at) VALUES (?1, ?2)", soon, new Date().toISOString());
-  const live = await box(t);
-  assert.doesNotMatch(live, /Coming soon/);
-  assert.match(live, /AI Reviewer/);
-});
-
 test("deleting an account forgets that it asked", async () => {
   const t = await testWorker();
   paper(t);

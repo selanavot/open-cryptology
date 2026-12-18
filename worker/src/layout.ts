@@ -12,7 +12,7 @@ const KATEX_SRI = {
 };
 /** Bumped by hand when app.js or style.css change: every page links them by it, and a pre-built
  *  page made under another value is made again (prebuilt.ts). */
-export const ASSET_VER = "161";
+export const ASSET_VER = "162";
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": [
