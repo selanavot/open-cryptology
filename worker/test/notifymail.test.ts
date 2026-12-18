@@ -47,12 +47,13 @@ test("something new is emailed within minutes, once, with links that say who it 
   const m = t.mail[0];
   const key = keyOf(t, ada);
   const [{ id }] = t.d1.rows<{ id: number }>("SELECT id FROM notifications");
-  assert.deepEqual([m.to, m.from, m.subject], ["ada@example.test", "notifications@example.test", "Bob posted a comment: Lemma <3> for n+1"]);
+  assert.deepEqual([m.to, m.from, m.subject], ["ada@example.test", "notifications@example.test", "Bob posted a comment: “Lemma <3> for n+1”"]);
   assert.equal(
     m.text,
-    `Lemma <3> for n+1\nBob posted a comment · Paper ${ID}\n${ORIGIN}/notifications/${id}?key=${key}\n\nYou have an account on Open Cryptology.\nAll notifications: ${ORIGIN}/notifications\nSettings: ${ORIGIN}/account#email\nTurn off these emails: ${ORIGIN}/notifications/email?key=${key}\n`,
+    `New for you on Open Cryptology:\n\nBob posted a comment: “Lemma <3> for n+1”\nPaper: Paper ${ID}\n${ORIGIN}/notifications/${id}?key=${key}\n\n-- \nYou get these emails because you have an account on Open Cryptology.\nAll notifications: ${ORIGIN}/notifications\nTurn off or change these emails: ${ORIGIN}/notifications/email?key=${key}\n`,
   );
-  assert.match(m.html, /^<p><a href="[^"]+">Lemma &lt;3&gt; for n\+1<\/a><br>Bob posted a comment · Paper/);
+  assert.match(m.html, /^<p>New for you on Open Cryptology:<\/p>\n<p><a href="[^"]+">Bob posted a comment: “Lemma &lt;3&gt; for n\+1”<\/a><br>Paper: Paper /);
+  assert.match(m.html, /<hr>\n<p>You get these emails because you have an account on Open Cryptology\.<br><a href="[^"]+\/notifications">All notifications<\/a> · <a href="[^"]+\/notifications\/email\?key=\w+">Turn off or change these emails<\/a><\/p>$/);
   assert.doesNotMatch(m.html, /style=|<div|<span/, "plain: links and line breaks only");
   assert.equal(m.headers["List-Unsubscribe"], `<${ORIGIN}/notifications/email?key=${key}>`);
   assert.equal(m.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
@@ -67,14 +68,14 @@ test("after an email, the next waits a day, and goes only if something is still 
   assert.equal(await run(t, 2 * HOUR), 0);
   assert.equal(await run(t, 23 * HOUR), 0);
   assert.equal(await run(t, DAY + 15 * MIN), 1);
-  assert.equal(t.mail[1].subject, "Bob posted a comment: Second");
+  assert.equal(t.mail[1].subject, "Bob posted a comment: “Second”");
   // Read on the site while waiting: no email. The wait is over by then, so what comes next goes at once.
   await post(t, bob, "Third");
   await t.form("/notifications/read", { all: "1" }, ada);
   assert.equal(await run(t, 3 * DAY), 0);
   await post(t, bob, "Fourth");
   assert.equal(await run(t, 3 * DAY), 1);
-  assert.equal(t.mail[2].subject, "Bob posted a comment: Fourth");
+  assert.equal(t.mail[2].subject, "Bob posted a comment: “Fourth”");
 });
 
 test("how often is theirs to choose: right away, hourly, weekly, never", async () => {
@@ -108,8 +109,8 @@ test("several: the subject counts them, a conversation is one entry", async () =
   await post(t, eve, "Another");
   await t.settle();
   assert.equal(await run(t), 1);
-  assert.equal(t.mail[0].subject, "Eve posted a comment, and 1 more");
-  assert.match(t.mail[0].text, /Question\nEve replied · 1 more new · Paper/);
+  assert.equal(t.mail[0].subject, "Eve posted a comment, and 1 more notification");
+  assert.match(t.mail[0].text, /Eve replied in “Question”\nPaper: Paper [^\n]+\n1 more new in this conversation\nhttp/);
 });
 
 test("what is said to the person comes first, and makes the subject", async () => {
@@ -118,8 +119,8 @@ test("what is said to the person comes first, and makes the subject", async () =
   await t.form(`/${OTHER}/comments`, { body: `@${ada.id} look`, reply_to: String(q) }, bob);
   await post(t, bob, "Later news");
   assert.equal(await run(t), 1);
-  assert.equal(t.mail[0].subject, "Bob mentioned you, and 1 more");
-  assert.match(t.mail[0].text, /^Mine\n[^]*Later news\n/);
+  assert.equal(t.mail[0].subject, "Bob mentioned you, and 1 more notification");
+  assert.match(t.mail[0].text, /^New for you on Open Cryptology:\n\nBob mentioned you in “Mine”\n[^]*Bob posted a comment: “Later news”\n/);
 });
 
 test("what it is about is theirs to choose: to them, their papers, what they follow, bots", async () => {
@@ -136,7 +137,7 @@ test("what it is about is theirs to choose: to them, their papers, what they fol
     await t.settle();
     t.mail.length = 0;
     await run(t);
-    return t.mail.length ? [...t.mail[0].text.matchAll(/^(.+)\n.+\nhttp/gm)].map((m) => m[1]).sort() : [];
+    return t.mail.length ? [...t.mail[0].text.matchAll(/“(.+)”\n/g)].map((m) => m[1]).sort() : [];
   };
   assert.deepEqual(await all(), ["Followed", "From a bot", "Mine", "On hers"]);
   await settings(t, ada, { types: ["you"] });
@@ -163,7 +164,7 @@ test("only news is emailed: not what was posted before someone became an author"
   assert.equal(await run(t), 0);
   await post(t, bob, "After", OTHER);
   assert.equal(await run(t), 1);
-  assert.match(t.mail[0].text, /^After\n/);
+  assert.match(t.mail[0].text, /Bob posted a comment: “After”\nYour paper: Paper /);
   assert.doesNotMatch(t.mail[0].text, /Before/);
 });
 

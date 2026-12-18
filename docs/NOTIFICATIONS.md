@@ -40,9 +40,12 @@ when the page shows it.
   is looking at is read first). After an email the person gets no other for a while: a day, unless
   they choose right away, an hour or a week on `/account`. When that is over, an email goes only if
   something is still unread; after that, the next new thing is emailed within minutes again.
-- It is as plain as an email gets (links and line breaks, no styling), and says what the list says
-  (subject, who did what, the paper), not the comments' text. What is said
-  to the person (a mention, a reply to them) comes first and makes the subject.
+- It is as plain as an email gets (links and line breaks, no styling). It opens by saying what it
+  is ("New for you on Open Cryptology:"), then has one entry each: what happened, which is the link
+  ("Bob posted a comment: “Title”", "Eve replied in “Title”"), the paper ("Your paper" when it is
+  theirs), and how much else is new in that conversation. Not the comments' text. What is said to
+  the person (a mention, a reply to them) comes first and makes the subject. Under a rule: why they
+  get it, a link to all notifications, and one to turn the emails off or change them.
 - Everyone with an email on a log-in method gets them until they turn them off: on `/account`, or with
   the link in the email, which needs no log-in. Mail apps' own unsubscribe button works too
   (RFC 8058). Without an address, `/account`, `/notifications` and the bell's panel offer to connect
