@@ -36,7 +36,7 @@ import { html, raw, safeUrl, type Html } from "./html";
 import { card } from "./layout";
 import { day, fmtInt } from "./pages";
 import { siteOrigin } from "./seo";
-import { SEVERITY } from "./severity";
+import { SEVERITY } from "./levels";
 import { cached, gridHead, papersWord, tiles, yearStats, type YearStat } from "./years";
 import { scanEnded } from "./notify";
 

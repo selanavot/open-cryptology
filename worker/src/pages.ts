@@ -1,4 +1,6 @@
-import { commentCounts, homeData, parseAuthors, search, toFtsQuery, unknownOperator, type Env, type ListItem, type SearchHit } from "./db";
+import { commentCounts, commentStats, homeData, parseAuthors, search, toFtsQuery, unknownOperator, type Env, type ListItem, type SearchHit } from "./db";
+import { countJson } from "./commentinfo";
+import { INLINE, matchesHaveTex, matchesJson, matchesSection, tryComments } from "./commentsearch";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
 import { apiFulltext, wantsFulltext } from "./fulltext";
 import { RANKED_MAX, rankedSearch, type RankedHit } from "./rank";
@@ -249,12 +251,13 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
   sp.page = Math.min(sp.page, MAX_PAGE);
   const id = idFromQuery(sp.q);
   if (id) return Response.redirect(new URL(`/${id}`, url).toString(), 302);
-  const [{ fts, total, hits, error, timing }, ms, people] = await Promise.all([
+  const [{ fts, total, hits, error, timing }, ms, people, comments] = await Promise.all([
     cachedSearch(env, sp, url),
     sp.page === 1 && toFtsQuery(sp.q) ? searchManuscripts(env, sp.q, 10) : Promise.resolve({ rows: null, count: 0 }),
     sp.page === 1 && sp.q
       ? searchPeople(env, nameQuery(sp.q), { limit: 10 }).catch((e) => (console.warn("people search failed", String(e)), []))
       : Promise.resolve([]),
+    sp.page === 1 && toFtsQuery(sp.q) ? tryComments(env, sp.q, INLINE) : Promise.resolve(null),
   ]);
   // With no query, the results column lists the most recent papers ("Papers" in the navbar).
   const recent = fts ? [] : (await homeData(env, PER_PAGE)).latest;
@@ -294,6 +297,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
       ? html`<h4 class="results-h">Recent ePrint papers</h4>
       <div class="results">${recent.map((p) => resultItem(p, undefined, cms.get(p.id)))}</div>`
       : html`${ms.rows && html`<section class="search-ms"><h4 class="results-h">Original manuscripts</h4>${ms.rows}</section>`}
+      ${matchesSection(sp.q, comments)}
       <div class="results-bar">
         <h4 class="results-h">${error ? error : sp.sort === "new" || total < RANKED_MAX ? html`${fmtInt(total)} ePrint paper${total === 1 ? "" : "s"} sorted by ${sp.sort === "new" ? "date" : "relevance"}` : html`Top ${fmtInt(total)} ePrint papers by relevance`}</h4>
         <small class="ms-auto">Sort:
@@ -310,7 +314,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
     body,
     query: sp.q,
     noindex: true,
-    katex: !!ms.rows || (fts ? hasTex(...hits.map((h) => stripMarks(h.title_hl ?? ""))) : hasTex(...recent.map((p) => p.title))),
+    katex: !!ms.rows || matchesHaveTex(comments) || (fts ? hasTex(...hits.map((h) => stripMarks(h.title_hl ?? ""))) : hasTex(...recent.map((p) => p.title))),
     cache: "public, max-age=60",
   });
   if (timing) res.headers.set("server-timing", timing);
@@ -354,6 +358,10 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
   const { total, totalAllTerms, hits, error, timing } = beyond
     ? { total: 0, totalAllTerms: null, hits: [], error: undefined, timing: "" }
     : await runSearch(env, sp);
+  const [comments, commentMatches] = await Promise.all([
+    commentStats(env, hits.map((h) => h.id)),
+    sp.page === 1 && !beyond && toFtsQuery(sp.q) ? tryComments(env, sp.q, INLINE) : null,
+  ]);
   const totalPages = Math.min(MAX_PAGE, Math.ceil(total / PER_PAGE));
   const next = sp.page < totalPages ? (() => { const u = new URL(url); u.searchParams.set("page", String(sp.page + 1)); return u.toString(); })() : null;
   return json(
@@ -368,6 +376,8 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
       next,
       sort: sp.sort,
       error,
+      // Comments on any paper or manuscript that match the query (page 1 only); the rest are at its url.
+      ...(sp.page === 1 ? { comment_matches: matchesJson(origin, sp.q, commentMatches) } : {}),
       results: hits.map((h) => ({
         id: h.id,
         title: h.title,
@@ -385,6 +395,7 @@ export async function apiSearch(env: Env, url: URL): Promise<Response> {
               best_page: h.page ? { page: h.page, snippet: stripMarks(h.page_snip ?? ""), pdf_url: `${origin}/${h.id}.pdf#page=${h.page}` } : null,
             }
           : {}),
+        comments: countJson(origin, h.id, comments?.(h.id)),
         url: `${origin}/${h.id}`,
         api_url: `${origin}/api/papers/${h.id}`,
         pdf_url: h.has_pdf ? `${origin}/${h.id}.pdf` : null,

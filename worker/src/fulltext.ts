@@ -3,7 +3,8 @@
 // (/api/fulltext, and fulltext: terms in /api/search) and the text of a paper as Markdown
 // (/YYYY/NNN.md, optionally ?page=N). The text is machine-generated, for search; the PDF is the
 // source of truth, and every response says so.
-import { canonicalId, getPaper, parseAuthors, type Env, type Paper } from "./db";
+import { canonicalId, commentStats, getPaper, parseAuthors, type Env, type Paper } from "./db";
+import { commentInfo, commentsFrontMatter, commentsLine, commentsNote, countJson, setCommentHeaders } from "./commentinfo";
 import { HL_CLOSE, HL_OPEN, html, stripMarks } from "./html";
 import { hasTex, messagePage, page } from "./layout";
 import { licenseInfo } from "./license";
@@ -202,13 +203,18 @@ export async function apiFulltext(env: Env, url: URL, q: string, bareIsText: boo
   }
   const ids = [...new Set(res.hits.map((h) => h.id))];
   const meta = new Map<string, HitMeta>();
+  let comments: Awaited<ReturnType<typeof commentStats>> = null;
   if (ids.length) {
-    const r = await env.DB.prepare(
-      `SELECT id, title, authors, license_code, withdrawn FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")})`,
-    )
-      .bind(...ids)
-      .all<HitMeta>();
+    const [r, cms] = await Promise.all([
+      env.DB.prepare(
+        `SELECT id, title, authors, license_code, withdrawn FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")})`,
+      )
+        .bind(...ids)
+        .all<HitMeta>(),
+      commentStats(env, ids),
+    ]);
     for (const m of r.results ?? []) meta.set(m.id, m);
+    comments = cms;
   }
   const next = res.more
     ? (() => {
@@ -236,6 +242,7 @@ export async function apiFulltext(env: Env, url: URL, q: string, bareIsText: boo
           authors: parseAuthors(m?.authors),
           license: m?.license_code ?? null,
           withdrawn: !!m?.withdrawn,
+          comments: countJson(origin, h.id, comments?.(h.id)),
           url: `${origin}/${h.id}`,
           api_url: `${origin}/api/papers/${h.id}`,
           pdf_url: `${origin}/${h.id}.pdf#page=${h.page}`,
@@ -298,7 +305,7 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
     if (!(n >= 1 && n <= doc.pages)) return plain(400, `page must be 1 to ${doc.pages}.`, "public, max-age=600");
     first = last = n;
   }
-  const pages = await textPages(env, year, num, first, last);
+  const [pages, comments] = await Promise.all([textPages(env, year, num, first, last), commentInfo(env, id)]);
 
   const current = doc.pdf_sha256 === p.pdf_sha256;
   const front = [
@@ -316,10 +323,12 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
     ...(pageParam !== null ? [`page: ${first}`] : []),
     `note: ${JSON.stringify(`${TEXT_NOTE} (${origin}/${id}.pdf#page=N). Extracted with ${doc.extractor.split("/")[0]}.`)}`,
     ...(p.withdrawn ? [`withdrawn: ${JSON.stringify(p.withdrawn_on ?? true)}`] : []),
+    ...commentsFrontMatter(origin, id, comments),
     "---",
     "",
     `# ${p.title}`,
     "",
+    ...commentsNote(origin, id, comments),
     "",
   ];
   const body = front.join("\n") + pages.map(([n, t]) => `## Page ${n}\n\n${t.replace(/\s+$/, "")}\n`).join("\n");
@@ -336,6 +345,7 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
   if (lic.code) headers.set("x-license", lic.code);
   if (!current) headers.set("x-text-from-older-pdf", "1");
   if (p.withdrawn) headers.set("x-withdrawn", "1");
+  setCommentHeaders(headers, origin, id, comments);
   return new Response(body, { status: 200, headers });
 }
 
@@ -368,7 +378,7 @@ export async function serveTextPage(env: Env, url: URL, year: number, num: numbe
       { cache: "public, max-age=600" },
     );
   }
-  const pages = await textPages(env, year, num, 1, doc.pages);
+  const [pages, comments] = await Promise.all([textPages(env, year, num, 1, doc.pages), commentInfo(env, id)]);
   const origin = siteOrigin(env, url);
   const title = p.title || `Paper ${id}`;
   const authors = parseAuthors(p.authors);
@@ -376,6 +386,7 @@ export async function serveTextPage(env: Env, url: URL, year: number, num: numbe
 <h1 class="page-title tex">${title}</h1>
 ${authors.length > 0 && html`<p class="ft-by">${authors.join(", ")}</p>`}
 <p class="ft-links"><a href="/${id}.pdf">PDF</a> · <a href="/${id}">Paper page</a> · <a href="/${id}.md" rel="nofollow">Markdown</a> · <a href="${env.ORIGIN_BASE}/${id}" rel="noopener">ePrint ↗</a> · ${lic.url ? html`<a href="${lic.url}" rel="license noopener">${lic.label}</a>` : lic.label}</p>
+${commentsLine(id, comments)}
 <div class="alert alert-warning ft-note" role="note"><strong>For search only.</strong> This text was made from the PDF by a machine, so
 formulas, tables and figures may be garbled. <a href="/${id}.pdf">The PDF</a> is the source of truth: quote and cite it.${doc.pdf_sha256 === p.pdf_sha256 ? "" : " It comes from an older PDF than the current one."}</div>
 ${pages.map(
@@ -389,7 +400,7 @@ ${pages.map(
     description: `The text of “${title}” (Cryptology ePrint Archive ${id}), machine-generated from the PDF for search. The PDF is the source of truth.`,
     body,
     width: "narrow",
-    katex: hasTex(p.title),
+    katex: hasTex(p.title, ...(comments?.posts ?? []).map((c) => c.title)),
     canonical: `${origin}/${id}/text`,
     ogType: "article",
     noindex: !!p.withdrawn,

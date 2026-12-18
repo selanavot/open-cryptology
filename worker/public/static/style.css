@@ -980,9 +980,18 @@ a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underli
 
 /* Authorship pages (authors.ts) */
 .authors-evidence { white-space: pre-wrap; font-size: .78rem; background: var(--sand); border: 1px solid var(--line); border-radius: .375rem; padding: .5rem; margin: .35rem 0 0; }
-.authors-ask { display: grid; gap: .5rem; margin-top: .35rem; max-width: 32rem; }
-.authors-ask .btn { justify-self: start; }
+/* the claim page: the paper as plain text, then one box of rows; the form to the maintainers under it */
 .authors-claim .acct-main > .btn, .authors-claim .acct-main > form { align-self: flex-start; }
+.authors-paper { margin: 0 0 1.5rem; }
+.authors-paper .result-title { display: block; font-size: 1.05rem; line-height: 1.35; }
+.authors-paper .acct-sub { display: block; margin-top: .15rem; }
+.authors-more { margin-top: .9rem; }
+.authors-more[open] > summary { margin-bottom: .6rem; }
+.authors-ask { display: grid; gap: .5rem; max-width: 32rem; }
+.authors-ask .btn { justify-self: start; border-radius: .4rem; }
+.authors-ask p { margin: 0; }
+.authors-pick { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .2rem; }
+.authors-pick .form-select { flex: 0 1 auto; width: auto; max-width: 100%; }
 .authors-facts, .authors-history { list-style: none; padding: 0; margin: .15rem 0 .4rem; color: var(--muted); }
 .authors-facts strong { color: var(--text); }
 .authors-review .mod-actions { margin: .4rem 0 .2rem; }
@@ -1266,6 +1275,12 @@ a.cm-sev:hover { text-decoration: underline; }
 .pills a:hover { background: #f2f1ec; }
 .pills a[aria-current] { background: var(--sand-2); font-weight: 650; }
 ol.rows { list-style: none; margin: 0; padding: 0; }
+/* comment search (commentsearch.ts): a comment as a row, on /comments and above the papers on /search */
+.cm-flair-plain { color: var(--muted); background: var(--sand-2); }
+.cs-row .cm-flair { display: inline-block; margin-right: .3rem; vertical-align: .12em; text-decoration: none; }
+.cs-snip { overflow-wrap: anywhere; }
+.cs-on { margin-top: .15rem; }
+.cs-more { margin: .5rem 0 0; font-size: .88rem; }
 /* a row: title and line on the left; details top right, a comment count (if any) bottom right */
 ol.rows > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1.5rem; align-items: baseline; padding: .7rem .75rem; margin: 0 -.75rem; border-top: 1px solid var(--line); line-height: 1.35; }
 ol.rows > li:nth-child(even) { background: var(--sand); }
@@ -1323,6 +1338,8 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 /* A paper's text as a page (/YYYY/NNN/text) */
 .ft-by { margin: 0 0 .35rem; }
 .ft-links { margin: 0 0 .6rem; }
+.ft-cm { margin: 0 0 .6rem; }
+.ft-cm ul { margin: .15rem 0 0; padding-left: 1.2rem; font-size: .92rem; }
 .ft-note { font-size: .9rem; margin: 0 0 1.25rem; }
 .ft-page h2 { font-size: .95rem; font-weight: 650; margin: 1.5rem 0 .4rem; }
 .ft-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: .92rem; line-height: 1.5; margin: 0; }

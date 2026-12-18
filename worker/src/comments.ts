@@ -60,7 +60,7 @@ import { authorIds } from "./authors";
 import { hideComment, REPORT_LOGIN, reportHref } from "./moderation";
 import { EVENT_COLS, eventStmt, newCommentEvent } from "./events";
 import { followButton, followOnPost } from "./follows";
-import { SEVERITY, SEVERITY_KEYS, severityLevel, severityList, type Severity } from "./severity";
+import { SEVERITY, SEVERITY_KEYS, severityLevel, severityList, type Severity } from "./levels";
 
 export const MAX_BODY = 10_000;
 export const MAX_TITLE = 200;
@@ -176,16 +176,17 @@ export async function botCommentFeed(env: Env, userId: string, url: URL): Promis
 
 /** Everything on one page, with the people who wrote it. */
 export async function loadThread(env: Env, target: string): Promise<Thread> {
-  const r = await env.DB.prepare(`${ROW_SQL} WHERE c.target = ?1 ORDER BY c.created_at, c.id`).bind(target).all<Row>();
-  const t = await targetInfo(env, target);
-  return {
-    target,
-    uploader: t?.uploader ?? null,
-    rows: r.results,
-    people: await publicUsers(env, [...r.results.map((x) => x.user_id), ...r.results.flatMap((x) => (x.state === "visible" ? mentionHandles(x.body) : []))]),
-    authors: r.results.length ? await authorIds(env, target) : new Set(),
-    versions: await targetVersions(env, target),
-  };
+  // In parallel, so a coalesced DB (burst.ts) sends each round as one batch.
+  const [r, t, versions] = await Promise.all([
+    env.DB.prepare(`${ROW_SQL} WHERE c.target = ?1 ORDER BY c.created_at, c.id`).bind(target).all<Row>(),
+    targetInfo(env, target),
+    targetVersions(env, target),
+  ]);
+  const [people, authors] = await Promise.all([
+    publicUsers(env, [...r.results.map((x) => x.user_id), ...r.results.flatMap((x) => (x.state === "visible" ? mentionHandles(x.body) : []))]),
+    r.results.length ? authorIds(env, target) : new Set<string>(),
+  ]);
+  return { target, uploader: t?.uploader ?? null, rows: r.results, people, authors, versions };
 }
 
 /** The versions of a paper or manuscript. On an ePrint paper the current version is the PDF we
@@ -640,7 +641,7 @@ function flairs(t: Thread, p: Person): Html {
 }
 
 /** An Issue's chip: with its severity, linked to what the level means. */
-function issueChip(severity: string | null): Html {
+export function issueChip(severity: string | null): Html {
   const l = severityLevel(severity);
   return l
     ? html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${l.label} issue</a>`

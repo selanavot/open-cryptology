@@ -675,6 +675,20 @@ INSERT OR IGNORE INTO meta (key, value) SELECT 'notify_decisions_after', CAST(CO
 -- An account and the ones merged into it, looked up on every signed-in page view.
 CREATE INDEX IF NOT EXISTS users_merged ON users(merged_into) WHERE merged_into IS NOT NULL;
 
+-- comment search (2026-12): worker/src/commentsearch.ts. Run on an existing database with:
+--   sed -n '/^-- comment search (2026-12)/,$p' db/schema.sql
+-- (every statement can run twice). The titles and text of comments, for search: rowid = comments.id.
+-- Its own copy of the text, kept in step by the triggers, so no code that writes a comment has to
+-- remember it. Deleted and hidden comments stay in it (a deleted one with an empty body); search
+-- reads comments.state. Each trigger is on one line: the tools that cut this file into statements
+-- (scripts/dev-migrate.mjs, D1's exec) cut where a line ends with a semicolon.
+CREATE VIRTUAL TABLE IF NOT EXISTS comments_fts USING fts5(title, body, tokenize='porter unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS comments_fts_insert AFTER INSERT ON comments BEGIN INSERT INTO comments_fts (rowid, title, body) VALUES (new.id, coalesce(new.title, ''), new.body); END;
+CREATE TRIGGER IF NOT EXISTS comments_fts_update AFTER UPDATE OF title, body ON comments BEGIN DELETE FROM comments_fts WHERE rowid = old.id; INSERT INTO comments_fts (rowid, title, body) VALUES (new.id, coalesce(new.title, ''), new.body); END;
+CREATE TRIGGER IF NOT EXISTS comments_fts_delete AFTER DELETE ON comments BEGIN DELETE FROM comments_fts WHERE rowid = old.id; END;
+-- The comments from before the triggers.
+INSERT INTO comments_fts (rowid, title, body) SELECT id, coalesce(title, ''), body FROM comments WHERE id NOT IN (SELECT rowid FROM comments_fts);
+
 -- notification emails (2026-12): worker/src/notifymail.ts, docs/NOTIFICATIONS.md. Run once on an
 -- existing database, before the code that needs it, with:
 --   sed -n '/^-- notification emails (2026-12)/,$p' db/schema.sql

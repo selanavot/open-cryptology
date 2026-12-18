@@ -221,23 +221,37 @@ export async function getVersion(env: Env, id: string, stamp: string): Promise<V
     .first<Version>();
 }
 
-/** How many comments each paper or manuscript has, counted as its Discussion heading counts them
- *  (visible, not bare open/close events). Ids with none are left out; on an error, all are. */
-export async function commentCounts(env: Env, ids: string[]): Promise<Map<string, number>> {
-  if (!ids.length) return new Map();
+export interface CommentStats {
+  total: number;
+  open_issues: number;
+}
+
+/** How many comments and open issues a paper or manuscript has, counted as its Discussion heading
+ *  counts them (visible, not bare open/close events), as a lookup by id. Null on an error, so a
+ *  caller can tell "none" from "don't know". */
+export async function commentStats(env: Env, ids: string[]): Promise<((id: string) => CommentStats) | null> {
   try {
-    const r = await env.DB.prepare(
-      `SELECT target, count(*) AS n FROM comments
-       WHERE target IN (SELECT value FROM json_each(?1)) AND state = 'visible' AND (event IS NULL OR body != '')
-       GROUP BY target`,
-    )
-      .bind(JSON.stringify([...new Set(ids)]))
-      .all<{ target: string; n: number }>();
-    return new Map(r.results.map((x) => [x.target, x.n]));
+    const r = ids.length
+      ? await env.DB.prepare(
+          `SELECT target, count(*) AS total, sum(kind = 'issue' AND reply_to IS NULL AND issue_state = 'open') AS open_issues FROM comments
+           WHERE target IN (SELECT value FROM json_each(?1)) AND state = 'visible' AND (event IS NULL OR body != '')
+           GROUP BY target`,
+        )
+          .bind(JSON.stringify([...new Set(ids)]))
+          .all<{ target: string } & CommentStats>()
+      : { results: [] };
+    const by = new Map(r.results.map((x) => [x.target, { total: x.total, open_issues: x.open_issues }]));
+    return (id) => by.get(id) ?? { total: 0, open_issues: 0 };
   } catch (e) {
     console.error("comment counts", e instanceof Error ? e.message : String(e));
-    return new Map();
+    return null;
   }
+}
+
+/** The comment counts alone, for lists on pages. Ids with none are left out; on an error, all are. */
+export async function commentCounts(env: Env, ids: string[]): Promise<Map<string, number>> {
+  const stats = await commentStats(env, ids);
+  return new Map(stats ? ids.map((id) => [id, stats(id).total] as const).filter(([, n]) => n) : []);
 }
 
 export async function homeData(env: Env, limit = 15) {

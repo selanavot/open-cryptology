@@ -23,7 +23,9 @@ GitHub Actions runners get real OAI-PMH XML. This script:
 
 It fails loudly (non-zero exit, `::error::` line for GitHub) on: HTTP status != 200, a body that
 isn't OAI-PMH (Cloudflare challenge / block page), an OAI error other than noRecordsMatch, or any
-D1 API error. Metadata only: never fetches PDFs.
+D1 API error. Exit code 75 means ePrint blocked this machine's IP before anything was read: GitHub's
+runners share addresses, so the workflow tries once more on another runner. Every other failure is 1.
+Metadata only: never fetches PDFs.
 
 Env:
   CLOUDFLARE_API_TOKEN   (required) API token with Account > D1 > Edit
@@ -64,6 +66,10 @@ STMTS_PER_RECORD = 4
 
 class HarvestError(Exception):
     pass
+
+
+class IPBlocked(HarvestError):
+    """ePrint's "Your IP address has been blocked" page."""
 
 
 def log(*a):
@@ -201,6 +207,8 @@ def upsert_stmts(r, at):
 
 BLOCK_MARKERS = ("just a moment", "attention required", "you have been blocked", "cf-chl",
                  "challenge-platform", "cf-browser-verification", "cloudflare")
+IP_BLOCKED = re.compile(r"your ip address\b.{0,60}\bhas been blocked", re.I | re.S)
+EXIT_IP_BLOCKED = 75  # harvest.yml retries once on this code
 
 
 def fetch_page(url):
@@ -228,6 +236,8 @@ def fetch_page(url):
             raise HarvestError(f"ePrint OAI unreachable ({why}) for {url}")
         break
     text = body.decode("utf-8", "replace")
+    if "<OAI-PMH" not in text and IP_BLOCKED.search(text[:20000]):
+        raise IPBlocked(f"ePrint has blocked this machine's IP address ({' '.join(text[:300].split())!r})")
     blocked = any(m in text[:20000].lower() for m in BLOCK_MARKERS) and "<OAI-PMH" not in text
     if status != 200:
         extra = (" -- blocked by ePrint's Cloudflare (challenge/block page)" if blocked
@@ -362,7 +372,12 @@ def harvest(d1, base, max_pages, dry_run, lookback_days=LOOKBACK_DAYS):
             break
         if summary["pages"]:
             time.sleep(PAGE_GAP_S)
-        body = fetch_page(url)
+        try:
+            body = fetch_page(url)
+        except IPBlocked as e:
+            if summary["pages"]:  # part of the feed was read: no second read right away
+                raise HarvestError(str(e))
+            raise
         summary["pages"] += 1
         try:
             recs, token, err = parse_page(body)
@@ -455,7 +470,7 @@ def main():
                     {"at": started, "status": f"error: {e}", "runner": "github-actions"}))])
             except HarvestError:
                 pass
-        fail(str(e))
+        fail(str(e), EXIT_IP_BLOCKED if isinstance(e, IPBlocked) else 1)
     r = s.get("rss") or {}
     rss_part = (f"; RSS: {r['items']} sizes, {r['changed']} paper(s) updated" if "items" in r
                 else f"; RSS skipped ({r['error']})" if "error" in r else "")
@@ -472,14 +487,14 @@ def main():
             f.write(f"### Metadata harvest\n\n{line}\n")
 
 
-def fail(msg):
+def fail(msg, code=1):
     print(f"::error title=Metadata harvest failed::{msg}", flush=True)
     log(f"HARVEST FAILED: {msg}")
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as f:
             f.write(f"### Metadata harvest FAILED\n\n{msg}\n")
-    sys.exit(1)
+    sys.exit(code)
 
 
 if __name__ == "__main__":

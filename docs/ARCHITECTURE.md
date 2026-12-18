@@ -34,7 +34,9 @@ obtain and search for humans and AI assistants, while respecting each paper's li
 - `/YYYY/NNNN` — paper page (ePrint-like layout, yellow theme): title, authors, abstract,
   metadata (category, license, dates), PDF link if mirrored else upload form, link to the
   original ePrint page, BibTeX
-- `/YYYY/NNNN.pdf` — PDF from R2 with license headers (`Link: <license>; rel="license"`)
+- `/YYYY/NNNN.pdf` — PDF from R2 with license headers (`Link: <license>; rel="license"`) and the
+  paper's comment counts (`X-Comments`, `X-Open-Issues`, `Link: <comments>; rel="replies"`); the
+  text, JSON and search views say the same in their bodies (`worker/src/commentinfo.ts`)
 - `/YYYY/NNNN/versions/<stamp>.pdf` — one stored version (see `docs/VERSIONS.md`)
 - `/YYYY/NNNN/upload` (POST) — upload (live if verified, else quarantine); `/api/upload/YYYY/NNNN`
   (POST) — the same for agents, JSON: 201 live, 202 queued for review, 202 held (paper not listed yet)
@@ -45,6 +47,8 @@ obtain and search for humans and AI assistants, while respecting each paper's li
 - `/api/papers/YYYY/NNNN` — JSON metadata; `/api/search?q=` — JSON search
 - `/missing`, `/api/missing` — papers that need a PDF (missing or outdated), as a page and as JSON
 - `/api/events?after=` — public changes, as pointers (`docs/EVENTS.md`)
+- `/comments?q=`, `/api/comments?q=` — search over every comment, or the newest, with filters for
+  issues; `/search` and `/api/search` show the first matches (`worker/src/commentsearch.ts`)
 - `/notifications` — what happened on the papers and conversations a person follows, also in the navbar's bell (`docs/NOTIFICATIONS.md`)
 - `/llms.txt` (guidance for agents), `/robots.txt`, `/contact` (POST:
   contact form on the homepage)

@@ -87,6 +87,8 @@ const events = (t: TestWorker, target?: string) =>
     `SELECT event, via, user_id, by, note FROM author_log ${target ? "WHERE target = ?1" : ""} ORDER BY id`,
     ...(target ? [target] : []),
   );
+/** The claim page's form to the maintainers, folded under the ORCID step. */
+const FOLDED = /<details class="[^"]*"><summary>Ask the maintainers instead<\/summary>/;
 const claim = (t: TestWorker, target: string, fields: Record<string, string>, who: Who) => t.form(`/${target}/authors/claim`, fields, who);
 const notice = (r: Response) => new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n");
 
@@ -265,10 +267,16 @@ test("claiming a paper with ORCID: the name has to match an author; the paper ne
   const t = await setup();
   records.set(ADA, { given: "Augusta", family: "King", works: [{ title: "Faster Lattice Folding", self: true }] });
   const ada = await orcidSignIn(t, ADA);
-  assert.match(await t.text("/2025/542/authors/claim", ada), /<button[^>]*>Claim this paper<\/button>/);
+  // The one step shown is ORCID's; the form to the maintainers is folded, until the name doesn't match.
+  const first = await t.text("/2025/542/authors/claim", ada);
+  assert.match(first, /name="action" value="add"><button[^>]*>Claim<\/button>/);
+  assert.match(first, FOLDED);
   let r = await claim(t, "2025/542", { action: "add" }, ada);
   assert.equal(notice(r), "no-match");
-  assert.match(await t.text(r.headers.get("location")!, ada), /name on your ORCID record doesn(&#39;|')t match/);
+  const missed = await t.text(r.headers.get("location")!, ada);
+  assert.match(missed, /name on your ORCID record doesn(&#39;|')t match/);
+  assert.doesNotMatch(missed, FOLDED);
+  assert.match(missed, /name="action" value="request"/);
   assert.equal(links(t).length, 0);
 
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [] });
@@ -281,19 +289,19 @@ test("claiming a paper with ORCID: the name has to match an author; the paper ne
   assert.equal(t.d1.rows("SELECT * FROM author_requests").length, 0);
   assertLogged(t);
   const page = await t.text("/2025/542/authors/claim", ada);
-  assert.match(page, /<h1 class="settings-title">You(&#39;|')re an author of this paper<\/h1>/);
-  assert.match(page, /<a class="profile-paper" href="\/2025\/542">/);
+  assert.match(page, /<h1 class="page-title">You(&#39;|')re an author of this paper<\/h1>/);
+  assert.match(page, /<a class="result-title tex" href="\/2025\/542">/);
 });
 
 test("an account without ORCID is pointed at connecting it", async () => {
   const t = await setup();
   const me = await t.person();
   const page = await t.text("/2025/542/authors/claim", me);
-  assert.match(page, /<h1 class="settings-title">Claim this paper<\/h1>/);
+  assert.match(page, /<h1 class="page-title">Claim this paper<\/h1>/);
   assert.doesNotMatch(page, /Authors on the site/);
   // Connecting comes back here, to claim it.
-  assert.match(page, /href="\/auth\/dev-orcid\?link=1&amp;[^"]*next=%2F2025%2F542%2Fauthors%2Fclaim"[^>]*>Connect ORCID/);
-  assert.match(page, /Ask the maintainers/);
+  assert.match(page, /href="\/auth\/dev-orcid\?link=1&amp;[^"]*next=%2F2025%2F542%2Fauthors%2Fclaim"[^>]*>Connect</);
+  assert.match(page, FOLDED);
   assert.equal(notice(await claim(t, "2025/542", { action: "add" }, me)), "");
   assert.equal(links(t).length, 0);
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [] });
@@ -377,7 +385,9 @@ test("a request: pending, emailed, visible to its sender; approved, it links and
   let r = await claim(t, "2025/542", { action: "request", position: "1", note: "I'm Bob; see my homepage" }, me);
   assert.equal(notice(r), "requested");
   assert.equal(notice(await claim(t, "2025/542", { action: "request", position: "1" }, me)), "pending");
-  assert.match(await t.text("/2025/542/authors/claim", me), /pending/);
+  const asked = await t.text("/2025/542/authors/claim", me);
+  assert.match(asked, /pending/);
+  assert.doesNotMatch(asked, FOLDED);
   assert.match(await t.text("/account", me), /requested, pending/);
   assert.equal(t.mail.filter((m) => /authorship/.test(m.subject)).length, 1);
   assert.doesNotMatch(await t.text("/2025/542"), /cm-flair-author/);
@@ -407,7 +417,9 @@ test("a declined request shows to its sender; withdrawing closes it", async () =
   const id = t.d1.rows<{ id: number }>("SELECT id FROM author_requests")[0].id;
   await t.form("/review/authors/act", { action: "decline", id: String(id), note: "no evidence", back: "/review/authors" }, m);
   assert.equal(links(t).length, 0);
-  assert.match(await t.text("/2025/542/authors/claim", me), /Declined/);
+  const declined = await t.text("/2025/542/authors/claim", me);
+  assert.match(declined, /Declined/);
+  assert.doesNotMatch(declined, FOLDED);
 
   await claim(t, "2025/542", { action: "request", position: "0" }, me);
   assert.equal(notice(await claim(t, "2025/542", { action: "withdraw" }, me)), "withdrawn");

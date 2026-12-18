@@ -33,10 +33,10 @@
 // removal or decision exists without its log entry. The log is append-only.
 import { canonicalId, parseAuthors, toFtsQuery, type Env } from "./db";
 import { html, raw, type Html } from "./html";
-import { pageTitle, pager, pills, reviewNav, row, rows } from "./ui";
+import { pageTitle, pager, pills, reviewNav, row, rows, shortAuthors } from "./ui";
 import { messagePage, page } from "./layout";
 import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
-import { providerHref } from "./login";
+import { PROVIDER_ICON, providerHref } from "./login";
 import { fanOut } from "./notify";
 import { isMiss, matchingPositions, matchWork, parsePerson, parseWorks, recordName, recordNames, titleKeywords, eprintIdOf, vouched, workEvidence, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
 
@@ -799,7 +799,8 @@ async function authorPage(env: Env, t: Target, position: number): Promise<Respon
 
 // --- the claim page
 
-type Notice = { ok?: string; err?: string };
+/** `ask`: the claim page opens the form to the maintainers, which this notice points to. */
+type Notice = { ok?: string; err?: string; ask?: true };
 
 const NOTICES: Record<string, Notice> = {
   linked: { ok: "Linked." },
@@ -807,14 +808,18 @@ const NOTICES: Record<string, Notice> = {
   requested: { ok: "Sent to the maintainers." },
   withdrawn: { ok: "Request withdrawn." },
   removed: { ok: "Removed." },
-  "no-match": { err: "The name on your ORCID record doesn't match an author's. Ask the maintainers instead." },
-  blocked: { err: "A maintainer removed this link. Ask the maintainers." },
+  "no-match": { err: "The name on your ORCID record doesn't match an author's. Ask the maintainers instead.", ask: true },
+  blocked: { err: "A maintainer removed this link. Ask the maintainers.", ask: true },
   taken: { ok: "Another account is linked as this author. Sent to the maintainers." },
   "position-taken": { err: "Another account is linked as that author. Ask the maintainers." },
   orcid: { err: "ORCID didn't answer. Try again in a minute." },
   "request-rate": { err: "That's a lot of requests for one day. Try again tomorrow." },
   pending: { err: "Your request is already with the maintainers." },
 };
+
+const CLOCK = raw(
+  `<svg class="provider-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><g fill="none" stroke="#6b6656" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.2"/><path d="M10 6v4.2l2.7 1.6"/></g></svg>`,
+);
 
 const VERIFY = "/authors/verify"; // gone; its links go to FIND
 
@@ -837,53 +842,55 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
       <option value="">Which author are you?</option>
       ${t.authors.map((a, i) => html`<option value="${i}"${selected === i ? " selected" : ""}>${a}</option>`)}
     </select>`;
+  const button = (name: string, label: string) =>
+    html`<form method="post" action="${action}"><input type="hidden" name="action" value="${name}"><button class="btn btn-sm btn-outline-dark">${label}</button></form>`;
+  const orcidTile = html`<span class="acct-tile">${PROVIDER_ICON.orcid}</span>`;
 
-  const linkedHtml =
+  // The paper is the page's subject (plain text under the title); the one box holds what there is
+  // to act on, as rows like /account's log-in methods: the link, or the ORCID account and an open
+  // request. A request to the maintainers is written under it.
+  const linkedRow =
     mine &&
-    html`<section class="acct-section">
-  <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">
-    <span class="acct-label">${mine.position !== null ? t.authors[mine.position] : "Which author are you?"}</span>
-    <span class="acct-sub">${VIA_TEXT[mine.via]}, ${when(mine.created_at)}</span>
-    ${mine.position === null &&
-    html`<form method="post" action="${action}" class="d-flex gap-2 mt-2"><input type="hidden" name="action" value="position">${authorSelect(as)}<button class="btn btn-sm btn-outline-dark">Save</button></form>`}
-  </span>
-  <form method="post" action="${action}"><input type="hidden" name="action" value="remove"><button class="btn btn-sm btn-outline-dark">Remove me</button></form>
-  </div></div>
-</section>`;
+    html`<li class="acct-row">${mine.orcid && orcidTile}
+    <span class="acct-main">${mine.position !== null
+      ? html`<span class="acct-label">${t.authors[mine.position]}</span>`
+      : html`<form method="post" action="${action}" class="authors-pick"><input type="hidden" name="action" value="position">${authorSelect(as)}<button class="btn btn-sm btn-outline-dark">Save</button></form>`}
+    <span class="acct-sub">${VIA_TEXT[mine.via]}, ${when(mine.created_at)}</span></span>
+    ${button("remove", "Remove me")}</li>`;
 
-  const orcidHtml =
+  const orcidRow =
     !mine &&
     t.kind === "eprint" &&
-    html`<section class="acct-section">
-  <h2 class="acct-h">Through ORCID</h2>
-  <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">
-  ${!orcid
-    ? html`<span class="acct-sub">If your name there matches, the paper links to you right away.</span>
-    <a class="btn btn-sm btn-outline-dark mt-2" href="${providerHref(env, "orcid", claimHref(t.id, as), true) ?? "/account"}">Connect ORCID</a>`
-    : html`<span class="acct-label">${orcid.name}</span>
-    <span class="acct-sub"><a href="https://orcid.org/${orcid.providerUserId}" rel="noopener">${orcid.providerUserId}</a></span>
-    <form method="post" action="${action}" class="mt-2"><input type="hidden" name="action" value="add"><button class="btn btn-sm btn-outline-dark">Claim this paper</button></form>`}
-  </span></div></div>
-</section>`;
+    html`<li class="acct-row">${orcidTile}
+    ${orcid
+      ? html`<span class="acct-main"><span class="acct-label">${orcid.name}</span><span class="acct-sub"><a href="https://orcid.org/${orcid.providerUserId}" rel="noopener">${orcid.providerUserId}</a></span></span>
+    ${button("add", "Claim")}`
+      : html`<span class="acct-main"><span class="acct-label">ORCID</span><span class="acct-sub">If your name there matches, the paper links to you right away.</span></span>
+    <a class="btn btn-sm btn-outline-dark" href="${providerHref(env, "orcid", claimHref(t.id, as), true) ?? "/account"}">Connect</a>`}</li>`;
 
-  const askHtml =
+  const pendingRow =
     !mine &&
-    html`<section class="acct-section">
-  <h2 class="acct-h">Ask the maintainers</h2>
-  <div class="acct-card"><div class="acct-row acct-row-top"><span class="acct-main">
-  ${pending
-    ? html`<span class="acct-label">Requested ${when(pending.created_at)} · pending</span>
-    <span class="acct-sub">You can comment meanwhile; the Author badge appears once it's approved.</span>
-    <form method="post" action="${action}" class="mt-2"><input type="hidden" name="action" value="withdraw"><button class="btn btn-sm btn-outline-dark">Withdraw</button></form>`
-    : html`${last?.outcome === "declined" && html`<span class="acct-sub">Declined ${when(last.decided_at!)}.</span>`}
-    <form method="post" action="${action}" class="authors-ask mt-2">
-      <input type="hidden" name="action" value="request">
-      ${authorSelect(as)}
-      <textarea class="form-control form-control-sm" name="note" maxlength="${MAX_NOTE}" rows="3" placeholder="Anything that helps (optional)"></textarea>
-      <button class="btn btn-sm btn-outline-dark">Send</button>
-    </form>`}
-  </span></div></div>
-</section>`;
+    pending &&
+    html`<li class="acct-row"><span class="acct-tile">${CLOCK}</span>
+    <span class="acct-main"><span class="acct-label">Request pending</span><span class="acct-sub">Sent ${when(pending.created_at)}. You can comment meanwhile; the Author badge appears once it's approved.</span></span>
+    ${button("withdraw", "Withdraw")}</li>`;
+
+  const askForm =
+    !mine &&
+    !pending &&
+    html`<form method="post" action="${action}" class="authors-ask">
+    <input type="hidden" name="action" value="request">
+    ${last?.outcome === "declined" && html`<p class="acct-sub">Declined ${when(last.decided_at!)}.</p>`}
+    ${authorSelect(as)}
+    <textarea class="form-control form-control-sm" name="note" maxlength="${MAX_NOTE}" rows="3" placeholder="Anything that helps (optional)"></textarea>
+    <button class="btn btn-sm btn-outline-dark">Send</button>
+  </form>`;
+  // ORCID links right away, so the form stays folded under it until it is what the person needs.
+  const askHtml =
+    askForm &&
+    (orcidRow
+      ? html`<details class="meta-more authors-more"${notice.ask || last?.outcome === "declined" ? " open" : ""}><summary>Ask the maintainers instead</summary>${askForm}</details>`
+      : html`<section class="acct-section"><h2 class="acct-h">Ask the maintainers</h2>${askForm}</section>`);
 
   const noun = t.kind === "eprint" ? "paper" : "manuscript";
   const heading = mine ? `You're an author of this ${noun}` : `Claim this ${noun}`;
@@ -894,9 +901,10 @@ async function claimPage(env: Env, a: Actor, t: Target, notice: Notice, as: numb
     body: html`<div class="authors-claim">
   ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
   ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
-  <h1 class="settings-title">${heading}</h1>
-  <div class="profile-papers mb-4"><a class="profile-paper" href="/${t.id}"><span class="profile-paper-title tex">${t.title}</span><span class="profile-paper-meta"><span class="profile-paper-id">${t.id}</span> · ${t.authors.join(", ")}</span></a></div>
-  ${linkedHtml}${orcidHtml}${askHtml}
+  ${pageTitle(heading)}
+  <p class="authors-paper"><a class="result-title tex" href="/${t.id}">${t.title}</a><span class="acct-sub">${t.id} · ${shortAuthors(t.authors)}</span></p>
+  ${(linkedRow || orcidRow || pendingRow) && html`<ul class="acct-card">${linkedRow}${orcidRow}${pendingRow}</ul>`}
+  ${askHtml}
 </div>`,
   });
 }
