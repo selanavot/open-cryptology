@@ -50,12 +50,13 @@ has a permanent, citable id: the UTC date of first publication plus that day's n
 - ${origin}/2026-11-15/3: the page (title, authors, uploader, abstract, versions, BibTeX).
 - ${origin}/2026-11-15/3.pdf: the PDF. All manuscripts are CC BY 4.0; titles, author lists and
   abstracts are CC0.
+- ${origin}/2026-11-15/3.md: its text as Markdown, as for a paper (a minute or so after posting).
 - ${origin}/api/manuscripts: the newest ones as JSON (20; ?limit=N for up to 100), each with id,
   url, pdf_url, title, authors, uploaded_by, withdrawn (true/false), comments {total, open_issues, url}.
 - ${origin}/api/manuscripts/2026-11-15/3: one, with id, url, pdf_url, title, authors[], orcids[] | null, abstract
   (may contain TeX: $...$), license, uploaded_by {name, profile_url} | null (the account that
   posted it; null if that account was deleted), created_at, version, versions[] {v, created_at,
-  pdf_url, size, sha256}, reads (as on a paper), withdrawn {at, reason} | null, comments (see "Comments"), cite_as, bibtex.
+  pdf_url, size, sha256}, reads, text (as on a paper), withdrawn {at, reason} | null, comments (see "Comments"), cite_as, bibtex.
 - ${origin}/api/manuscripts/2026-11-15/3/comments: its comments (see "Comments"); .../scans: the
   bots that scanned it.
 - ${origin}/u/<id>: an account's public page with the manuscripts it posted ("profile_url").
@@ -227,12 +228,12 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   snippet, and pdf_url ${origin}/YYYY/NNN.pdf#page=N, the form to cite (N is the PDF's page, not the
   printed page number). "results" are ePrint papers only.
   Page 1 also has "manuscript_matches": up to 10 original manuscripts with every word of the query
-  in title/authors/abstract, newest first (id, title, authors, url, api_url, pdf_url, ...).
+  in title/authors/abstract or text, newest first (id, title, authors, url, api_url, pdf_url, ...).
   Page 1 also has "comment_matches": the comments, on any paper, that hold every word of the
   query (see "Comments"): a paper can be worth reading for what was said about it.
 - Full-text search (JSON): ${origin}/api/fulltext?q=QUERY (or fulltext:"phrase" in /api/search).
-  Every PDF page with the words, "phrases" or prefix* (no ranking, no partial matches), newest paper
-  first; add id:YYYY/NNN (one paper) and year:YYYY or year:YYYY..YYYY. Use it to find every paper
+  Every PDF page with the words, "phrases" or prefix* (no ranking, no partial matches), original
+  manuscripts first, then papers, each newest first; add id:YYYY/NNN (one paper, or manuscript) and year:YYYY or year:YYYY..YYYY. Use it to find every paper
   that uses a term or quotes a definition; use /api/search to find papers about a topic.
   Fields: id, page, snippet, title, authors, license, withdrawn, pdf_url (…/YYYY/NNN.pdf#page=N),
   text_url, url, api_url, comments. "total" counts up to 1000 ("total_is_lower_bound"); follow "next" for more.

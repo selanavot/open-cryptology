@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the text of each paper's default PDF into the TEXT database (db/text-schema.sql):
+"""Extract the text of each paper's default PDF, and each original manuscript's latest version, into the TEXT database (db/text-schema.sql):
 full-text search (/api/fulltext) and the Markdown text of a paper (/YYYY/NNN.md).
 
 Machine-generated text, for search; the PDF stays the source of truth.
@@ -33,6 +33,7 @@ Usage:
 import argparse
 import collections
 import concurrent.futures
+import datetime
 import hashlib
 import json
 import os
@@ -73,6 +74,16 @@ def log(*a):
 def page_rowid(year, num, page):
     """Same as pageRowid in worker/src/fulltext.ts: newest paper first, then pages in order."""
     return (9999 - year) * 10**9 + (99999 - num) * 10**4 + page
+
+
+def text_key(pid):
+    """Same as textKey in worker/src/fulltext.ts: the (year, num) a paper's or manuscript's rowids are made of.
+    A manuscript YYYY-MM-DD/N gets a made-up year from 3000 on, so manuscripts sort before every paper."""
+    day, n = pid.split("/")
+    if "-" not in day:
+        return int(day), int(n)
+    d = (datetime.date.fromisoformat(day) - datetime.date(2026, 1, 1)).days
+    return 3000 + d // 10, (d % 10) * 10**4 + int(n)
 
 
 def pdftotext_version():
@@ -550,7 +561,7 @@ def paper_stmts(row, sha, pages, extractor, at, short=False):
 
 
 def delete_stmts(pid):
-    year, num = (int(x) for x in pid.split("/"))
+    year, num = text_key(pid)
     return [("DELETE FROM pages_fts WHERE rowid BETWEEN CAST(?1 AS INTEGER) AND CAST(?2 AS INTEGER)", [page_rowid(year, num, 1), page_rowid(year, num, MAX_PAGE)]),
             ("DELETE FROM paper_fts WHERE rowid = CAST(?1 AS INTEGER)", [page_rowid(year, num, 0)]),
             ("DELETE FROM docs WHERE paper_id = ?1", [pid])]
@@ -651,6 +662,12 @@ def main():
 
     papers = main_db.query("SELECT id, year, num, lower(pdf_sha256) AS sha FROM papers "
                            "WHERE pdf_key IS NOT NULL ORDER BY year DESC, num DESC")
+    manuscripts = main_db.query("SELECT m.id, lower(v.sha256) AS sha FROM manuscripts m JOIN manuscript_versions v ON v.manuscript_id = m.id "
+                                "WHERE m.removed_at IS NULL AND v.file_key IS NOT NULL "
+                                "AND v.v = (SELECT max(v) FROM manuscript_versions WHERE manuscript_id = m.id) ORDER BY m.created_at DESC")
+    for m in manuscripts:
+        m["year"], m["num"] = text_key(m["id"])
+    papers = manuscripts + papers
     docs = {d["paper_id"]: d for d in text_db.query("SELECT paper_id, lower(pdf_sha256) AS sha, extractor FROM docs")}
     # papers extracted before paper_fts existed have no row there: extract them again
     ranked = {int(r["rowid"]) for r in text_db.query("SELECT rowid FROM paper_fts")}
@@ -674,8 +691,11 @@ def main():
     # title, authors and abstract for paper_fts, only for the papers of this run
     for i in range(0, len(todo), 100):
         chunk = todo[i:i + 100]
+        ids = ", ".join(f"?{j + 1}" for j in range(len(chunk)))
         meta = {m["id"]: m for m in main_db.query(
-            f"SELECT id, title, authors, abstract FROM papers WHERE id IN ({', '.join(f'?{j + 1}' for j in range(len(chunk)))})",
+            f"SELECT id, title, authors, abstract FROM papers WHERE id IN ({ids}) "
+            f"UNION ALL SELECT manuscript_id, title, authors, abstract FROM manuscript_versions v WHERE manuscript_id IN ({ids}) "
+            "AND v = (SELECT max(v) FROM manuscript_versions WHERE manuscript_id = v.manuscript_id)",
             [p["id"] for p in chunk])}
         for p in chunk:
             p.update({k: meta.get(p["id"], {}).get(k) for k in ("title", "authors", "abstract")})
