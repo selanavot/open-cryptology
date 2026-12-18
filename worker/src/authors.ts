@@ -37,7 +37,7 @@ import { canonicalId, parseAuthors, toFtsQuery, type Env } from "./db";
 import { html, raw, type Html } from "./html";
 import { pageTitle, pager, pills, reviewNav, row, rows, shortAuthors } from "./ui";
 import { messagePage, page } from "./layout";
-import { isAuthFailure, orcidPub, publicUsers, redirect303, requireUser, UA, type Actor, type User } from "./auth";
+import { isAuthFailure, orcidRead, publicUsers, redirect303, requireUser, type Actor, type User } from "./auth";
 import { PROVIDER_ICON, providerButton } from "./login";
 import { fanOut } from "./notify";
 import { isMiss, matchingPositions, matchWork, parsePerson, parseWorks, recordName, recordNames, titleKeywords, eprintIdOf, vouched, workEvidence, type OrcidRecord, type PaperLite, type WorkMatch } from "./authormatch";
@@ -345,15 +345,10 @@ export async function papersOfPage(env: Env, userId: string, offset: number, lim
 // ---------------------------------------------------------------------------------------------
 // ORCID
 
-const orcidGet = async (env: Env, orcid: string, part: "person" | "works") => {
-  const r = await fetch(`${orcidPub(env)}/v3.0/${orcid}/${part}`, { headers: { accept: "application/json", "user-agent": UA }, signal: AbortSignal.timeout(8000) });
-  return r.ok ? r.json() : null;
-};
-
 /** A record's names only, or null if ORCID can't be reached or has no such iD. */
 async function readOrcidNames(env: Env, orcid: string): Promise<ReturnType<typeof parsePerson> | null> {
   try {
-    const person = await orcidGet(env, orcid, "person");
+    const person = await orcidRead(env, orcid, "person");
     return person ? parsePerson(person) : null;
   } catch {
     return null;
@@ -363,7 +358,7 @@ async function readOrcidNames(env: Env, orcid: string): Promise<ReturnType<typeo
 /** A record's name and public works, or null if ORCID can't be reached or has no such iD. */
 async function readOrcid(env: Env, orcid: string): Promise<OrcidRecord | null> {
   try {
-    const [person, works] = await Promise.all([orcidGet(env, orcid, "person"), orcidGet(env, orcid, "works")]);
+    const [person, works] = await Promise.all([orcidRead(env, orcid, "person"), orcidRead(env, orcid, "works")]);
     if (!person || !works) return null;
     return { orcid, ...parsePerson(person), works: parseWorks(works) };
   } catch {
