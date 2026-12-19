@@ -1,5 +1,5 @@
 // Bot scans: which approved bots read a paper, which copy of it, and what they left there. On the
-// paper’s page it is a status box under the abstract (on a manuscript’s, above it), one row per bot: a green
+// paper’s page it is a status box under the abstract, one row per bot: a green
 // tick if it read the copy we serve (the tick says it; the row spends no words on it), a grey one
 // and "Older version" for an older copy, a dashed ring for none yet.
 //

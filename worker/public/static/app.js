@@ -552,7 +552,7 @@
   }
   function foldIn(el) {
     if (!folds) return;
-    var bodies = Array.prototype.slice.call(el.querySelectorAll(":is(.cm-thread, .scan-card) .cm-body:not(.cm-body-gone), .paper-abstract"));
+    var bodies = Array.prototype.slice.call(el.querySelectorAll(":is(.cm-thread, .scan-card) .cm-body:not(.cm-body-gone), .paper-abstract.cm-body"));
     fold(bodies);
     bodies.forEach(function (b) { folds.observe(b); });
   }
