@@ -1,4 +1,4 @@
-import { paperReads, readsBlock, readsJson } from "./reads";
+import { paperReads, readsJson } from "./reads";
 import { pendingDuplicate, queueForReview } from "./quarantine";
 import { publishUpload } from "./publish";
 import { activeContentScan, ipHash, overLimit, scanPdf } from "./uploadguard";
@@ -10,15 +10,15 @@ import { aheadOfHarvest, canonicalId, type CommentStats, commentStats, confirmCu
 import { coverageChanged } from "./years";
 import { versionJson, versionsList } from "./versions";
 import { html, safeUrl, type Html } from "./html";
-import { followButton } from "./follows";
-import { categoryBadge, citeControl, hasTex, icons, messagePage, page } from "./layout";
+import { categoryBadge, citeControl, hasTex, messagePage, page } from "./layout";
 import { bibtex, licenseInfo, originalUrl, versionsUrl, type LicenseInfo } from "./license";
 import { day, json } from "./pages";
+import { recordBody } from "./record";
 import { ogImage, paperHead, siteOrigin } from "./seo";
-import { commentsSection, loadThread, threadHasTex } from "./comments";
+import { loadThread, threadHasTex } from "./comments";
 import { commentInfo, commentsJson, setCommentHeaders } from "./commentinfo";
 import { authorHref, claimLink, linkedPositions } from "./authors";
-import { loadScans, scansSection } from "./scans";
+import { loadScans } from "./scans";
 import { textDoc, textJson } from "./fulltext";
 import { agentUploadLine, uploadAsk } from "./apiupload";
 import { holdable, unlisted } from "./early";
@@ -61,8 +61,10 @@ export async function paperPage(
     html`<span class="authorName">${linked.has(i) ? html`<a href="${authorHref(id, i, linked)}">${a}</a>` : html`<a href="${authorHref(id, i, linked)}" rel="nofollow">${a}</a>`}</span>`;
   // beside the paper's number: when ePrint got it (its last change there is in the tooltip), and its category
   const dates = p.submitted && `Submitted ${day(p.submitted)}${!withdrawn && p.updated && day(p.updated) !== day(p.submitted) ? `, updated ${day(p.updated)}` : ""}`;
-  const body = html`<div class="paper-row">
-  <div class="paper-main">
+  const body = recordBody({
+    id,
+    url,
+    head: html`
     <div class="paper-head">
       <h4>Paper ${id}</h4>
       ${dates && html`<time datetime="${p.submitted}" title="${dates}">${day(p.submitted)}</time>`}
@@ -77,25 +79,16 @@ export async function paperPage(
       ? html`${authors.map((a, i) => html`<div class="author">${authorLink(a, i)}${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)}${claimLink(id)}`
       : html`<p class="authors">${authors.map((a, i) => html`${i ? ", " : ""}${authorLink(a, i)}`)}${authors.length ? " · " : ""}${claimLink(id)}</p>`}
     ${pdfHref && !outdated ? uploadNotice(url.searchParams.get("upload")) : ""}
-    ${(!pdfHref || outdated) && uploadForm(env, p, orig, uploadNotice(url.searchParams.get("upload")))}
-    <h5 class="mt-3">Abstract</h5>
-    <div class="paper-abstract cm-body tex">${p.abstract || "No abstract available."}</div>
-  </div>
-  <div id="metadata" class="paper-meta">
-    <div class="meta-top">
-      ${pdfHref && html`<a class="btn btn-pdf" href="${pdfHref}">${icons.pdf}PDF</a>`}
-      ${followButton(id, 0, { style: "button" })}
-    </div>
-    ${outdated && html`<p class="meta-note"><a href="#upload">PDF may be outdated</a></p>`}
-    ${versionsList(id, versions)}
-    ${reads && readsBlock(reads)}
-    <div class="meta-links">
-      ${citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>${licenseLink(lic)}`)}
-    </div>
-  </div>
-</div>
-${scansSection(scans, url)}
-${commentsSection(thread, url)}`;
+    ${(!pdfHref || outdated) && uploadForm(env, p, orig, uploadNotice(url.searchParams.get("upload")))}`,
+    abstract: p.abstract,
+    pdfHref,
+    note: outdated && html`<p class="meta-note"><a href="#upload">PDF may be outdated</a></p>`,
+    versions: versionsList(id, versions),
+    reads,
+    links: citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>${licenseLink(lic)}`),
+    scans,
+    thread,
+  });
 
   const origin = siteOrigin(env, url);
   const description = `${withdrawn ? "Withdrawn. " : ""}${(p.abstract ?? "").replace(/\s+/g, " ")}`.slice(0, 200);

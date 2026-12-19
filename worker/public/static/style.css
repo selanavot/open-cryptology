@@ -858,7 +858,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .connect-input { text-transform: uppercase; font-size: 1.2rem; }
 .connect-input.is-invalid { border-color: #d9534f; }
 
-/* ---------- bot scans (scans.ts): a status box under a paper's abstract (above a manuscript's). The
+/* ---------- bot scans (scans.ts): a status box under the abstract. The
    badge and ring on a bot's picture are the copy it read: green tick = the one we serve, amber
    clock = an older one, play = none yet (only with Run now; no badge without it), turning ring =
    running now. */
@@ -940,8 +940,6 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
   .scan-review .scan-meta { grid-row: auto; order: 1; } /* a review's date goes under its lines */
   .scan[data-state="running"] .scan-meta { grid-column: 2; grid-row: 1; margin-left: .75rem; } /* where Run now was */
 }
-/* phones: after the PDF row, above the abstract */
-@media (max-width: 767.98px) { .bot-scans { order: 1; } }
 
 /* ---------- comments on paper and manuscript pages (comments.ts): a Reddit-like thread */
 .cm-section { margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid #f0eee8; }
@@ -1038,11 +1036,11 @@ a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underli
    setupFolds; without JS it shows whole). The linked comment is always whole. */
 @media (scripting: enabled) {
   :is(.cm-thread, .scan-card) .cm-body:not(.is-open, .cm-body-gone, .cm:target > .cm-content > .cm-body),
-  .paper-abstract:not(.is-open) {
+  .paper-abstract.cm-body:not(.is-open) {
     position: relative; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
   }
   /* ePrint's hard line breaks would waste the few lines shown */
-  .paper-abstract:not(.is-open) { white-space: normal; -webkit-line-clamp: 6; line-clamp: 6; }
+  .paper-abstract.cm-body:not(.is-open) { white-space: normal; -webkit-line-clamp: 6; line-clamp: 6; }
 }
 .cm-show { position: absolute; right: 0; bottom: 0; padding: 0 0 0 2.5rem; border: 0; background: linear-gradient(to right, transparent, var(--paper) 2rem); color: var(--link); font: inherit; font-size: .85rem; font-weight: 600; line-height: 1.74; cursor: pointer; user-select: none; }
 .cm-show:hover { color: var(--link-hover); text-decoration: underline; }

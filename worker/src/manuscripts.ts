@@ -14,17 +14,17 @@ import { commentCounts, commentStats, type Env } from "./db";
 import { commentInfo, commentsJson, countJson, setCommentHeaders } from "./commentinfo";
 import { html, raw, safeUrl, type Html } from "./html";
 import { commentCount, pageTitle, pager } from "./ui";
-import { followButton } from "./follows";
-import { citeControl, icons, messagePage, page, versionsLine } from "./layout";
+import { citeControl, messagePage, page, versionsLine } from "./layout";
 import { avatar, identityChip, websiteChip } from "./account";
 import { likeCut } from "./people";
 import { currentUser, isAuthFailure, publicUsers, redirect303, requireUser, type User } from "./auth";
+import { recordBody } from "./record";
 import { siteOrigin } from "./seo";
 import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
-import { botCommentFeed, commentsSection, loadThread } from "./comments";
-import { loadScans, scannedCard, scansSection } from "./scans";
-import { paperReads, readsBlock, readsJson } from "./reads";
+import { botCommentFeed, loadThread } from "./comments";
+import { loadScans, scannedCard } from "./scans";
+import { paperReads, readsJson } from "./reads";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
 import { authorHref, authorSearchHref, claimLink, linkedPositions, movePositions, papersOfPage, syncManuscript } from "./authors";
 
@@ -297,31 +297,24 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
 <meta name="citation_publisher" content="Open Cryptology">
 <meta name="citation_abstract_html_url" content="${origin}/${m.id}">
 <meta name="citation_pdf_url" content="${origin}${fileHref}">`;
-  const body = html`<div class="paper-row">
-  <div class="paper-main">
+  const body = recordBody({
+    id: m.id,
+    url,
+    head: html`
     <h4>Original manuscript ${m.id}</h4>
     ${withdrawnNotice(m)}
     <h3 class="paper-title tex"><a href="${fileHref}">${v.title}</a></h3>
     <div class="ms-authors">${authors.map((a, i) => html`${i ? ", " : ""}${linked.has(i) ? html`<a href="${authorHref(m.id, i, linked)}">${a}</a>` : html`<a href="${authorHref(m.id, i, linked)}" rel="nofollow">${a}</a>`}${orcids[i] && orcidLink(orcids[i]!)}`)}${!up || up.deleted ? html` · ${claimLink(m.id)}` : html`<span data-not-uploader="${up.id}"> · ${claimLink(m.id)}</span>`}</div>
-    ${up && !up.deleted ? html`<div class="ms-uploader">Uploaded by ${person(up)}</div>` : html`<div class="ms-uploader">Uploaded by a deleted account</div>`}
-    ${scansSection(scans, url)}
-    <h5 class="mt-3">Abstract</h5>
-    <p class="paper-abstract tex">${v.abstract}</p>
-  </div>
-  <div id="metadata" class="paper-meta">
-    <div class="meta-top">
-      <a class="btn btn-pdf" href="${fileHref}">${icons.pdf}PDF</a>
-      ${followButton(m.id, 0, { style: "button" })}
-    </div>
-    ${versionsLine(versions.map((x) => html`<a href="/${m.id}/v${x.v}.pdf" rel="nofollow">v${x.v} <time class="text-muted" datetime="${x.created_at}">${x.created_at.slice(0, 10)}</time></a>`))}
-    ${reads && readsBlock(reads)}
-    <div class="meta-links">
-      ${citeControl(bibtex(m, v, origin), html`${doc && html`<a href="/${m.id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${LICENSE_URL}" rel="license noopener">CC BY</a><a href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`)}
-    </div>
-    ${up && !up.deleted && !m.withdrawn_at && html`<div class="meta-links" data-uploader="${up.id}" hidden><a href="/submit?of=${m.id}" rel="nofollow">New version</a><a href="/manuscripts/withdraw?id=${m.id}" rel="nofollow">Withdraw</a></div>`}
-  </div>
-</div>
-${commentsSection(thread, url)}`;
+    ${up && !up.deleted ? html`<div class="ms-uploader">Uploaded by ${person(up)}</div>` : html`<div class="ms-uploader">Uploaded by a deleted account</div>`}`,
+    abstract: v.abstract,
+    pdfHref: fileHref,
+    versions: versionsLine(versions.map((x) => html`<a href="/${m.id}/v${x.v}.pdf" rel="nofollow">v${x.v} <time class="text-muted" datetime="${x.created_at}">${x.created_at.slice(0, 10)}</time></a>`)),
+    reads,
+    links: citeControl(bibtex(m, v, origin), html`${doc && html`<a href="/${m.id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${LICENSE_URL}" rel="license noopener">CC BY</a><a href="${reportHref("manuscript", m.id)}" rel="nofollow" data-login="${REPORT_LOGIN}">Report</a>`),
+    more: up && !up.deleted && !m.withdrawn_at && html`<div class="meta-links" data-uploader="${up.id}" hidden><a href="/submit?of=${m.id}" rel="nofollow">New version</a><a href="/manuscripts/withdraw?id=${m.id}" rel="nofollow">Withdraw</a></div>`,
+    scans,
+    thread,
+  });
   return page(env, {
     title: `${m.id}: ${v.title}`,
     description: v.abstract.replace(/\s+/g, " ").slice(0, 200),

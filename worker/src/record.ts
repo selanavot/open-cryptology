@@ -1,0 +1,52 @@
+// The body of a paper's page and of an original manuscript's: one layout, so the two can't drift
+// apart. What names the record goes above the abstract (folded to its first lines, app.js), its
+// files and links in the side column, and the bot scans and discussion under both, full width.
+import { commentsSection, type Thread } from "./comments";
+import { followButton } from "./follows";
+import { html, type Html, type Val } from "./html";
+import { icons } from "./layout";
+import { readsBlock } from "./reads";
+import { scansSection, type Scans } from "./scans";
+
+export interface RecordBody {
+  id: string;
+  url: URL;
+  /** Above the abstract: number, title, authors and any notices. */
+  head: Val;
+  abstract: string | null;
+  pdfHref: string | null;
+  /** The side column, under PDF and Follow: a note, the versions, the reads chart, small links. */
+  note?: Val;
+  versions: Val;
+  reads: Parameters<typeof readsBlock>[0] | null | undefined;
+  links: Val;
+  /** A second line of links (a manuscript's uploader's). */
+  more?: Val;
+  scans: Scans;
+  thread: Thread;
+}
+
+export function recordBody(r: RecordBody): Html {
+  return html`<div class="paper-row">
+  <div class="paper-main">
+    ${r.head}
+    <h5 class="mt-3">Abstract</h5>
+    <div class="paper-abstract cm-body tex">${r.abstract || "No abstract available."}</div>
+  </div>
+  <div id="metadata" class="paper-meta">
+    <div class="meta-top">
+      ${r.pdfHref && html`<a class="btn btn-pdf" href="${r.pdfHref}">${icons.pdf}PDF</a>`}
+      ${followButton(r.id, 0, { style: "button" })}
+    </div>
+    ${r.note}
+    ${r.versions}
+    ${r.reads && readsBlock(r.reads)}
+    <div class="meta-links">
+      ${r.links}
+    </div>
+    ${r.more}
+  </div>
+</div>
+${scansSection(r.scans, r.url)}
+${commentsSection(r.thread, r.url)}`;
+}
