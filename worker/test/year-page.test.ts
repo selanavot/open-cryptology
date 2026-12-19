@@ -23,7 +23,7 @@ test("a big year lists its latest month; the grid still links every paper", asyn
   const t = await testWorker();
   papers(t, 2024, 1000, 100); // 100 a month, January to October
   const p = await t.text("/2024");
-  assert.equal(p.match(/<div class="paper-grid">([\s\S]*?)<\/div>/)![1].match(/<a /g)?.length, 1000);
+  assert.equal(p.match(/<div class="paper-grid talk">([\s\S]*?)<\/div>/)![1].match(/<a /g)?.length, 1000);
   assert.match(p, /<h5 class="mt-3">October 2024<\/h5>/);
   assert.deepEqual(listed(p).slice(0, 2), ["2024/1000", "2024/999"]);
   assert.equal(listed(p).length, 100);
@@ -93,4 +93,19 @@ test("every paper shows how many comments it has under it (0 too), counted as it
   assert.match(p, /<a class="cm-n" href="\/2001\/005#comments" title="2 comments">/);
   assert.match(p, /<a class="cm-n" href="\/2001\/004#comments" title="0 comments">/);
   assert.equal(p.match(/class="cm-n"/g)?.length, 20);
+});
+
+test("the grid's squares are deeper the more comments a paper has", async () => {
+  const t = await testWorker();
+  papers(t, 2001, 20, 10);
+  const add = (id: string, state = "visible") =>
+    t.d1.run("INSERT INTO comments (target, user_id, body, state, created_at) VALUES (?1, 'u', 'x', ?2, '2026-12-01T00:00:00Z')", id, state);
+  add("2001/001");
+  for (let i = 0; i < 5; i++) add("2001/005");
+  add("2001/007", "hidden");
+  const grid = (await t.text("/2001")).match(/<div class="paper-grid talk">([\s\S]*?)<\/div>/)![1];
+  assert.match(grid, /<a class="c1" href="\/2001\/001" title="2001\/001 · 1 comment"/);
+  assert.match(grid, /<a class="c3" href="\/2001\/005" title="2001\/005 · 5 comments"/);
+  assert.match(grid, /<a href="\/2001\/007" title="2001\/007"/);
+  assert.match(grid, /<a class="m" href="\/2001\/003#upload"/);
 });

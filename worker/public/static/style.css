@@ -496,6 +496,26 @@ a.grid-nav:hover, a.grid-nav:focus-visible { color: var(--text); background: rgb
 .grid-legend i.m { background: #ddd4bf; }
 .grid-legend i.o { background: #ffc72c; }
 .grid-legend i.p { background: #79b8ff; }
+/* year and homepage grids (years.ts): pale without comments, deeper with 1, 2, 3 or more, in each
+   state's own colour */
+.paper-grid.talk > *, .grid-legend.talk i { background: #9be9a8; }
+.paper-grid.talk > .c1, .grid-legend.talk i.c1 { background: #40c463; }
+.paper-grid.talk > .c2, .grid-legend.talk i.c2 { background: #30a14e; }
+.paper-grid.talk > .c3, .grid-legend.talk i.c3 { background: #216e39; }
+.paper-grid.talk > .o, .grid-legend.talk i.o { background: #ffe08a; }
+.paper-grid.talk > .o.c1 { background: #ffc72c; }
+.paper-grid.talk > .o.c2 { background: #e0a100; }
+.paper-grid.talk > .o.c3 { background: #b07800; }
+.paper-grid.talk > .m, .grid-legend.talk i.m { background: #ddd4bf; }
+.paper-grid.talk > .m.c1 { background: #bfb293; }
+.paper-grid.talk > .m.c2 { background: #a2946f; }
+.paper-grid.talk > .m.c3 { background: #857752; }
+.paper-grid.talk > .p, .grid-legend.talk i.p { background: #b6d7ff; }
+.paper-grid.talk > .p.c1 { background: #79b8ff; }
+.paper-grid.talk > .p.c2 { background: #4a96ec; }
+.paper-grid.talk > .p.c3 { background: #1f63b5; }
+.paper-grid.talk > a:hover, .paper-grid.talk > a:focus-visible { background: var(--link-hover); }
+.grid-legend .scale i { margin: 0 2px 0 0; }
 
 /* ---------- withdrawn papers, version history */
 .withdrawn-notice { margin: .25rem 0 1rem; }
