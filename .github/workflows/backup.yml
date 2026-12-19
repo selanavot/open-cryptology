@@ -1,5 +1,6 @@
-# Off-site backup: the main database and the manuscripts posted on the site, copied every night to a
-# private bucket outside Cloudflare (scripts/backup.sh; docs/BACKUP.md says what is kept and how to restore).
+# Off-site backup: the main database, the manuscripts posted on the site and the bots' databases, copied
+# every night to a private bucket outside Cloudflare (scripts/backup.sh; docs/BACKUP.md says what is kept
+# and how to restore). The bots' data is a job of its own, so that neither half stops the other.
 # D1 answers no other query while the dump is made (some seconds), so it runs at a quiet hour, and the
 # script starts the dump between the Worker's 5-minute crons.
 # A failed run is the alert, as for the metadata harvest; a missing secret or variable fails it with
@@ -14,7 +15,7 @@ on:
       part:
         description: "What to back up"
         type: choice
-        options: [all, database, manuscripts]
+        options: [all, database, manuscripts, bots]
         default: all
 
 concurrency:
@@ -26,6 +27,7 @@ permissions:
 
 jobs:
   backup:
+    if: inputs.part != 'bots'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -52,4 +54,32 @@ jobs:
           BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
           PART: ${{ inputs.part || 'all' }}
           NODE_NO_WARNINGS: "1"
-        run: bash scripts/backup.sh "$PART"
+        run: |
+          parts=("$PART")
+          [ "$PART" != all ] || parts=(database manuscripts)
+          bash scripts/backup.sh "${parts[@]}"
+
+  bots:
+    if: inputs.part == '' || inputs.part == 'all' || inputs.part == 'bots'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install rclone, find Postgres
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+          rclone version | head -1
+          find /usr/lib/postgresql -maxdepth 2 -name bin | sort -V | tail -1 | tee -a "$GITHUB_PATH"
+      - name: Back up
+        env:
+          BOTS_DATABASE_URL: ${{ secrets.BOTS_DATABASE_URL }}
+          BOTS_DATABASES: future-work=future_work_db_qf8q ai-reviewer=ai_reviewer
+          BACKUP_S3_ENDPOINT: ${{ vars.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+          BACKUP_S3_REGION: ${{ vars.BACKUP_S3_REGION }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+        run: bash scripts/backup.sh bots
