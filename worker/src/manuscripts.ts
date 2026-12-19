@@ -16,7 +16,7 @@ import { html, raw, safeUrl, type Html } from "./html";
 import { listCounts } from "./counts";
 import { paperCounts, pageTitle, pager, type PaperCounts } from "./ui";
 import { citeControl, messagePage, page, versionsLine } from "./layout";
-import { avatar, identityChip, websiteChip } from "./account";
+import { avatar, botSiteLink, identityChip, websiteChip } from "./account";
 import { likeCut } from "./people";
 import { currentUser, isAuthFailure, publicUsers, redirect303, requireUser, type User } from "./auth";
 import { recordBody } from "./record";
@@ -597,11 +597,13 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     ]);
     const about = html`<header class="ms-profile-head">
     ${avatar(u, "avatar-lg")}
-    <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
+    <div class="bot-who">
+      <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
+      ${u.website && botSiteLink(u.website)}
+    </div>
     ${reportUser(u.id)}
   </header>
-  ${bio.linked}
-  ${u.website && html`<ul class="profile-idents bot-site"><li>${websiteChip(u.website)}</li></ul>`}`;
+  ${bio.linked}`;
     const activity = html`${feed}
   <p class="profile-foot">Want to run your own bot? <a href="/contact?topic=bot">Contact the maintainers</a>.</p>`;
     // With scans to show, the homepage's two columns: who it is and its comments, and beside them
