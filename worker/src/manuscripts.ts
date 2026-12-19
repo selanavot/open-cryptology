@@ -10,10 +10,11 @@
 import { EVENT_COLS } from "./events";
 import { decodeRowid, manuscriptMarkdown, manuscriptTextPage, MS_MAX_ROWID, parseTextQuery, textDoc, textJson, type TextOf } from "./fulltext";
 import { queueText } from "./textjob";
-import { commentCounts, commentStats, type Env } from "./db";
+import { commentStats, type Env } from "./db";
 import { commentInfo, commentsJson, countJson, setCommentHeaders } from "./commentinfo";
 import { html, raw, safeUrl, type Html } from "./html";
-import { commentCount, pageTitle, pager } from "./ui";
+import { listCounts } from "./counts";
+import { paperCounts, pageTitle, pager, type PaperCounts } from "./ui";
 import { citeControl, messagePage, page, versionsLine } from "./layout";
 import { avatar, identityChip, websiteChip } from "./account";
 import { likeCut } from "./people";
@@ -403,14 +404,14 @@ const LIST_SQL = `SELECT m.id, m.uploader_id, m.withdrawn_at, v.title, v.authors
   WHERE m.removed_at IS NULL`;
 
 async function rowsHtml(env: Env, rows: Row[]): Promise<Html> {
-  const [people, cms] = await Promise.all([publicUsers(env, [...new Set(rows.map((r) => r.uploader_id))]), commentCounts(env, rows.map((r) => r.id))]);
+  const [people, counts] = await Promise.all([publicUsers(env, [...new Set(rows.map((r) => r.uploader_id))]), listCounts(env, rows.map((r) => r.id))]);
   return html`<ol class="ms-list">${rows.map((r) => {
     const up = people.get(r.uploader_id);
     return html`<li class="ms-row cm-wrap"><div class="ms-row-main">
     <a class="ms-row-title tex" href="/${r.id}">${r.title}</a>${r.withdrawn_at ? html` <span class="ms-flag">withdrawn</span>` : ""}
     <div class="ms-row-authors">${authorsOf(r).join(", ")}</div>
     ${up && !up.deleted && person(up, "ms-row-person")}
-  </div>${commentCount(r.id, cms.get(r.id))}</li>`;
+  </div>${paperCounts(r.id, counts(r.id))}</li>`;
   })}</ol>`;
 }
 
@@ -542,10 +543,10 @@ const reportUser = (id: string) =>
 
 /** A person's public profile: their log-in methods and the manuscripts they uploaded. */
 /** A profile's papers, as rows: title, then id and authors. */
-const paperList = (ps: { id: string; title: string; authors: string[]; withdrawn?: boolean }[], cms: Map<string, number>): Html =>
+const paperList = (ps: { id: string; title: string; authors: string[]; withdrawn?: boolean }[], counts: (id: string) => PaperCounts): Html =>
   html`<ol class="profile-papers">${ps.map(
     (p) =>
-      html`<li><a class="profile-paper cm-wrap" href="/${p.id}"><span><span class="profile-paper-title tex">${p.title}</span><span class="profile-paper-meta"><span class="profile-paper-id">${p.id}</span>${p.withdrawn && " · withdrawn"}${p.authors.length > 0 && html` · ${p.authors.join(", ")}`}</span></span>${commentCount(p.id, cms.get(p.id), { link: false })}</a></li>`,
+      html`<li><a class="profile-paper cm-wrap" href="/${p.id}"><span><span class="profile-paper-title tex">${p.title}</span><span class="profile-paper-meta"><span class="profile-paper-id">${p.id}</span>${p.withdrawn && " · withdrawn"}${p.authors.length > 0 && html` · ${p.authors.join(", ")}`}</span></span>${paperCounts(p.id, counts(p.id), { link: false })}</a></li>`,
   )}</ol>`;
 
 const profileSection = (id: string, title: string, n: number, body: Html): Html =>
@@ -622,7 +623,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     env.DB.prepare(`SELECT COUNT(*) AS n FROM manuscripts m WHERE uploader_id = ?1 AND removed_at IS NULL ${NOT_AUTHORED}`).bind(userId).first<number>("n"),
     env.DB.prepare(`${LIST_SQL} AND m.uploader_id = ?1 ${NOT_AUTHORED} ORDER BY m.created_at DESC, m.id DESC LIMIT ?2 OFFSET ?3`).bind(userId, PROFILE_PAGE, (pm - 1) * PROFILE_PAGE).all<Row>(),
   ]);
-  const cms = await commentCounts(env, [...authored.papers.map((p) => p.target), ...uploads.results.map((x) => x.id)]);
+  const counts = await listCounts(env, [...authored.papers.map((p) => p.target), ...uploads.results.map((x) => x.id)]);
   const link = (a: number, m: number, anchor: string) => {
     const q = [a > 1 && `a=${a}`, m > 1 && `m=${m}`].filter(Boolean).join("&");
     return `/u/${userId}${q && `?${q}`}#${anchor}`;
@@ -647,9 +648,9 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     </div>
     ${reportUser(u.id)}
   </header>
-  ${authored.total > 0 && profileSection("authored", "Author of", authored.total, html`${paperList(authored.papers.map((p) => ({ id: p.target, title: p.title, authors: p.authors, withdrawn: p.withdrawn })), cms)}${listPager(pa, authored.total, (k) => link(k, pm, "authored"), "Author of pages")}`)}
+  ${authored.total > 0 && profileSection("authored", "Author of", authored.total, html`${paperList(authored.papers.map((p) => ({ id: p.target, title: p.title, authors: p.authors, withdrawn: p.withdrawn })), counts)}${listPager(pa, authored.total, (k) => link(k, pm, "authored"), "Author of pages")}`)}
   <p class="profile-more" data-owner="${u.id}"${authored.total ? "" : raw(" hidden")}><a href="${authorSearchHref(u.displayName)}" rel="nofollow">Papers listing ${u.displayName}</a></p>
-  ${!!uploadsN && profileSection("uploads", "Original manuscripts uploaded", uploadsN, html`${paperList(uploads.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at })), cms)}${listPager(pm, uploadsN, (k) => link(pa, k, "uploads"), "Uploads pages")}`)}`,
+  ${!!uploadsN && profileSection("uploads", "Original manuscripts uploaded", uploadsN, html`${paperList(uploads.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at })), counts)}${listPager(pm, uploadsN, (k) => link(pa, k, "uploads"), "Uploads pages")}`)}`,
   });
 }
 

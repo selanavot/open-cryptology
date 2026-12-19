@@ -7,11 +7,12 @@
 // sandboxes, say). People aren't capped, nor is ChatGPT, whose verified addresses are shared by many
 // people. Charts, /popular and the homepage count in 24-hour windows ending at the top of the
 // current hour, so they are never more than an hour behind and never show a partial day.
-import { commentCounts, parseAuthors, type Env } from "./db";
+import { listCounts } from "./counts";
+import { parseAuthors, type Env } from "./db";
 import { html, raw, type Html } from "./html";
 import { hasTex, page } from "./layout";
 import { siteOrigin } from "./seo";
-import { commentCount, pageTitle, pager, pills, row, rows, shortAuthors } from "./ui";
+import { pageTitle, pager, paperCounts, pills, row, rows, shortAuthors, type PaperCounts } from "./ui";
 
 /** The first day reads were recorded. */
 export const SINCE = "2026-11-27";
@@ -298,7 +299,7 @@ export interface ReadPaper {
   title: string;
   authors: string[];
   reads: Reads;
-  comments?: number;
+  counts?: PaperCounts;
 }
 
 /** The papers read most in the last `days` × 24 hours, `limit` from `offset`, each with its reads
@@ -315,7 +316,7 @@ export async function mostRead(env: Env, days: number, offset: number, limit: nu
   const shown = ranked.slice(offset, offset + limit);
   if (!shown.length) return { count: ranked.length, papers: [], max: 1, period };
   const ids = shown.map((r) => r.id);
-  const [meta, reads, cms] = await Promise.all([
+  const [meta, reads, counts] = await Promise.all([
     env.DB.prepare(
       `SELECT id, title, authors FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND withdrawn = 0 AND title IS NOT NULL
        UNION ALL SELECT m.id, v.title, v.authors FROM manuscripts m
@@ -326,11 +327,11 @@ export async function mostRead(env: Env, days: number, offset: number, limit: nu
       .all<{ id: string; title: string; authors: string }>()
       .then((r) => new Map(r.results.map((p) => [p.id, p]))),
     readsOf(env, ids, Math.max(days, ROW_CHART_DAYS)),
-    commentCounts(env, ids),
+    listCounts(env, ids),
   ]);
   const papers = shown.flatMap((s) => {
     const p = meta.get(s.id);
-    return p ? [{ id: s.id, n: s.n, title: p.title, authors: parseAuthors(p.authors), reads: reads.get(s.id)!, comments: cms.get(s.id) }] : [];
+    return p ? [{ id: s.id, n: s.n, title: p.title, authors: parseAuthors(p.authors), reads: reads.get(s.id)!, counts: counts(s.id) }] : [];
   });
   return { count: ranked.length, papers, max: Math.max(1, ...papers.flatMap((p) => p.reads.counts)), period };
 }
@@ -344,7 +345,7 @@ export function readRow(p: ReadPaper, max: number, days: number, o: { hidden?: b
     html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`,
     p.authors.length ? shortAuthors(p.authors) : "",
     html`<a class="paperlink" href="/${p.id}">${p.id}</a>${readsChart(p.reads, { width: 96, height: 24, max, label: `Reads per 24 hours of ${p.id}` })}<span class="reads-n" title="${fmtInt(p.n)} full-paper read${p.n === 1 ? "" : "s"}, ${when}${ai}">${fmtInt(p.n)}</span>`,
-    { ...o, corner: commentCount(p.id, p.comments) },
+    { ...o, corner: paperCounts(p.id, p.counts) },
   );
 }
 

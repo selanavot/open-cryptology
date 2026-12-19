@@ -1,10 +1,11 @@
-import { commentCounts, commentStats, homeData, parseAuthors, search, toFtsQuery, unknownOperator, type Env, type ListItem, type SearchHit } from "./db";
+import { commentStats, homeData, parseAuthors, search, toFtsQuery, unknownOperator, type Env, type ListItem, type SearchHit } from "./db";
 import { countJson } from "./commentinfo";
 import { INLINE, matchesHaveTex, matchesJson, matchesSection, tryComments } from "./commentsearch";
 import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./html";
 import { apiFulltext, wantsFulltext } from "./fulltext";
 import { RANKED_MAX, rankedSearch, type RankedHit } from "./rank";
-import { commentCount, pager, pills, row, rows, shortAuthors } from "./ui";
+import { listCounts } from "./counts";
+import { paperCounts, pager, pills, row, rows, shortAuthors, type PaperCounts } from "./ui";
 import { card, categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard } from "./years";
 import { ogImage, siteOrigin } from "./seo";
@@ -25,7 +26,7 @@ function authorLine(names: string[], max = 6): string {
 }
 
 /** ePrint search-results entry. */
-function resultItem(p: ListItem, hit?: SearchHit | RankedHit, comments?: number): Html {
+function resultItem(p: ListItem, hit?: SearchHit | RankedHit, counts?: PaperCounts): Html {
   const authors = (() => {
     if (!hit) return parseAuthors(p.authors);
     const a = parseAuthors(hit.authors_hl);
@@ -47,7 +48,7 @@ function resultItem(p: ListItem, hit?: SearchHit | RankedHit, comments?: number)
       ${p.category && html`<div class="result-cat">${categoryBadge(p.category)}</div>`}
     </div>
     ${snippetLine(p, hit)}
-  </div>${commentCount(p.id, comments)}</div>
+  </div>${paperCounts(p.id, counts)}</div>
 </div>`;
 }
 
@@ -264,7 +265,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
   ]);
   // With no query, the results column lists the most recent papers ("Papers" in the navbar).
   const recent = fts ? [] : (await homeData(env, PER_PAGE)).latest;
-  const cms = await commentCounts(env, [...hits, ...recent].map((p) => p.id));
+  const counts = await listCounts(env, [...hits, ...recent].map((p) => p.id));
   const pages = Math.min(MAX_PAGE, Math.ceil(total / PER_PAGE));
   const link = (p: number, sort = sp.sort) => {
     const u = new URLSearchParams({ q: sp.q });
@@ -298,7 +299,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
     ${people.length > 0 && html`<section class="search-ms search-people"><h4 class="results-h">People</h4>${peopleRows(people)}</section>`}
     ${!fts
       ? html`<h4 class="results-h">Recent ePrint papers</h4>
-      <div class="results">${recent.map((p) => resultItem(p, undefined, cms.get(p.id)))}</div>`
+      <div class="results">${recent.map((p) => resultItem(p, undefined, counts(p.id)))}</div>`
       : html`${ms.rows && html`<section class="search-ms"><h4 class="results-h">Original manuscripts</h4>${ms.rows}</section>`}
       ${matchesSection(sp.q, comments)}
       <div class="results-bar">
@@ -308,7 +309,7 @@ export async function searchPage(env: Env, url: URL): Promise<Response> {
           ${sp.sort === "new" ? html`<strong>newest</strong>` : html`<a href="${link(1, "new")}">newest</a>`}
           · <a href="/api/search?${new URLSearchParams({ q: sp.q }).toString()}">JSON</a></small>
       </div>
-      <div class="results">${hits.map((h) => resultItem(h, h, cms.get(h.id)))}</div>
+      <div class="results">${hits.map((h) => resultItem(h, h, counts(h.id)))}</div>
       ${pager({ prev: sp.page > 1 ? link(sp.page - 1) : null, next: sp.page < pages ? link(sp.page + 1) : null, at: { page: sp.page, pages }, label: "Results pages" })}`}
   </div>
 </div>`;
