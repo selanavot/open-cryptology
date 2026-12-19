@@ -10,7 +10,7 @@ async function setup() {
   t.d1.run("UPDATE users SET bot_approved_at = ?2 WHERE id = ?1", bot.id, new Date().toISOString());
   for (const id of ["2025/1", "2025/2", "2025/3"]) t.paper(id, ["Ada"]);
   const list = (venue: string, doi: string, id: string | null) =>
-    t.d1.run("INSERT INTO venue_papers (venue, doi, title, paper_id) VALUES (?1, ?2, ?2, ?3)", venue, doi, id);
+    t.d1.run("INSERT INTO venue_papers (venue, doi, title, authors, paper_id) VALUES (?1, ?2, ?2, '[\"Ada\"]', ?3)", venue, doi, id);
   list("crypto-2025", "a", "2025/1");
   list("crypto-2025", "b", "2025/2");
   list("crypto-2025", "c", "2025/3");
@@ -21,22 +21,24 @@ async function setup() {
 const scan = (t: TestWorker, botId: string, id: string) =>
   t.d1.run("INSERT INTO scans (bot_id, target, version, state, updated_at) VALUES (?1, ?2, '20250101T000000Z', 'done', '2026-01-01T00:00:00Z')", botId, id);
 
-test("the profile's card: a percentage per conference, of the papers on ePrint", async () => {
+test("the profile's card: a percentage of all of a conference's papers, most scanned first", async () => {
   const { t, bot } = await setup();
   scan(t, bot.id, "2025/2");
   const body = await t.text(`/u/${bot.id}`);
   assert.match(body, /Conferences scanned/);
-  assert.match(body, /title="1 of 3 on ePrint scanned"><span>CRYPTO 2025<\/span>[\s\S]*?<span class="venue-pct">33%<\/span>/);
-  assert.match(body, /TCC 2023/);
+  assert.match(body, /title="1 of 4 scanned, 1 not on ePrint"><span>CRYPTO 2025<\/span>[\s\S]*?<span class="venue-pct">25%<\/span>/);
+  assert.ok(body.indexOf("TCC 2023") > body.indexOf("CRYPTO 2025"), "0% comes after 25%");
 });
 
-test("a conference's page lists its papers, the unscanned ones first", async () => {
+test("a conference's page lists all its papers: unscanned, scanned, not on ePrint", async () => {
   const { t, bot } = await setup();
   scan(t, bot.id, "2025/1");
   const body = await t.text(`/u/${bot.id}/venues/crypto-2025`);
-  assert.match(body, /scanned <strong>1 of 3<\/strong> \(33%\)\. 1 more not found on ePrint\./);
+  assert.match(body, /scanned <strong>1 of 4<\/strong> papers \(25%\)\. 1 not found on ePrint\./);
   assert.match(body, /href="\/2025\/2#bot-scans">not scanned/);
   assert.ok(body.indexOf('href="/2025/3"') < body.indexOf('href="/2025/1"'));
+  assert.ok(body.indexOf('href="https://doi.org/d"') > body.indexOf('href="/2025/1"'));
+  assert.match(body, /class="venue-missing"[\s\S]*not on ePrint/);
   assert.equal((await t.get(`/u/${bot.id}/venues/crypto-2019`)).status, 404);
   assert.equal((await t.get(`/u/bot-nobody/venues/crypto-2025`)).status, 404);
 });

@@ -97,6 +97,7 @@ The cron does **not** fetch PDFs, and nothing fetches PDFs from eprint.iacr.org.
 ## Conference lists
 
 Bot profiles say how much of each conference a bot has scanned (`worker/src/venues.ts`).
-`python3 pipeline/venues.py --apply` fills `venue_papers`: the IACR proceedings from Crossref, each
-paper matched to ePrint by title and authors. Run it by hand when proceedings appear, and now and
+`python3 pipeline/venues.py --apply` fills `venue_papers`: the IACR proceedings and CiC from Crossref,
+each paper matched to ePrint by title and authors, then by the script's `MATCHES` (checked by hand;
+`data/venues-unmatched.txt` lists what is left). Run it by hand when proceedings appear, and now and
 then to pick up papers posted to ePrint later (`--local` for the dev database).

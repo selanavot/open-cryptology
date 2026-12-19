@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Conference paper lists (venue_papers): which ePrint paper each proceedings paper is.
 
-The lists come from Crossref (the IACR conferences' LNCS chapters); each title is matched to our
-papers by title and authors. A paper with no match keeps paper_id NULL. Run it when new
-proceedings appear, and now and then to pick up papers posted to ePrint later:
+The lists come from Crossref (the IACR conferences' LNCS chapters, and the journal CiC); each is
+matched to our papers by title and authors, then by MATCHES below. A paper with no match keeps
+paper_id NULL. Run it when new proceedings appear, and now and then to pick up papers posted to
+ePrint later. data/venues-unmatched.txt lists the unmatched ones with their nearest candidates:
+check them, and add the ones that are the same paper to MATCHES.
 
   python3 pipeline/venues.py              # writes data/venues.sql and prints the counts
   python3 pipeline/venues.py --apply      # also loads it into D1 (--local: the dev database)
@@ -33,6 +35,42 @@ SERIES = {
 }
 
 
+CIC = "https://api.crossref.org/journals/3006-5496/works?rows=1000&select=DOI,title,author,volume,published"
+# Checked by hand: proceedings DOI -> the ePrint paper it is (renamed or with other authors there),
+# or None where the automatic match was wrong.
+MATCHES = {
+    "10.1007/978-3-031-68388-6_5": "2024/878",
+    "10.1007/978-3-031-68379-4_3": "2024/914",
+    "10.1007/978-3-032-35415-0_5": "2025/913",
+    "10.1007/978-3-031-58734-4_12": "2024/599",
+    "10.1007/978-3-031-91131-6_15": "2026/3040",
+    "10.1007/978-3-031-91101-9_13": "2025/340",
+    "10.1007/978-3-032-25327-9_13": "2025/1143",
+    "10.1007/978-3-032-25336-1_19": "2026/343",
+    "10.1007/978-981-96-0888-1_8": "2024/058",
+    "10.1007/978-981-96-0891-1_11": "2024/760",
+    "10.1007/978-981-96-0947-5_8": "2024/1478",
+    "10.1007/978-3-031-78011-0_2": "2024/1482",
+    "10.1007/978-3-031-91820-9_10": "2025/820",
+    "10.62056/a33z11w9p": "2023/1825",
+    "10.62056/avom-4tw9": "2025/782",
+    "10.62056/a66ce0zn4": "2025/1893",
+    "10.62056/ahee0iuc": "2023/1873",
+    "10.62056/a6ksudy6b": "2022/241",
+    "10.62056/a6n56chdj": "2025/934",
+    "10.62056/akgyl8n4e": "2024/1684",
+    "10.62056/ayzojbkrz": "2022/688",
+    "10.62056/a3qj89n4e": "2024/039",
+    "10.62056/aby7qjp10": "2024/064",
+    "10.62056/a0lmpxqi": "2026/845",
+    "10.62056/av4fe0zn4": "2022/1196",
+    "10.62056/an-4c3c2h": "2024/265",
+    "10.62056/a0fh89n4e": "2023/1931",
+    "10.62056/ay11fhbmo": "2023/371",
+    "10.62056/ahmp-49p1": "2026/125",
+}
+
+
 def crossref(url):
     req = urllib.request.Request(url, headers={"User-Agent": "open-cryptology-venues/1.0"})
     for wait in (5, 15, 45, None):
@@ -46,7 +84,7 @@ def crossref(url):
 
 
 def proceedings(series, year):
-    """[(doi, title, author family names)] of one conference year; [] when not published."""
+    """[(doi, title, [(name, family)])] of one conference year; [] when not published."""
     query, container = SERIES[series]
     last = year if series == "tcc" else year + 1
     params = {
@@ -57,11 +95,24 @@ def proceedings(series, year):
     }
     items = crossref("https://api.crossref.org/works?" + urllib.parse.urlencode(params))["items"]
     want = re.compile(container.format(y=year))
-    out = []
-    for i in items:
-        if i.get("title") and not i["title"][0].startswith("Correction") and any(want.search(c) for c in i.get("container-title", [])):
-            out.append((i["DOI"].lower(), " ".join(i["title"][0].split()), [a.get("family", "") for a in i.get("author", [])]))
-    return out
+    return [entry(i) for i in items if paper_like(i) and any(want.search(c) for c in i.get("container-title", []))]
+
+
+def paper_like(i):
+    return bool(i.get("title") and i.get("author")) and not i["title"][0].startswith("Correction")
+
+
+def entry(i):
+    who = [(f"{a.get('given', '')} {a.get('family', '')}".strip() or a.get("name", ""), a.get("family") or a.get("name", "")) for a in i["author"]]
+    return i["DOI"].lower(), " ".join(i["title"][0].split()), who
+
+
+def journal(items, year):
+    """CiC's papers of one year: volume 1 is 2024 (its first issues carry no volume number)."""
+    def of(i):
+        return 2023 + int(i["volume"]) if i.get("volume") else i.get("published", {}).get("date-parts", [[0]])[0][0]
+
+    return [entry(i) for i in items if paper_like(i) and of(i) == year]
 
 
 def letters(s):
@@ -71,41 +122,57 @@ def letters(s):
     return re.sub(r"[^a-z0-9]", "", s)
 
 
-def surname(name):
-    parts = name.split()
-    return letters(parts[-1]) if parts else ""
+def words(name):
+    return {letters(w) for w in re.split(r"[\s\-]+", name)} - {""}
 
 
 class Papers:
     def __init__(self, rows):
-        self.rows = []
+        self.ids = set()
         self.by_title = {}
-        self.by_author = {}
+        self.by_word = {}
         for r in rows:
-            p = (r["id"], letters(r["title"]), {surname(a) for a in json.loads(r["authors"] or "[]")} - {""})
-            self.rows.append(p)
+            names = json.loads(r["authors"] or "[]")
+            p = (r["id"], letters(r["title"]), [words(a) for a in names], r["title"], names)
+            self.ids.add(p[0])
             self.by_title.setdefault(p[1], []).append(p)
-            for a in p[2]:
-                self.by_author.setdefault(a, []).append(p)
+            for w in set().union(*p[2]) if p[2] else ():
+                self.by_word.setdefault(w, []).append(p)
 
-    def match(self, title, families):
-        """The ePrint id of this proceedings paper, or None. Authors must agree every time."""
+    @staticmethod
+    def shared(who, authors):
+        """How alike two author lists are (0 to 1). A family name may be anywhere in the other's
+        name: given and family names are sometimes the other way round."""
+        families = [letters(f.split()[-1]) for _, f in who if letters(f)]
+        found = sum(any(f in a for a in authors) for f in families)
+        return found / max(len(families), len(authors), 1)
+
+    def candidates(self, title, who):
+        """[(shared authors, title likeness, paper)] of papers with an author in common, best first."""
         t = letters(title)
-        who = {surname(f) for f in families} - {""}
-        for pid, _, authors in self.by_title.get(t, []):
-            if who & authors:
-                return pid
-        near = {p[0]: p for a in who for p in self.by_author.get(a, [])}
-        best, score = None, 0.0
-        for pid, other, authors in near.values():
-            shared = len(who & authors) / len(who | authors)
-            like = difflib.SequenceMatcher(None, t, other, autojunk=False).ratio()
+        near = {p[0]: p for _, family in who if family.split() for p in self.by_word.get(letters(family.split()[-1]), [])}
+        out = []
+        for p in near.values():
+            shared = self.shared(who, p[2])
+            m = difflib.SequenceMatcher(None, t, p[1], autojunk=False)
+            if not shared or (shared < 0.3 and m.quick_ratio() < 0.8):
+                continue
+            short, long = sorted((t, p[1]), key=len)
+            like = 0.9 if len(short) >= 20 and long.startswith(short) else m.ratio()
+            out.append((shared, like, p))
+        return sorted(out, key=lambda c: -(c[0] + c[1]))
+
+    def match(self, title, who):
+        """The ePrint id of this paper, or None. Authors must agree every time."""
+        for p in self.by_title.get(letters(title), []):
+            if self.shared(who, p[2]):
+                return p[0]
+        for shared, like, p in self.candidates(title, who):
             # nearly the same title and mostly the same people, or exactly the same people
             # (two or more) with a reworded title
             if (like >= 0.85 and shared >= 0.5) or (shared == 1 and len(who) >= 2 and like >= 0.6):
-                if like + shared > score:
-                    best, score = pid, like + shared
-        return best
+                return p[0]
+        return None
 
 
 def d1(args, local):
@@ -123,25 +190,39 @@ def main():
     ap.add_argument("--local", action="store_true", help="use the dev database, not production")
     args = ap.parse_args()
 
-    sql = f"SELECT id, title, authors FROM papers WHERE year >= {FIRST_YEAR - 4} AND withdrawn = 0"
+    sql = f"SELECT id, title, authors FROM papers WHERE year >= {FIRST_YEAR - 8} AND withdrawn = 0"
     papers = Papers(json.loads(d1(["--json", "--command", sql], args.local))[0]["results"])
 
-    out = []
+    cic = crossref(CIC)["items"]
+    out, unmatched = [], []
     for year in range(FIRST_YEAR, date.today().year + 1):
-        for series in SERIES:
-            found = proceedings(series, year)
-            time.sleep(1)  # Crossref asks for a gentle pace
+        for series in (*SERIES, "cic"):
+            if series == "cic":
+                found = journal(cic, year)
+            else:
+                found = proceedings(series, year)
+                time.sleep(1)  # Crossref asks for a gentle pace
             if not found:
                 print(f"{series}-{year}: not on Crossref")
                 continue
             venue = f"{series}-{year}"
-            rows = [(doi, title, papers.match(title, who)) for doi, title, who in found]
-            print(f"{venue}: {len(rows)} papers, {sum(1 for r in rows if r[2])} on ePrint")
+            here = 0
             out.append(f"DELETE FROM venue_papers WHERE venue = {quote(venue)};")
-            out += [f"INSERT OR REPLACE INTO venue_papers (venue, doi, title, paper_id) VALUES ({quote(venue)}, {quote(doi)}, {quote(title)}, {quote(pid)});" for doi, title, pid in rows]
+            for doi, title, who in found:
+                pid = MATCHES[doi] if doi in MATCHES else papers.match(title, who)
+                if pid and pid not in papers.ids:
+                    pid = None
+                here += pid is not None
+                names = json.dumps([name for name, _ in who], ensure_ascii=False)
+                out.append(f"INSERT OR REPLACE INTO venue_papers (venue, doi, title, authors, paper_id) VALUES ({quote(venue)}, {quote(doi)}, {quote(title)}, {quote(names)}, {quote(pid)});")
+                if not pid and doi not in MATCHES:
+                    near = [f"    {s:.2f} {l:.2f} {p[0]} {p[3]} | {', '.join(p[4])}" for s, l, p in papers.candidates(title, who)[:3]]
+                    unmatched.append("\n".join([f"{venue} {doi} {title} | {', '.join(n for n, _ in who)}", *near]))
+            print(f"{venue}: {len(found)} papers, {here} on ePrint")
 
+    (ROOT / "data").mkdir(exist_ok=True)
+    (ROOT / "data" / "venues-unmatched.txt").write_text("\n".join(unmatched) + "\n")
     path = ROOT / "data" / "venues.sql"
-    path.parent.mkdir(exist_ok=True)
     path.write_text("\n".join(out) + "\n")
     print(f"wrote {path}")
     if args.apply:

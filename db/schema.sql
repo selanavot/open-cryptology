@@ -728,6 +728,7 @@ CREATE TABLE IF NOT EXISTS venue_papers (
   venue     TEXT NOT NULL,                   -- 'crypto-2025'
   doi       TEXT NOT NULL,                   -- the proceedings chapter's, lower case
   title     TEXT NOT NULL,                   -- as published
+  authors   TEXT NOT NULL,                   -- JSON array of names, as published
   paper_id  TEXT,                            -- its ePrint paper, or NULL when none was found
   PRIMARY KEY (venue, doi)
 );
