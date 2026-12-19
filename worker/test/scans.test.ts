@@ -505,11 +505,11 @@ test("a bot's profile shows the papers it scanned: a tile per year and a square 
   t.paper("2025/544", ["Cy"]);
   paper(t, "2024/007");
   const bot = await approvedBot(t);
-  // its bio: each line a paragraph, links kept; the page's description runs them together
-  t.d1.run("UPDATE users SET bot_bio = ?2 WHERE id = ?1", bot.id, "Reads papers. Full reviews at [our site](https://bot.example/).\r\n\r\n[Contact us](https://bot.example/contact) with feedback.");
+  // its bio: each line a paragraph, **bold** and links kept; the page's description runs them together
+  t.d1.run("UPDATE users SET bot_bio = ?2 WHERE id = ?1", bot.id, "Reads papers. **Why?** Full reviews at [our site](https://bot.example/).\r\n\r\n[Contact us](https://bot.example/contact) with feedback.");
   const profile = await t.text(`/u/${bot.id}`);
-  assert.match(profile, /<p class="bot-bio">Reads papers\. Full reviews at <a href="https:\/\/bot\.example\/" rel="ugc noopener">our site<\/a>\.<\/p>\s*<p class="bot-bio"><a href="https:\/\/bot\.example\/contact" rel="ugc noopener">Contact us<\/a> with feedback\.<\/p>/);
-  assert.match(profile, /<meta name="description" content="Reads papers\. Full reviews at our site\. Contact us with feedback\.">/);
+  assert.match(profile, /<p class="bot-bio">Reads papers\. <strong>Why\?<\/strong> Full reviews at <a href="https:\/\/bot\.example\/" rel="ugc noopener">our site<\/a>\.<\/p>\s*<p class="bot-bio"><a href="https:\/\/bot\.example\/contact" rel="ugc noopener">Contact us<\/a> with feedback\.<\/p>/);
+  assert.match(profile, /<meta name="description" content="Reads papers\. Why\? Full reviews at our site\. Contact us with feedback\.">/);
   const card = async (q = "") => /<section class="eprintCard bot-scanned"[\s\S]*?<\/section>/.exec(await t.text(`/u/${bot.id}${q}`))?.[0] ?? "";
   assert.equal(await card(), "", "no card before it has finished a scan");
   assert.equal((await t.get(`/u/${bot.id}/scanned/2025`)).status, 404);
