@@ -6,6 +6,7 @@ import { FakeD1, testWorker } from "./harness";
 import { BREAK_MS, FRESH_MS, L1_MS, REMAKE_GAP_MS, coalesced, isOverloaded, noteOverload, pageCached, pageKey, resetRebuilds, resetShedding, shedding, type PageStore, type StoredPage } from "../src/burst";
 
 const OVERLOAD = "D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window";
+const EXPORT = "D1_ERROR: Currently processing a long-running export.";
 
 /** A FakeD1 that counts the round trips it is sent (a batch is one). */
 function counted(d1: FakeD1 = new FakeD1()) {
@@ -58,6 +59,7 @@ const ctx = () => {
 test("overload errors are told apart from other D1 errors", () => {
   assert.ok(isOverloaded(new Error(OVERLOAD)));
   assert.ok(isOverloaded(new Error("D1_ERROR: D1 DB is overloaded. Too many requests queued.")));
+  assert.ok(isOverloaded(new Error(EXPORT))); // the nightly backup
   assert.ok(isOverloaded(Object.assign(new Error("x"), { overloaded: true })));
   assert.ok(!isOverloaded(new Error("D1_ERROR: no such table: scans")));
 });
@@ -318,6 +320,30 @@ test("an overloaded D1 in a cached page with a copy: the copy", async () => {
     failWith(OVERLOAD);
     assert.equal((await t.get("/2026/100?utm_source=x")).status, 200); // the plain page's copy, no D1 needed
     assert.equal((await t.get("/2026/100?page=2")).status, 503); // another key, no copy yet
+  } finally {
+    (globalThis as { caches?: unknown }).caches = { default: { match: async () => undefined, put: async () => {} } };
+    resetShedding();
+  }
+});
+
+test("the nightly backup's export locks D1: the saved copy, else 503 with retry-after", async () => {
+  resetShedding();
+  const { cache } = fakeCache();
+  (globalThis as { caches?: unknown }).caches = { default: cache };
+  try {
+    const t = await testWorker();
+    t.paper("2026/100", ["Ada Lovelace"]);
+    const { db, failWith } = counted(t.d1);
+    t.env.DB = db;
+    await t.get("/2026/100");
+    await t.settle();
+    failWith(EXPORT);
+    assert.equal((await t.get("/2026/100")).status, 200);
+    for (const p of ["/2026/100/authors/1", "/comments/1", "/api/papers/2026/100"]) {
+      const r = await t.get(p);
+      assert.equal(r.status, 503, p);
+      assert.equal(r.headers.get("retry-after"), "30", p);
+    }
   } finally {
     (globalThis as { caches?: unknown }).caches = { default: { match: async () => undefined, put: async () => {} } };
     resetShedding();

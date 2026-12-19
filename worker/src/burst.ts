@@ -18,11 +18,12 @@ import { messagePage } from "./layout";
 // ---------------------------------------------------------------------------------------------
 // overload
 
-/** D1 turning work away for load (docs: d1/observability/debug-d1), not a bug in a query. */
+/** D1 turning work away (docs: d1/observability/debug-d1), not a bug in a query: for load, or for
+ *  the seconds the nightly backup's export locks the database (docs/BACKUP.md). */
 export function isOverloaded(e: unknown): boolean {
   if (e && typeof e === "object" && (e as { overloaded?: unknown }).overloaded === true) return true;
   const m = e instanceof Error ? e.message : String(e);
-  return /overloaded|too many requests queued|requests queued for too long|exceeded its (?:CPU|memory)|storage operation exceeded timeout/i.test(m);
+  return /overloaded|too many requests queued|requests queued for too long|exceeded its (?:CPU|memory)|storage operation exceeded timeout|long-running export/i.test(m);
 }
 
 /** How long an isolate holds off after it saw D1 overloaded: D1 counts in 10-second windows. */
@@ -47,11 +48,11 @@ export function resetShedding(): void {
 export function busy(env: Env, path: string, retryS = 30): Response {
   const headers = { "retry-after": String(retryS), "cache-control": "no-store" };
   if (path.startsWith("/api/"))
-    return new Response(JSON.stringify({ error: "busy", message: `Too many requests right now. Try again in ${retryS} seconds.` }), {
+    return new Response(JSON.stringify({ error: "busy", message: `The site is busy right now. Try again in ${retryS} seconds.` }), {
       status: 503,
       headers: { ...headers, "content-type": "application/json; charset=utf-8" },
     });
-  return messagePage(env, 503, "Busy", html`<p>Too many requests right now. Please try again in a minute.</p>`, { headers });
+  return messagePage(env, 503, "Busy", html`<p>The site is busy right now. Please try again in a minute.</p>`, { headers });
 }
 
 // ---------------------------------------------------------------------------------------------
