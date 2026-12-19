@@ -2,16 +2,17 @@
 # The nightly off-site backup (.github/workflows/backup.yml; docs/BACKUP.md says how to restore).
 # Copies what can't be made again to a private bucket outside Cloudflare:
 #
-#   db/open-cryptology-<time>.sql.gz.age   a dump of the main database, encrypted to the people in
-#                                           scripts/backup-recipients.txt (it holds private tables)
-#   pdfs/                                   the PDF bucket as it is now
-#   pdfs-removed/<day>/                     files the site deleted or replaced since, kept 30 days
+#   db/open-cryptology-<time>.sql.gz        a dump of the main database (private tables included)
+#   manuscripts/                            the files of manuscripts posted on the site itself
+#   manuscripts-removed/<day>/              the ones the site deleted or replaced, kept 30 days
+#
+# The PDFs of ePrint papers are left out: they are copies of what is public elsewhere.
 #
 #   scripts/backup.sh            # both
 #   scripts/backup.sh database
-#   scripts/backup.sh pdfs
+#   scripts/backup.sh manuscripts
 #
-# Needs rclone, age 1.3 or newer and Node 24, and in the environment:
+# Needs rclone and Node 24, and in the environment:
 #   CLOUDFLARE_API_TOKEN, CF_ACCOUNT_ID, D1_DATABASE_ID    the database (Account > D1 > Edit)
 #   R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY      the PDF bucket (an R2 token, read only)
 #   BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY
@@ -30,11 +31,10 @@ die() {
 }
 
 part=${1:-all}
-case "$part" in all | database | pdfs) ;; *) die "usage: backup.sh [all|database|pdfs]" ;; esac
+case "$part" in all | database | manuscripts) ;; *) die "usage: backup.sh [all|database|manuscripts]" ;; esac
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-recipients=$root/scripts/backup-recipients.txt
-keep_removed_days=30  # pdfs-removed/<day>/
+keep_removed_days=30  # manuscripts-removed/<day>/
 keep_dumps_days=35    # every dump
 keep_firsts_days=730  # the dump of the 1st of each month
 
@@ -56,7 +56,6 @@ age_days() { echo $(( ($(date -u +%s) - $(date -u -d "$1" +%s)) / 86400 )); }
 
 backup_database() {
   for v in CLOUDFLARE_API_TOKEN CF_ACCOUNT_ID D1_DATABASE_ID; do [ -n "${!v:-}" ] || die "$v is not set"; done
-  grep -qE '^(age1|ssh-)' "$recipients" || die "scripts/backup-recipients.txt names nobody: nobody could read the dump"
   local tmp name
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
@@ -65,13 +64,13 @@ backup_database() {
   # notification emails, and the hourly one runs at :02 (worker/wrangler.jsonc). GitHub starts
   # scheduled jobs late, so the workflow's own minute can't be relied on.
   while [ $((10#$(date -u +%M) % 5)) -ne 3 ]; do sleep 5; done
-  name=open-cryptology-$(date -u +%Y-%m-%dT%H%M%SZ).sql.gz.age
+  name=open-cryptology-$(date -u +%Y-%m-%dT%H%M%SZ).sql.gz
   node "$root/scripts/backup-db.mjs" export "$tmp/db.sql"
-  gzip -9 <"$tmp/db.sql" | age -R "$recipients" -o "$tmp/$name"
+  gzip -9 <"$tmp/db.sql" >"$tmp/$name"
   rm -f "$tmp/db.sql"
   rclone copyto "$tmp/$name" "$dest/db/$name"
   [ "$(rclone lsf "$dest/db/" --include "$name" | wc -l)" -eq 1 ] || die "the dump did not arrive in the backup"
-  echo "database: $name stored, $(du -h "$tmp/$name" | cut -f1) encrypted to $(grep -cE '^(age1|ssh-)' "$recipients") keys"
+  echo "database: $name stored, $(du -h "$tmp/$name" | cut -f1)"
   rm -rf "$tmp"
   trap - EXIT
 
@@ -95,31 +94,34 @@ size_of() {
   node -e 'const s = JSON.parse(process.argv[1]); console.log(s.count, s.bytes)' "$json"
 }
 
-backup_pdfs() {
+backup_manuscripts() {
   for v in CF_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do [ -n "${!v:-}" ] || die "$v is not set"; done
   export RCLONE_CONFIG_SITE_TYPE=s3 RCLONE_CONFIG_SITE_PROVIDER=Cloudflare RCLONE_CONFIG_SITE_REGION=auto
   export RCLONE_CONFIG_SITE_ENDPOINT=${R2_ENDPOINT:-https://$CF_ACCOUNT_ID.r2.cloudflarestorage.com}
   export RCLONE_CONFIG_SITE_ACCESS_KEY_ID=$R2_ACCESS_KEY_ID
   export RCLONE_CONFIG_SITE_SECRET_ACCESS_KEY=$R2_SECRET_ACCESS_KEY
-  local src=site:$R2_BUCKET out have had today
+  local src=site:$R2_BUCKET/manuscripts out have had today
   out=$(size_of "$src" "the site's bucket")
   read -r have _ <<<"$out"
-  out=$(size_of "$dest/pdfs" "the backup")
+  out=$(size_of "$dest/manuscripts" "the backup")
   read -r had _ <<<"$out"
-  # A bucket that lost a tenth of its files overnight is the disaster, not something to copy.
-  [ "$have" -gt 0 ] && [ $((have * 10)) -ge $((had * 9)) ] ||
-    die "the site's bucket holds $have files and the backup $had: not syncing. If that is right, sync by hand"
+  # A bucket that lost all its files, or a tenth of many, overnight is the disaster, not something to copy.
+  if [ "$have" -eq 0 ] && [ "$had" -gt 0 ] || { [ "$had" -ge 20 ] && [ $((have * 10)) -lt $((had * 9)) ]; }; then
+    die "the site holds $have manuscript files and the backup $had: not syncing. If that is right, sync by hand"
+  fi
+  if [ "$have" -eq 0 ]; then
+    echo "manuscripts: none yet"
+    return
+  fi
   today=$(date -u +%F)
-  # Files the site no longer has, or has changed, move to pdfs-removed/<today>/ instead of going.
-  rclone sync "$src" "$dest/pdfs" --backup-dir "$dest/pdfs-removed/$today" \
-    --checksum --fast-list --transfers 32 --checkers 32 --max-delete 5000 \
-    --stats 2m --stats-one-line --stats-log-level NOTICE
+  # Files the site no longer has, or has changed, move to manuscripts-removed/<today>/ instead of going.
+  rclone sync "$src" "$dest/manuscripts" --backup-dir "$dest/manuscripts-removed/$today" --checksum --fast-list
   local now_files now_bytes src_files src_bytes
   out=$(size_of "$src" "the site's bucket")
   read -r src_files src_bytes <<<"$out"
-  out=$(size_of "$dest/pdfs" "the backup")
+  out=$(size_of "$dest/manuscripts" "the backup")
   read -r now_files now_bytes <<<"$out"
-  echo "pdfs: site $src_files files, $((src_bytes / 1000000)) MB; backup $now_files files, $((now_bytes / 1000000)) MB"
+  echo "manuscripts: site $src_files files, $((src_bytes / 1000)) kB; backup $now_files files, $((now_bytes / 1000)) kB"
   [ "$now_files" -ge "$have" ] || die "the backup holds $now_files files; the site had $have when the sync began"
 
   local d pruned=0
@@ -127,13 +129,13 @@ backup_pdfs() {
     d=${d%/}
     [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
     if [ "$(age_days "$d")" -gt "$keep_removed_days" ]; then
-      rclone purge "$dest/pdfs-removed/$d"
+      rclone purge "$dest/manuscripts-removed/$d"
       pruned=$((pruned + 1))
     fi
-  done < <(rclone lsf "$dest/pdfs-removed/" --dirs-only 2>/dev/null || true)
-  echo "pdfs: $pruned days of removed files older than $keep_removed_days days dropped"
+  done < <(rclone lsf "$dest/manuscripts-removed/" --dirs-only 2>/dev/null || true)
+  echo "manuscripts: $pruned days of removed files older than $keep_removed_days days dropped"
 }
 
-[ "$part" = pdfs ] || backup_database
-[ "$part" = database ] || backup_pdfs
+[ "$part" = manuscripts ] || backup_database
+[ "$part" = database ] || backup_manuscripts
 echo "backup: done"
