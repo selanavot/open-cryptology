@@ -78,9 +78,8 @@ export async function paperPage(
       : html`<p class="authors">${authors.map((a, i) => html`${i ? ", " : ""}${authorLink(a, i)}`)}${authors.length ? " · " : ""}${claimLink(id)}</p>`}
     ${pdfHref && !outdated ? uploadNotice(url.searchParams.get("upload")) : ""}
     ${(!pdfHref || outdated) && uploadForm(env, p, orig, uploadNotice(url.searchParams.get("upload")))}
-    ${scansSection(scans, url)}
     <h5 class="mt-3">Abstract</h5>
-    <p class="paper-abstract tex">${p.abstract || "No abstract available."}</p>
+    <div class="paper-abstract cm-body tex">${p.abstract || "No abstract available."}</div>
   </div>
   <div id="metadata" class="paper-meta">
     <div class="meta-top">
@@ -95,6 +94,7 @@ export async function paperPage(
     </div>
   </div>
 </div>
+${scansSection(scans, url)}
 ${commentsSection(thread, url)}`;
 
   const origin = siteOrigin(env, url);

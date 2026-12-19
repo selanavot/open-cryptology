@@ -552,7 +552,7 @@
   }
   function foldIn(el) {
     if (!folds) return;
-    var bodies = Array.prototype.slice.call(el.querySelectorAll(":is(.cm-thread, .scan-card) .cm-body:not(.cm-body-gone)"));
+    var bodies = Array.prototype.slice.call(el.querySelectorAll(":is(.cm-thread, .scan-card) .cm-body:not(.cm-body-gone), .paper-abstract"));
     fold(bodies);
     bodies.forEach(function (b) { folds.observe(b); });
   }
@@ -562,7 +562,7 @@
       if (!btn) return;
       var b = btn.parentElement;
       openBody(b, !b.classList.contains("is-open"));
-      var c = b.closest(".cm, .scan-card");
+      var c = b.closest(".cm, .scan-card, .paper-main");
       if (!b.classList.contains("is-open") && c.getBoundingClientRect().top < (parseFloat(getComputedStyle(c).scrollMarginTop) || 0)) c.scrollIntoView({ block: "start" });
     });
     // Find in page, or Tab to a link, in the hidden part scrolls the box: show it all.
