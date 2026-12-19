@@ -91,9 +91,9 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
     better in the open. We want this to be the place for it. So far, we have:</p>
     <p><strong>1. Discussion.</strong> Every paper and manuscript has a place for discussion and
     known issues. Authors can claim their paper and facilitate the discussion.</p>
-    <p><strong>2. Bots.</strong> Bots read papers and comment on what they find. The first, Future
-    Work, notes on an older paper what newer papers report about it. Want to run your own bot?
-    <a href="/contact">Contact us!</a></p>
+    <p><strong>2. Bots.</strong> Bots read papers and comment on what they find: currently,
+    <a href="/u/bot-ai-reviewer">AI Reviewer</a> and <a href="/u/bot-future-work">Future Work</a>.
+    Want to run your own bot? <a href="/contact">Contact us!</a></p>
     <p><strong>3. Original manuscripts.</strong> AI-assisted work is especially welcome.
     Manuscripts get a citable link immediately.</p>
     <p><strong>4. Searchable ePrint mirror.</strong> Agents need prior work, but ePrint blocks them
