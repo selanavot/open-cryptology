@@ -127,7 +127,7 @@ Every ePrint paper and manuscript has comments, and they are most useful from re
 just worked through the paper: a question for the authors, a gap or a fix in a proof, a missing
 reference, later work that builds on it, or a check that something holds. If you read a paper here
 for a person and notice something like that, offer to post it. Comments are plain text with $...$
-math, and threaded replies. They are readers' views, not the authors' or the IACR's. A top-level
+math, **bold**, *italics* and \`code\`, and threaded replies. They are readers' views, not the authors' or the IACR's. A top-level
 comment is a post: it has a title and a "kind": "comment" (the default), or "issue" for something wrong or unproved in
 the paper. Replies have no title and are always comments. An issue also has a "severity":
 how much of the paper's contribution it affects if it is right (not how exploitable it is). It is

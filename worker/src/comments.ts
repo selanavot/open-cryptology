@@ -2,7 +2,7 @@
 // db/schema.sql). One table for both: a comment's target is a paper id ('2024/123') or a
 // manuscript id ('2026-11-15/3').
 //
-// Bodies are plain text, like abstracts: paragraphs and line breaks are kept, URLs become links,
+// Bodies are plain text, like abstracts, but for **bold**, *italics* and `code`: paragraphs and line breaks are kept, URLs become links,
 // and $TeX$ is typeset by KaTeX in the browser. Replies nest (shown up to MAX_DEPTH levels).
 // A top-level comment is a post: it has a title and is either a comment or an Issue (kind), which
 // its author marks with a switch in the comment box; an Issue is shown with a chip and picked out
@@ -561,19 +561,50 @@ function paperLinks(s: string): Html {
   return html`${out}`;
 }
 
-/** Plain text with links: the browser typesets $TeX$ (class "tex"); white-space keeps the lines.
- *  Link text is the URL itself, so the element's textContent is the stored body (app.js edits it);
- *  mentions show a name instead and carry their text in data-raw. Text between URLs goes through
- *  mentionLinks (further passes over plain text belong there too). */
+/** What bodyHtml picks out, whichever starts first: TeX (left whole for the browser, so nothing in
+ *  it formats or links), `code`, **bold**, *italics* and URLs. Asterisks count only where they hug
+ *  words from outside them, so Z_q*, {0,1}*, G^* and a * b stay as written. */
+const TEX = String.raw`\$\$[\s\S]+?\$\$|\$(?:\\[\s\S]|[^$\\])+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]`;
+const CODE = "(?<!`)`[^`\\n]+`(?!`)";
+const INSIDE = String.raw`(?:${TEX}|${CODE}|[^$\x60\n])*?(?<![\s*\\])`;
+const TOKEN_RE = new RegExp(
+  [
+    `(?<tex>${TEX})`,
+    `(?<code>${CODE})`,
+    String.raw`(?<bold>(?<![\w*\\}\])^_])\*\*(?![\s*),.;:])${INSIDE}\*\*(?![\w*]))`,
+    String.raw`(?<em>(?<![\w*\\}\])^_])\*(?![\s*),.;:])${INSIDE}\*(?![\w*]))`,
+    `(?<url>${URL_RE.source})`,
+  ].join("|"),
+  "g",
+);
+
+/** A formatting mark: hidden by the style sheet, but still in textContent. */
+const mark = (s: string) => html`<span class="cm-mk">${s}</span>`;
+
+/** Text with links and a little formatting; the browser typesets $TeX$ (class "tex"); white-space
+ *  keeps the lines. The element's textContent is the stored body (app.js edits it): formatting marks
+ *  stay in it, link text is what was written, and mentions show a name instead and carry their text in
+ *  data-raw. Text between tokens goes through mentionLinks (further passes over plain text belong
+ *  there too). */
 function bodyHtml(s: string, m: Mentionable): Html {
   const out: Html[] = [];
   let last = 0;
-  for (const x of s.matchAll(URL_RE)) {
-    const u = x[0].replace(/[.,;:!?'")\]]+$/, "");
-    const href = safeUrl(u);
-    if (!href) continue;
-    out.push(html`${mentionLinks(s.slice(last, x.index), m)}<a href="${href}" rel="nofollow ugc noopener">${u}</a>`);
-    last = x.index + u.length;
+  for (const x of s.matchAll(TOKEN_RE)) {
+    const { tex, code, bold, em, url } = x.groups!;
+    let token = x[0];
+    let part: Html;
+    if (tex) part = html`${tex}`;
+    else if (code) part = html`${mark("`")}<code>${paperLinks(code.slice(1, -1))}</code>${mark("`")}`;
+    else if (bold) part = html`${mark("**")}<strong>${bodyHtml(bold.slice(2, -2), m)}</strong>${mark("**")}`;
+    else if (em) part = html`${mark("*")}<em>${bodyHtml(em.slice(1, -1), m)}</em>${mark("*")}`;
+    else {
+      token = url.replace(/[.,;:!?'")\]]+$/, "");
+      const href = safeUrl(token);
+      if (!href) continue;
+      part = html`<a href="${href}" rel="nofollow ugc noopener">${token}</a>`;
+    }
+    out.push(html`${mentionLinks(s.slice(last, x.index), m)}${part}`);
+    last = x.index + token.length;
   }
   out.push(mentionLinks(s.slice(last), m));
   return html`${out}`;

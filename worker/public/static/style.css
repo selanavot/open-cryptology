@@ -1032,6 +1032,8 @@ a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underli
 .cm-body { font-size: .95rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: break-word; margin: .1rem 0 .15rem; }
 .cm-body .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; white-space: normal; }
 .cm-body-gone { color: var(--muted); font-style: italic; }
+.cm-body .cm-mk { display: none; }
+.cm-body code { font-size: .88em; color: inherit; background: var(--sand-2); border-radius: .2rem; padding: 0 .2em; overflow-wrap: anywhere; }
 /* A long comment shows its first lines and "Show more" over the end of the last one (app.js,
    setupFolds; without JS it shows whole). The linked comment is always whole. */
 @media (scripting: enabled) {
