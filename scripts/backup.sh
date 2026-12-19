@@ -11,7 +11,7 @@
 #   scripts/backup.sh database
 #   scripts/backup.sh pdfs
 #
-# Needs rclone, age and Node 24, and in the environment:
+# Needs rclone, age 1.3 or newer and Node 24, and in the environment:
 #   CLOUDFLARE_API_TOKEN, CF_ACCOUNT_ID, D1_DATABASE_ID    the database (Account > D1 > Edit)
 #   R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY      the PDF bucket (an R2 token, read only)
 #   BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY

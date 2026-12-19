@@ -47,9 +47,9 @@ Repository secrets and variables (Settings > Secrets and variables > Actions):
 | `CLOUDFLARE_API_TOKEN` | secret | The harvest's token (*Account > D1 > Edit*: an export locks the database, so D1 counts it as a write) |
 | `R2_BACKUP_ACCESS_KEY_ID`, `R2_BACKUP_SECRET_ACCESS_KEY` | secrets | An R2 API token, *Object Read only*, for `open-cryptology-pdfs` alone |
 | `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | secrets | Keys for the backup bucket, read and write |
-| `BACKUP_S3_ENDPOINT` | variable | The storage's S3 address, e.g. `https://fsn1.your-objectstorage.com` |
+| `BACKUP_S3_ENDPOINT` | variable | The storage's S3 address, `https://hel1.your-objectstorage.com` (Hetzner, Helsinki) |
 | `BACKUP_S3_BUCKET` | variable | The bucket's name |
-| `BACKUP_S3_REGION` | variable | Only if the storage asks for a region |
+| `BACKUP_S3_REGION` | variable | `hel1`; leave it out where the storage has no regions |
 
 ## Who can read it
 
@@ -59,17 +59,18 @@ sessions), so each dump is encrypted with [age](https://age-encryption.org) to e
 their password manager:
 
 ```sh
-age-keygen
+age-keygen -o backup-key.txt
 ```
 
-It prints a public key (`age1...`) for the recipients file and a private key
-(`AGE-SECRET-KEY-1...`) to keep. A key added to the file reads the dumps made from then on; a key
+With age 1.4 or newer it prints a post-quantum public key (`age1pq1...`) for the recipients file;
+`backup-key.txt` holds the private key, to keep. age won't encrypt to a mix of these and the older
+kind (`age1...`, about 60 characters), so everyone needs the new kind. A key added to the file reads the dumps made from then on; a key
 removed from it still reads the earlier ones. The people who should be able to restore also need
 their own read access to the bucket at the storage provider.
 
 ## Restore
 
-You need `rclone`, `age`, Node 24 and this repository. Point rclone at the backup bucket once:
+You need `rclone`, `age` 1.3 or newer, Node 24 and this repository. Point rclone at the backup bucket once:
 
 ```sh
 rclone config create offsite s3 provider=Other acl=private endpoint=<BACKUP_S3_ENDPOINT> access_key_id=<key> secret_access_key=<secret>

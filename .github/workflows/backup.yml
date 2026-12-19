@@ -35,9 +35,13 @@ jobs:
         with:
           node-version: 24
       - name: Install rclone and age
+        # age from source (checked against Go's checksum database): the runner's Ubuntu has one too
+        # old for the post-quantum keys in scripts/backup-recipients.txt.
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq rclone age
-          rclone version | head -1 && age --version
+          sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+          go install filippo.io/age/cmd/age@v1.4.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          rclone version | head -1 && "$(go env GOPATH)/bin/age" --version
       - name: Back up
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
