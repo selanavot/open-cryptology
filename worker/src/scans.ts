@@ -35,6 +35,7 @@ import { avatar } from "./account";
 import { err, json, tokenActor } from "./agentapi";
 import { currentUser, isAuthFailure, publicUsers, requireUser, type User } from "./auth";
 import { commentCard, commentsByIdQuery, findVersion, loadThread, readFields, targetVersions, type CommentRow, type PaperVersion, type Thread } from "./comments";
+import { APPROVED, AWAY_MS, live, QUIET_MS, type State } from "./counts";
 import { canonicalId, type Env } from "./db";
 import { isManuscriptId } from "./follows";
 import { html, raw, safeUrl, type Html } from "./html";
@@ -56,10 +57,6 @@ export const runsDailyFor = (botId: string): number => RUNS_DAILY_BOT[botId] ?? 
 /** Bots that review the paper they read rather than link it to others: nothing is expected to come to them from
  *  other papers, so their rows don't say "Received no comments from other papers yet". */
 export const REVIEWERS = new Set(["bot-ai-reviewer"]);
-/** How long a bot may be away (paused, down) before we take it as gone: until then it keeps its row and Run now on
- *  every page, and a request waits for it. After that its button goes, and a request it never started lapses. */
-const AWAY_MS = 7 * 86400_000;
-const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts as failed
 const POLL_SECONDS = 10; // what we tell a bot: how often to ask for its requests
 const PROGRESS_MAX = 120;
 const URL_MAX = 300;
@@ -69,7 +66,6 @@ const POSTED_MAX = 100; // comments one run may list
 const CARDS_MAX = 60; // comments one row opens
 const SKEW_MS = 5 * 60_000; // how far ahead of our clock a reported finished_at may be
 
-type State = "requested" | "running" | "done" | "failed";
 interface Row {
   bot_id: string;
   target: string;
@@ -124,16 +120,6 @@ async function scanTarget(env: Env, id: string): Promise<{ withdrawn: boolean } 
     .bind(id)
     .first<{ w: number }>();
   return r && { withdrawn: !!r.w };
-}
-
-const APPROVED = "u.bot_bio IS NOT NULL AND u.bot_approved_at IS NOT NULL AND u.deleted_at IS NULL AND u.suspended_at IS NULL";
-
-/** What a row means now: a request the bot never started is as if nobody asked (null), and a run
- *  that went quiet has failed. */
-function live(r: Row, now: number): State | null {
-  if (r.state === "requested") return now - Date.parse(r.requested_at ?? r.updated_at) > AWAY_MS ? null : "requested";
-  if (r.state === "running") return now - Date.parse(r.updated_at) > QUIET_MS ? "failed" : "running";
-  return r.state;
 }
 
 /** One bot's row in the box. */

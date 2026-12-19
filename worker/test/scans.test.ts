@@ -722,3 +722,30 @@ test("comments left across papers and manuscripts: each side's panel names the o
   assert.equal(got(b), "Received 1 comment from other papers");
   assert.match(await t.text(panelUrl(b, "got")), /From the scan of<\/span> <a class="scan-card-paper" href="\/2025\/542">/);
 });
+
+test("a list's bot count agrees with the paper's box", async () => {
+  const t = await testWorker();
+  paper(t);
+  /** The "1/2" on the paper's row in its year's list ("" when there is none), and what the box says. */
+  const both = async () => {
+    const html = await t.text("/2025");
+    const listed = /href="\/2025\/542#bot-scans"[^>]*>[\s\S]*?<\/svg>(\d+\/\d+)<\/a>/.exec(html)?.[1] ?? "";
+    const { scans } = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { read: string }[] };
+    assert.equal(listed, scans.length ? `${scans.filter((s) => s.read === "current").length}/${scans.length}` : "");
+    return listed;
+  };
+  const a = await approvedBot(t);
+  assert.equal(await both(), "");
+  await listen(t, a);
+  assert.equal(await both(), "0/1", "a bot that takes requests");
+  await put(t, a, { state: "done", version: OLD });
+  assert.equal(await both(), "0/1", "an older copy doesn't count");
+  await put(t, a, { state: "done" });
+  assert.equal(await both(), "1/1");
+  const b = await approvedBot(t, "Poster");
+  assert.equal((await t.postJson(`/api/papers/${ID}/comments`, { title: "A note", body: "x" }, b)).status, 201);
+  assert.equal(await both(), "2/2", "a post is a read for a bot that reports no scans");
+  const c = await approvedBot(t, "Third");
+  await put(t, c, { state: "failed" });
+  assert.equal(await both(), "2/3");
+});
