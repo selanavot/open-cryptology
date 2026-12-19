@@ -732,3 +732,4 @@ CREATE TABLE IF NOT EXISTS venue_papers (
   paper_id  TEXT,                            -- its ePrint paper, or NULL when none was found
   PRIMARY KEY (venue, doi)
 );
+CREATE INDEX IF NOT EXISTS venue_papers_paper ON venue_papers(paper_id);
