@@ -346,6 +346,7 @@ span.authorName { font-style: italic; }
 /* authors in one flowing line; with affiliations (no ePrint paper has any yet), one per line */
 .authors { margin: 0; }
 .paper-abstract { white-space: pre-wrap; overflow-wrap: break-word; }
+.paper-abstract.cm-body { font-size: inherit; line-height: inherit; margin: 0 0 1rem; }
 .paper-abstract .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; white-space: normal; }
 .paper-meta { margin-top: 1.5rem; overflow-wrap: anywhere; }
 /* "Paper 2026/772", then its date and category */
@@ -837,7 +838,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .connect-input { text-transform: uppercase; font-size: 1.2rem; }
 .connect-input.is-invalid { border-color: #d9534f; }
 
-/* ---------- bot scans (scans.ts): a status box between a paper's authors and its abstract. The
+/* ---------- bot scans (scans.ts): a status box under a paper's abstract (above a manuscript's). The
    badge and ring on a bot's picture are the copy it read: green tick = the one we serve, amber
    clock = an older one, play = none yet (only with Run now; no badge without it), turning ring =
    running now. */
@@ -1016,9 +1017,12 @@ a.cm-edited:hover, a.cm-ver:hover { color: var(--text); text-decoration: underli
 /* A long comment shows its first lines and "Show more" over the end of the last one (app.js,
    setupFolds; without JS it shows whole). The linked comment is always whole. */
 @media (scripting: enabled) {
-  :is(.cm-thread, .scan-card) .cm-body:not(.is-open, .cm-body-gone, .cm:target > .cm-content > .cm-body) {
+  :is(.cm-thread, .scan-card) .cm-body:not(.is-open, .cm-body-gone, .cm:target > .cm-content > .cm-body),
+  .paper-abstract:not(.is-open) {
     position: relative; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
   }
+  /* ePrint's hard line breaks would waste the few lines shown */
+  .paper-abstract:not(.is-open) { white-space: normal; -webkit-line-clamp: 6; line-clamp: 6; }
 }
 .cm-show { position: absolute; right: 0; bottom: 0; padding: 0 0 0 2.5rem; border: 0; background: linear-gradient(to right, transparent, var(--paper) 2rem); color: var(--link); font: inherit; font-size: .85rem; font-weight: 600; line-height: 1.74; cursor: pointer; user-select: none; }
 .cm-show:hover { color: var(--link-hover); text-decoration: underline; }
