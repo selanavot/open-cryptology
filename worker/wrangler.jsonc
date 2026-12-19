@@ -34,6 +34,7 @@
   // `wrangler secret put CONTACT_TO` in production) and must be a verified destination address.
   // CONTACT_FORM_TO (optional secret) gets the form's and agents' messages instead; one that isn't a
   // verified destination needs the domain onboarded in Cloudflare Email Sending.
+  // CONTACT_CC (optional secret, comma-separated) gets a copy of each of those messages.
   // Cron every 4 hours: metadata-harvest staleness alarm (src/staleness.ts), review reminders and
   // IndexNow pings for new/changed papers (src/indexnow.ts; only with the INDEXNOW_KEY secret).
   // The metadata harvest itself runs on GitHub Actions (.github/workflows/harvest.yml) because

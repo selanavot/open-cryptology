@@ -3,6 +3,7 @@
 // is emailed to the maintainer. No login needed. A Bearer token, if sent and valid, names the
 // account in the email; an invalid one is ignored, so an expired token never blocks a report.
 // Abuse: FEEDBACK_LIMITER per salted IP, a size cap, and nothing is stored or shown publicly.
+import { sendContact } from "./contact";
 import type { Env } from "./db";
 import { json, err, tokenActor } from "./agentapi";
 import { ipHash } from "./uploadguard";
@@ -106,9 +107,8 @@ export async function handleFeedback(req: Request, env: Env, url: URL): Promise<
     s("details") || "(no details)",
   ].filter((l) => l !== "");
   try {
-    await env.MAILER.send({
+    await sendContact(env, {
       from: { name: `${env.SITE_NAME} agent feedback`, email: env.CONTACT_FROM },
-      to: env.CONTACT_FORM_TO || env.CONTACT_TO,
       ...(EMAIL_RE.test(contact) ? { replyTo: contact } : {}),
       subject: `[${env.SITE_NAME}] agent ${kind}: ${summary.slice(0, 80)}`,
       text: text.join("\n"),

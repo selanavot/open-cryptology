@@ -21,3 +21,11 @@ test("without CONTACT_FORM_TO, they go to CONTACT_TO", async () => {
   assert.equal((await t.postJson("/api/feedback", { summary: "Docs are unclear" })).status, 202);
   assert.deepEqual(t.mail.map((m) => m.to), ["maintainer@example.test", "maintainer@example.test"]);
 });
+
+test("CONTACT_CC addresses each get a copy", async () => {
+  const t = await testWorker({ CONTACT_CC: "calvin@example.test, channel@example.test" });
+  assert.equal((await t.form("/contact", fields)).status, 200);
+  assert.equal((await t.postJson("/api/feedback", { summary: "Docs are unclear" })).status, 202);
+  const to = ["maintainer@example.test", "calvin@example.test", "channel@example.test"];
+  assert.deepEqual(t.mail.map((m) => m.to), [...to, ...to]);
+});

@@ -14,11 +14,12 @@ export interface Env {
   REPO_URL: string;
   ISSUES_URL: string;
   ORIGIN_BASE: string;
-  /** Contact form (optional): send_email binding + addresses. CONTACT_TO and CONTACT_FORM_TO (what
+  /** Contact form (optional): send_email binding + addresses. CONTACT_TO, CONTACT_FORM_TO and CONTACT_CC (who gets what
    * people and agents write; see contact.ts) are secrets. */
   MAILER?: SendEmail;
   CONTACT_TO?: string;
   CONTACT_FORM_TO?: string;
+  CONTACT_CC?: string;
   CONTACT_FROM?: string;
   /** The notification emails' sender (notifymail.ts); without it none is sent. */
   NOTIFY_FROM?: string;

@@ -10,6 +10,8 @@ import { pageTitle } from "./ui";
 // CONTACT_FORM_TO (optional secret) is where this form's messages and agents' reports (feedback.ts)
 // go instead: an address on the zone that the maintainer also sends from, so their replies come
 // from it and not from CONTACT_TO.
+// CONTACT_CC (optional secret, comma-separated) gets a copy of each: other maintainers, a Slack
+// channel's email address.
 // Spam protection: honeypot, same-origin check, Turnstile, plus a zone rate-limiting rule.
 
 const TOPICS: Record<string, string> = {
@@ -28,6 +30,21 @@ const EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 
 function contactConfigured(env: Env): boolean {
   return Boolean(env.MAILER && env.CONTACT_TO && env.CONTACT_FROM);
+}
+
+/** Email a person's or agent's message to the maintainer, then a copy to each CONTACT_CC address.
+ *  Each is its own email, so an address that fails only loses its own copy (and doesn't fail the
+ *  form: the maintainer has it). */
+export async function sendContact(env: Env, mail: { from: EmailAddress; replyTo?: string; subject: string; text: string }): Promise<void> {
+  await env.MAILER!.send({ ...mail, to: env.CONTACT_FORM_TO || env.CONTACT_TO! });
+  for (const to of (env.CONTACT_CC ?? "").split(",").map((a) => a.trim()).filter(Boolean)) {
+    try {
+      await env.MAILER!.send({ ...mail, to });
+    } catch (e) {
+      // Never the address: logs are kept.
+      console.error("contact copy failed", (e as { code?: string }).code || (e instanceof Error ? e.message : String(e)));
+    }
+  }
 }
 
 /** /contact: the contact form, with a GitHub issue as the alternative. ?paper=2024/123 and
@@ -114,9 +131,8 @@ export async function handleContact(env: Env, req: Request, url: URL): Promise<R
     message,
   ].filter((l) => l !== "");
   try {
-    await env.MAILER!.send({
+    await sendContact(env, {
       from: { name: `${env.SITE_NAME} contact form`, email: env.CONTACT_FROM! },
-      to: env.CONTACT_FORM_TO || env.CONTACT_TO!,
       ...(email ? { replyTo: email } : {}),
       subject: `[${env.SITE_NAME}] ${topic}${paper ? ` ${paper}` : ""}: ${message.slice(0, 60).replace(/\s+/g, " ")}`,
       text: lines.join("\n"),
