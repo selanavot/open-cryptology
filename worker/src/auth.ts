@@ -7,6 +7,7 @@
 // Pages are publicly cached, so nothing signed-in is rendered into them: app.js reads the
 // display-only oc_login cookie, and the session itself is looked up only on POSTs, /api/me and
 // the no-store account page (currentUser / requireUser).
+import { forgetCredential, rememberCredential } from "./budget";
 import type { Env } from "./db";
 import { html } from "./html";
 import { messagePage } from "./layout";
@@ -392,6 +393,8 @@ export async function currentUser(env: Env, req: Request): Promise<Actor | null>
   if (!s) return null;
   const user = await loadUser(env, s.user_id);
   if (!user) return null;
+  // A real session: its requests skip the signed-out budget from now on (budget.ts).
+  await rememberCredential(env, id);
   if (Date.now() - Date.parse(s.last_seen) > TOUCH_MS) {
     await env.DB.prepare("UPDATE sessions SET last_seen = ?2, expires_at = ?3 WHERE id = ?1")
       .bind(id, nowIso(), later(SESSION_DAYS * DAY_MS))
@@ -439,10 +442,12 @@ const sessionCookies = (tok: string, user: User): string[] => [`${SESSION_COOKIE
 /** A new session; `tok` is the callback's token (callbackToken) on an OAuth sign-in, else random. */
 async function startSession(env: Env, user: User, tok = randomToken()): Promise<string[]> {
   const t = nowIso();
+  const id = await sha256hex(tok);
   // DO NOTHING: two copies of one callback that both got through make the same session.
   await env.DB.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen) VALUES (?1, ?2, ?3, ?4, ?3) ON CONFLICT (id) DO NOTHING")
-    .bind(await sha256hex(tok), user.id, t, later(SESSION_DAYS * DAY_MS))
+    .bind(id, user.id, t, later(SESSION_DAYS * DAY_MS))
     .run();
+  await rememberCredential(env, id);
   return sessionCookies(tok, user);
 }
 
@@ -476,7 +481,7 @@ function saveEmail(env: Env, v: Verified): D1PreparedStatement | null {
   ).bind(v.provider, v.providerUserId, v.email, nowIso());
 }
 
-/** An account's emails, keyed "provider:providerUserId". For its owner's /account page only. */
+/** An account's emails, keyed "provider:providerUserId". For its owner's settings only. */
 export async function accountEmails(env: Env, userId: string): Promise<Map<string, string>> {
   const { results } = await env.DB.prepare(
     `SELECT e.provider, e.provider_user_id, e.email FROM identity_emails e
@@ -530,7 +535,7 @@ export async function signInWith(env: Env, v: Verified): Promise<string> {
 async function identityDone(env: Env, req: Request, v: Verified, mode: "login" | "link", next: string, extraCookies: string[] = [], ctx?: ExecutionContext, sessionToken?: string): Promise<Response> {
   if (mode === "link") {
     const me = await currentUser(env, req);
-    if (!me) return authMessage(env, 401, "Logged out", "Log in again, then add the account.", "/account", extraCookies);
+    if (!me) return authMessage(env, 401, "Logged out", "Log in again, then add the account.", "/account/login", extraCookies);
     const owner = await identityOwner(env, v);
     if (owner && owner !== me.user.id) return redirect303("/account/merge", [...extraCookies, await offerMerge(env, me.user.id, owner, v)]);
     const email = saveEmail(env, v);
@@ -540,7 +545,7 @@ async function identityDone(env: Env, req: Request, v: Verified, mode: "login" |
     const u = await loadUser(env, me.user.id);
     // Back to where they connected it: the settings page, or the paper they are claiming.
     const to = safeNext(next);
-    return redirect303(to === "/account" ? "/account?saved=linked" : to, [...extraCookies, ...(u ? [loginCookie(u)] : [])]);
+    return redirect303(/^\/account(\/login|\/notifications)?$/.test(to) ? `${to}?saved=linked` : to, [...extraCookies, ...(u ? [loginCookie(u)] : [])]);
   }
   const user = await loadUser(env, await signInWith(env, v));
   if (!user) return authMessage(env, 500, "Log-in failed", "Please try again.", "/account", extraCookies);
@@ -555,9 +560,9 @@ async function identityDone(env: Env, req: Request, v: Verified, mode: "login" |
  *  navigation (Sec-Fetch-Site). Otherwise another site could send a signed-in browser to
  *  /auth/<provider> and, where the provider skips its consent screen, attach the person's
  *  account without them noticing. Signed in without that: "signed-in" (we just go to /account). */
-async function startMode(env: Env, req: Request, url: URL): Promise<"login" | "link" | "signed-in"> {
+async function startMode(env: Env, req: Request, link: boolean): Promise<"login" | "link" | "signed-in"> {
   if (!(await currentUser(env, req))) return "login";
-  return url.searchParams.get("link") === "1" && req.headers.get("sec-fetch-site") === "same-origin" ? "link" : "signed-in";
+  return link && req.headers.get("sec-fetch-site") === "same-origin" ? "link" : "signed-in";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -690,6 +695,7 @@ export async function handleAuth(req: Request, env: Env, url: URL, ctx?: Executi
         env.DB.prepare(`UPDATE agent_connect SET status = 'denied' WHERE status = 'approved' AND user_id = ${who}`).bind(sid),
         env.DB.prepare("DELETE FROM sessions WHERE id = ?1").bind(sid),
       ]);
+      await forgetCredential(env, sid);
     }
     const form = await req.formData().catch(() => null);
     return redirect303(safeNext(form?.get("next")?.toString()), clearCookies());
@@ -697,19 +703,31 @@ export async function handleAuth(req: Request, env: Env, url: URL, ctx?: Executi
 
   // /auth/<provider> starts a sign-in (or, with link=1 from /account, adds the account); the
   // provider sends the browser back to /auth/<provider>/callback.
+  // Starting a sign-in is a POST (the log-in buttons are small forms, login.ts), so crawlers that
+  // follow every link don't start one. A GET of the old link (an email, a bookmark, a page cached
+  // somewhere) goes to the log-in page, which keeps where it was headed.
   const pm = /^\/auth\/(github|google|orcid)(\/callback)?$/.exec(path);
+  if (pm && !pm[2] && isGet) {
+    const next = safeNext(url.searchParams.get("next"));
+    return redirect303(next === "/" ? "/account" : `/account?next=${encodeURIComponent(next)}`);
+  }
+  if (pm && !pm[2] && req.method === "POST") {
+    const p = PROVIDERS[pm[1] as Provider];
+    const label = PROVIDER_LABEL[pm[1] as Provider];
+    const redirectUri = `${authOrigin(env, url)}/auth/${pm[1]}/callback`;
+    if (!sameOrigin(req, env)) return authMessage(env, 403, "Rejected", "Cross-site requests aren't accepted.");
+    const form = await req.formData().catch(() => null);
+    const next = safeNext(form?.get("next")?.toString());
+    if (!p.ready(env)) return authMessage(env, 503, "Sign-in isn't set up", `${label} sign-in isn't configured on this server yet.`, next);
+    const mode = await startMode(env, req, form?.get("link")?.toString() === "1");
+    if (mode === "signed-in") return redirect303("/account");
+    const a = p.authorize(env, redirectUri);
+    return oauthRedirect(a.url, a.params, { n: next, m: mode }, a.pkce);
+  }
   if (pm && isGet) {
     const p = PROVIDERS[pm[1] as Provider];
     const label = PROVIDER_LABEL[pm[1] as Provider];
     const redirectUri = `${authOrigin(env, url)}/auth/${pm[1]}/callback`;
-    if (!pm[2]) {
-      const next = safeNext(url.searchParams.get("next"));
-      if (!p.ready(env)) return authMessage(env, 503, "Sign-in isn't set up", `${label} sign-in isn't configured on this server yet.`, next);
-      const mode = await startMode(env, req, url);
-      if (mode === "signed-in") return redirect303("/account");
-      const a = p.authorize(env, redirectUri);
-      return oauthRedirect(a.url, a.params, { n: next, m: mode }, a.pkce);
-    }
     const st = oauthCallbackState(req, url);
     if (!st) {
       const cancelled = url.searchParams.get("error") === "access_denied";
@@ -759,7 +777,7 @@ export async function handleAuth(req: Request, env: Env, url: URL, ctx?: Executi
     // dev-login and dev-orcid take an optional email=, as GitHub and ORCID may give one.
     if (v && v.provider !== "google") v.email = parseEmail(q.get("email") ?? "");
     if (!v) return authMessage(env, 400, "Bad dev sign-in", "See docs/ACCOUNTS.md for the dev sign-in routes.");
-    const mode = await startMode(env, req, url);
+    const mode = await startMode(env, req, q.get("link") === "1");
     if (mode === "signed-in") return redirect303("/account");
     return identityDone(env, req, v, mode, next, [], ctx);
   }
@@ -856,8 +874,8 @@ const PROVIDERS: Record<Provider, ProviderConfig> = {
       if (!j?.orcid || !ORCID_RE.test(j.orcid)) return null;
       const v = orcidVerified(j.orcid, j.name ?? "", orcidBase(env));
       // The /authenticate scope reads only public data: the record's public emails, if any.
-      const er = await fetch(`${orcidPub(env)}/v3.0/${j.orcid}/email`, { headers: { accept: "application/json", "user-agent": UA } }).catch(() => null);
-      if (er?.ok) v.email = orcidEmail(await er.json().catch(() => null));
+      const emails = await orcidRead(env, j.orcid, "email").catch(() => null);
+      if (emails) v.email = orcidEmail(emails);
       return v;
     },
   },
@@ -878,8 +896,47 @@ const githubVerified = (gh: { id: number; login: string; name: string; avatar: s
 
 export const ORCID_RE = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/;
 const orcidBase = (env: Env) => (env.ORCID_BASE || "https://orcid.org").replace(/\/$/, "");
-/** ORCID's public API: pub.orcid.org, or pub.sandbox.orcid.org for the sandbox. */
-export const orcidPub = (env: Env) => orcidBase(env).replace("://", "://pub.");
+
+/** Our own token for reading public records: it can read only what anyone can, and lasts 20 years.
+ *  ORCID asks apps to get one and keep it (here in meta). Without one we are anonymous to ORCID, which
+ *  counts those requests by address: ours are Cloudflare's, shared with other sites, and their daily
+ *  quota runs out. `refused`: a token ORCID no longer takes. Null: none to be had. */
+async function orcidToken(env: Env, refused: string | null = null): Promise<string | null> {
+  if (!env.ORCID_CLIENT_ID || !env.ORCID_CLIENT_SECRET) return null;
+  const key = `orcid_token ${orcidBase(env)} ${env.ORCID_CLIENT_ID}`;
+  const kept = await env.DB.prepare("SELECT value FROM meta WHERE key = ?1").bind(key).first<string>("value");
+  if (kept && kept !== refused) return kept;
+  try {
+    const ask = form({ client_id: env.ORCID_CLIENT_ID, client_secret: env.ORCID_CLIENT_SECRET, grant_type: "client_credentials", scope: "/read-public" });
+    const r = await fetch(`${orcidBase(env)}/oauth/token`, { ...ask, signal: AbortSignal.timeout(8000) });
+    const token = ((await r.json().catch(() => null)) as { access_token?: string } | null)?.access_token;
+    if (!r.ok || !token) {
+      console.error("ORCID gave no read token", r.status);
+      return null;
+    }
+    await env.DB.prepare("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(key, token).run();
+    return token;
+  } catch (e) {
+    console.error("ORCID gave no read token", e instanceof Error ? e.message : String(e));
+    return null;
+  }
+}
+
+/** A part of a public ORCID record (pub.orcid.org, or pub.sandbox.orcid.org for the sandbox), or null
+ *  when ORCID has no such record or won't give it. Throws when ORCID can't be reached. */
+export async function orcidRead(env: Env, orcid: string, part: "person" | "works" | "email"): Promise<unknown> {
+  const get = (token: string | null) =>
+    fetch(`${orcidBase(env).replace("://", "://pub.")}/v3.0/${orcid}/${part}`, {
+      headers: { accept: "application/json", "user-agent": UA, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      signal: AbortSignal.timeout(8000),
+    });
+  const token = await orcidToken(env);
+  let r = await get(token);
+  if (r.status === 401 && token) r = await get(await orcidToken(env, token));
+  if (r.ok) return r.json();
+  if (r.status !== 404) console.error("ORCID refused a read", part, r.status);
+  return null;
+}
 
 /** GitHub's primary email, if verified (GET /user/emails). */
 export function githubEmail(list: unknown): string | null {
@@ -983,10 +1040,12 @@ export async function mergeAccounts(env: Env, keepId: string, goneId: string, of
     // A name someone typed beats any name from a log-in method: keep the kept account's own name,
     // else take the merged account's.
     // The same for the rest of the profile; the photo comes over only if the kept account has none.
+    // Whoever turned the emails off on either account gets none.
     env.DB.prepare(
       `UPDATE users SET custom_name = COALESCE(users.custom_name, g.custom_name), status = COALESCE(users.status, g.status), website = COALESCE(users.website, g.website),
-         photo = COALESCE(users.photo, g.photo), photo_at = CASE WHEN users.bot_avatar IS NULL THEN g.photo_at ELSE users.photo_at END, bot_avatar = COALESCE(users.bot_avatar, g.bot_avatar)
-       FROM (SELECT custom_name, status, website, photo, photo_at, bot_avatar FROM users WHERE id = ?2) AS g WHERE users.id = ?1`,
+         photo = COALESCE(users.photo, g.photo), photo_at = CASE WHEN users.bot_avatar IS NULL THEN g.photo_at ELSE users.photo_at END, bot_avatar = COALESCE(users.bot_avatar, g.bot_avatar),
+         email_off_at = COALESCE(users.email_off_at, g.email_off_at)
+       FROM (SELECT custom_name, status, website, photo, photo_at, bot_avatar, email_off_at FROM users WHERE id = ?2) AS g WHERE users.id = ?1`,
     ).bind(keepId, goneId),
     env.DB.prepare("UPDATE identities SET user_id = ?1 WHERE user_id = ?2").bind(keepId, goneId),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(goneId),
@@ -1017,6 +1076,6 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     env.DB.prepare("DELETE FROM comment_votes WHERE user_id = ?1").bind(userId),
     env.DB.prepare("UPDATE scans SET requested_by = NULL WHERE requested_by = ?1").bind(userId),
     ...deleteFollows(env, userId),
-    env.DB.prepare(`UPDATE users SET custom_name = NULL, ${CLEAR_PROFILE}, deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL`).bind(userId, nowIso()),
+    env.DB.prepare(`UPDATE users SET custom_name = NULL, ${CLEAR_PROFILE}, email_to = NULL, email_key = NULL, deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL`).bind(userId, nowIso()),
   ]);
 }

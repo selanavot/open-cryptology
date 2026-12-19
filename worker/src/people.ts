@@ -61,9 +61,9 @@ function matches(u: User, q: string, qWords: string[]): boolean {
 }
 
 const LIKE_MAX = 40; // bytes, leaving room for the two %
-const likeCut = (s: string): string => {
+export const likeCut = (s: string, max = LIKE_MAX): string => {
   let out = s;
-  while (new TextEncoder().encode(out).length > LIKE_MAX) out = out.slice(0, -1);
+  while (new TextEncoder().encode(out).length > max) out = out.slice(0, -1);
   return out;
 };
 

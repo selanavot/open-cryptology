@@ -1,6 +1,6 @@
 // Paper reads: each time a person (who came by a link, see cameBy) or an AI assistant reading for
-// one (reqlog.ts clientOf: "person", "agent") opens an ePrint paper's full text — its PDF, a stored
-// version or its Markdown, not the abstract page or JSON — a read_events row goes in, at most one per
+// one (reqlog.ts clientOf: "person", "agent") opens the full text of an ePrint paper or an original
+// manuscript — its PDF, a stored version or its Markdown, not the abstract page or JSON — a read_events row goes in, at most one per
 // paper and address in 24 hours, so a busy reader counts once a day however many requests it sends.
 // reads.ts counts them hourly for paper pages, /popular and the homepage. Rows older than KEEP_DAYS
 // are pruned by the cron.
@@ -24,10 +24,11 @@ export function readerOf(ip: string): string {
   return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
 }
 
-/** "2024/7" → "2024/007" (ePrint numbers have at least three digits); manuscripts → "". */
-export function eprintIdOf(path: string): string {
-  const m = /^(\d{4})\/(\d+)$/.exec(paperOf(path));
-  return m ? `${m[1]}/${String(Number(m[2])).padStart(3, "0")}` : "";
+/** The paper or manuscript a path is about, by its id: "/2024/7.pdf" → "2024/007" (ePrint numbers
+ *  have at least three digits), "/2026-11-15/3.pdf" → "2026-11-15/3"; "" for any other page. */
+export function readIdOf(path: string): string {
+  const m = /^(\d{4}(-\d{2}-\d{2})?)\/(\d+)$/.exec(paperOf(path));
+  return m ? `${m[1]}/${m[2] ? Number(m[3]) : String(Number(m[3])).padStart(3, "0")}` : "";
 }
 
 /**
@@ -94,7 +95,7 @@ export function paperRead(line: Record<string, unknown>): { paper: string; day: 
     ifArrived = how === "ours";
   }
   const path = String(line.path ?? "");
-  const paper = FULL_TEXT.test(path) ? eprintIdOf(path) : "";
+  const paper = FULL_TEXT.test(path) ? readIdOf(path) : "";
   const ip = String(line.ip ?? "");
   if (!paper || !ip) return null;
   const read = { paper, day: today(), reader: readerOf(ip), client: client === "agent" ? String(line.agent || "agent") : "person" };

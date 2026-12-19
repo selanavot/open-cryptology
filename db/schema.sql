@@ -388,7 +388,7 @@ CREATE TABLE IF NOT EXISTS paper_authors (
   target      TEXT NOT NULL,                 -- '2025/542' (ePrint) or '2026-11-15/3' (manuscript)
   user_id     TEXT NOT NULL,
   position    INTEGER,                       -- index into the paper's author list; NULL until known
-  via         TEXT NOT NULL,                 -- 'orcid-work' | 'orcid-name' | 'manuscript-orcid' | 'maintainer'
+  via         TEXT NOT NULL,                 -- 'uploader' | 'orcid-work' | 'orcid-name' | 'manuscript-orcid' | 'maintainer'
   orcid       TEXT,                          -- the iD that matched (orcid-work, manuscript-orcid)
   put_code    TEXT,                          -- the ORCID work that matched (orcid-work)
   created_at  TEXT NOT NULL,
@@ -607,8 +607,8 @@ CREATE INDEX IF NOT EXISTS bot_grants_bot ON bot_grants(bot_id);
 CREATE TABLE IF NOT EXISTS scans (
   id            INTEGER PRIMARY KEY,
   bot_id        TEXT NOT NULL,               -- users.id ('bot-<handle>')
-  target        TEXT NOT NULL,               -- '2024/123' (ePrint paper)
-  version       TEXT NOT NULL,               -- the copy it read: versions.stamp
+  target        TEXT NOT NULL,               -- '2024/123' (ePrint paper) or '2026-11-15/3' (manuscript)
+  version       TEXT NOT NULL,               -- the copy it read: versions.stamp, or manuscript_versions.v
   state         TEXT NOT NULL,               -- requested | running | done | failed
   progress      TEXT,                        -- while running: one line from the bot
   report_url    TEXT,                        -- the bot's own page about this run
@@ -623,7 +623,13 @@ CREATE TABLE IF NOT EXISTS scans (
 CREATE INDEX IF NOT EXISTS scans_target ON scans(target);
 CREATE INDEX IF NOT EXISTS scans_requests ON scans(bot_id, state, requested_at);
 CREATE INDEX IF NOT EXISTS scans_requester ON scans(requested_by, requested_at);
--- Bots that take run requests: when each last asked for its requests. Run now shows while that is recent.
+-- What a finished run says about the paper (2026-12, for AI Reviewer): one line for the row ("Scan complete (Carbon):
+-- no high or critical issues; 7 medium or below in the full report"), its counts of findings by severity as JSON
+-- ({"critical": 0, "high": 1, ...}) and the model that made it. Set by the bot's done report; a new run clears them.
+ALTER TABLE scans ADD COLUMN summary TEXT;
+ALTER TABLE scans ADD COLUMN found TEXT;
+ALTER TABLE scans ADD COLUMN model TEXT;
+-- Bots that take run requests: when each last asked for its requests. Run now shows for a week after.
 CREATE TABLE IF NOT EXISTS scan_bots (
   bot_id        TEXT PRIMARY KEY,            -- users.id
   listening_at  TEXT NOT NULL
@@ -688,3 +694,28 @@ CREATE TRIGGER IF NOT EXISTS comments_fts_update AFTER UPDATE OF title, body ON 
 CREATE TRIGGER IF NOT EXISTS comments_fts_delete AFTER DELETE ON comments BEGIN DELETE FROM comments_fts WHERE rowid = old.id; END;
 -- The comments from before the triggers.
 INSERT INTO comments_fts (rowid, title, body) SELECT id, coalesce(title, ''), body FROM comments WHERE id NOT IN (SELECT rowid FROM comments_fts);
+
+-- notification emails (2026-12): worker/src/notifymail.ts, docs/NOTIFICATIONS.md. Run once on an
+-- existing database, before the code that needs it, with:
+--   sed -n '/^-- notification emails (2026-12)/,$p' db/schema.sql
+-- (the ALTERs fail with "duplicate column" if run twice).
+-- When a notification was taken for an email: sent in one, or left out of it (too old, or of a kind
+-- the person has turned off since). What was there before the emails never goes out.
+ALTER TABLE notifications ADD COLUMN emailed_at TEXT;
+UPDATE notifications SET emailed_at = at WHERE emailed_at IS NULL;
+-- A person's choices (Settings, Notifications). email_skip is about all notifications, not only emails.
+ALTER TABLE users ADD COLUMN email_off_at TEXT;    -- set while they want none
+ALTER TABLE users ADD COLUMN email_every INTEGER;  -- minutes after an email before the next; NULL = a day, 0 = none
+ALTER TABLE users ADD COLUMN email_skip TEXT;      -- kinds of notification they turned off, space-separated: you | papers | following | bots
+ALTER TABLE users ADD COLUMN email_to TEXT;        -- which of their log-in methods' emails; NULL = the first one's
+ALTER TABLE users ADD COLUMN email_sent_at TEXT;   -- when their last email went out
+ALTER TABLE users ADD COLUMN email_key TEXT;       -- in the links of their emails: turns the emails off, no log-in needed
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users(email_key) WHERE email_key IS NOT NULL;
+
+-- every notification is emailed (2026-12): the end of a scan too. Run on an existing database, before
+-- the code that needs it, with:
+--   sed -n '/^-- every notification is emailed (2026-12)/,$p' db/schema.sql
+-- (every statement can run twice). The scans that ended before this never go out.
+UPDATE notifications SET emailed_at = at WHERE kind = 'scan' AND emailed_at IS NULL;
+CREATE INDEX IF NOT EXISTS notifications_pending ON notifications(user_id, at) WHERE read_at IS NULL AND emailed_at IS NULL;
+DROP INDEX IF EXISTS notifications_to_email;

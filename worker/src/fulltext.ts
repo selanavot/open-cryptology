@@ -1,4 +1,4 @@
-// The text of each paper's default PDF (one row per PDF page, in the TEXT database: see
+// The text of each paper's default PDF and each original manuscript's latest version (one row per PDF page, in the TEXT database: see
 // db/text-schema.sql, written by pipeline/extract_text.py): full-text search
 // (/api/fulltext, and fulltext: terms in /api/search) and the text of a paper as Markdown
 // (/YYYY/NNN.md, optionally ?page=N). The text is machine-generated, for search; the PDF is the
@@ -31,12 +31,39 @@ const MAX_QUERY = 1000; // characters of a query we read
 export const pageRowid = (year: number, num: number, page: number): number =>
   (9999 - year) * 1e9 + (99999 - num) * 1e4 + page;
 
+// Original manuscripts share the index as papers of made-up years, ten days to a year from here on:
+// 2026-12-18/2 is year 3035, number 10002. So they sort before every paper, newest first, and the
+// extractor (pipeline/extract_text.py manuscript_key) needs nothing else.
+const MS_YEAR = 3000;
+const MS_DAY0 = Date.UTC(2026, 0, 1) / 86400e3;
+export const MANUSCRIPT_ID = /^(\d{4}-\d{2}-\d{2})\/(\d{1,4})$/;
+/** Every manuscript's rowids are at most this, every paper's above it. */
+export const MS_MAX_ROWID = pageRowid(MS_YEAR, 0, MAX_PAGE);
+
+const msKey = (day: string, n: number): [number, number] => {
+  const d = Date.parse(`${day}T00:00:00Z`) / 86400e3 - MS_DAY0;
+  return [MS_YEAR + Math.floor(d / 10), (d % 10) * 1e4 + n];
+};
+
+/** The year and number a paper's or a manuscript's rowids are made of; null if `id` is neither. */
+export function textKey(id: string): [number, number] | null {
+  const ms = MANUSCRIPT_ID.exec(id);
+  if (ms) {
+    const key = msKey(ms[1], Number(ms[2]));
+    return key[0] >= MS_YEAR ? key : null; // no such day, or before the first manuscript
+  }
+  const p = /^(\d{4})\/(\d{1,6})$/.exec(id);
+  return p && [Number(p[1]), Number(p[2])];
+}
+
 export function decodeRowid(r: number): { id: string; page: number } {
   const page = r % 1e4;
   const rest = (r - page) / 1e4;
   const num = 99999 - (rest % 1e5);
   const year = 9999 - (rest - (rest % 1e5)) / 1e5;
-  return { id: canonicalId(year, num), page };
+  if (year < MS_YEAR) return { id: canonicalId(year, num), page };
+  const day = new Date(((year - MS_YEAR) * 10 + Math.floor(num / 1e4) + MS_DAY0) * 86400e3).toISOString().slice(0, 10);
+  return { id: `${day}/${num % 1e4}`, page };
 }
 
 /** First and last rowid of a paper. */
@@ -61,7 +88,7 @@ export async function textDoc(env: Env, id: string): Promise<TextDoc | null> {
 }
 
 /** The "text" field of a paper's JSON. */
-export function textJson(origin: string, p: Paper, doc: TextDoc | null) {
+export function textJson(origin: string, p: Pick<Paper, "id" | "pdf_sha256">, doc: TextDoc | null) {
   if (!doc) return null;
   return {
     url: `${origin}/${p.id}.md`,
@@ -79,12 +106,13 @@ export interface TextQuery {
   fts: string; // FTS5 MATCH expression ("" = no text terms)
   lo: number; // rowid range
   hi: number;
+  gap?: [number, number]; // rowids inside it that are out: year: takes two ranges, its manuscripts and its papers
   error?: string;
 }
 
 /**
  * Parse a full-text query. Text terms are words, "phrases" and prefix* (3+ characters), all
- * required (AND), matched on one PDF page. `id:YYYY/NNN` searches one paper; `year:YYYY` or
+ * required (AND), matched on one PDF page. `id:YYYY/NNN` searches one paper (or manuscript); `year:YYYY` or
  * `year:YYYY..YYYY` limits years. With `bareIsText` false (fulltext: inside /api/search), only
  * `fulltext:` terms are text terms and anything else is an error.
  */
@@ -92,6 +120,7 @@ export function parseTextQuery(q: string, bareIsText: boolean): TextQuery {
   const parts: string[] = [];
   let lo = 0;
   let hi = pageRowid(0, 0, MAX_PAGE);
+  let years: [number, number] = [0, MS_YEAR - 1];
   const others: string[] = [];
   const re = /(?:(fulltext|id|year):)?(?:"([^"]*)"?|(\S+))/gi;
   let m: RegExpExecArray | null;
@@ -103,9 +132,10 @@ export function parseTextQuery(q: string, bareIsText: boolean): TextQuery {
       continue;
     }
     if (op === "id") {
-      const im = /^(\d{4})\/(\d{1,6})$/.exec(raw.trim());
-      if (!im) return { fts: "", lo, hi, error: `id: takes a paper id like 2017/1230, not "${raw}".` };
-      [lo, hi] = [Math.max(lo, paperRange(+im[1], +im[2])[0]), Math.min(hi, paperRange(+im[1], +im[2])[1])];
+      const key = textKey(raw.trim());
+      if (!key) return { fts: "", lo, hi, error: `id: takes a paper id like 2017/1230, not "${raw}".` };
+      const [first, last] = paperRange(...key);
+      [lo, hi] = [Math.max(lo, first), Math.min(hi, last)];
       continue;
     }
     if (op === "year") {
@@ -114,7 +144,7 @@ export function parseTextQuery(q: string, bareIsText: boolean): TextQuery {
       const a = +ym[1];
       const b = ym[2] ? +ym[2] : a;
       const [first, last] = a <= b ? [a, b] : [b, a];
-      [lo, hi] = [Math.max(lo, pageRowid(last, 99999, 0)), Math.min(hi, pageRowid(first, 0, MAX_PAGE))];
+      years = [Math.max(years[0], first), Math.min(years[1], last)];
       continue;
     }
     const isText = op === "fulltext" || (!op && bareIsText);
@@ -136,7 +166,14 @@ export function parseTextQuery(q: string, bareIsText: boolean): TextQuery {
       error: `A fulltext: search can be combined only with id: and year:, not with ${others.slice(0, 3).join(" ")}.`,
     };
   }
-  return { fts: parts.join(" "), lo, hi };
+  if (years[0] === 0 && years[1] === MS_YEAR - 1) return { fts: parts.join(" "), lo, hi };
+  const papers: [number, number] = [Math.max(lo, pageRowid(years[1], 99999, 0)), Math.min(hi, pageRowid(years[0], 0, MAX_PAGE))];
+  const [from, to] = [Math.max(years[0], 2026), years[1]];
+  if (from > to) return { fts: parts.join(" "), lo: papers[0], hi: papers[1] };
+  const ms: [number, number] = [Math.max(lo, pageRowid(...msKey(`${to}-12-31`, 9999), 0)), Math.min(hi, pageRowid(...msKey(`${from}-01-01`, 0), MAX_PAGE))];
+  if (ms[0] > ms[1]) return { fts: parts.join(" "), lo: papers[0], hi: papers[1] };
+  if (papers[0] > papers[1]) return { fts: parts.join(" "), lo: ms[0], hi: ms[1] };
+  return { fts: parts.join(" "), lo: ms[0], hi: papers[1], gap: [ms[1] + 1, papers[0] - 1] };
 }
 
 /** Does a /api/search query ask for full text? */
@@ -158,14 +195,16 @@ export async function searchText(
   limit = PER_PAGE,
 ): Promise<{ total: number; capped: boolean; hits: TextHit[]; more: boolean }> {
   const lo = Math.max(tq.lo, after + 1);
+  // Whole numbers of ours, written in: a bound number is a REAL (see pageRowid).
+  const gap = tq.gap ? `AND rowid NOT BETWEEN ${tq.gap[0]} AND ${tq.gap[1]}` : "";
   const [count, rows] = await text.batch([
     text
-      .prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER) LIMIT ${COUNT_CAP + 1})`)
+      .prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM pages_fts WHERE pages_fts MATCH ?1 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER) ${gap} LIMIT ${COUNT_CAP + 1})`)
       .bind(tq.fts, tq.lo, tq.hi),
     text
       .prepare(
         `SELECT rowid AS r, snippet(pages_fts, 0, ?4, ?5, '…', 32) AS snip FROM pages_fts
-          WHERE pages_fts MATCH ?1 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER) ORDER BY rowid LIMIT ?6`,
+          WHERE pages_fts MATCH ?1 AND rowid BETWEEN CAST(?2 AS INTEGER) AND CAST(?3 AS INTEGER) ${gap} ORDER BY rowid LIMIT ?6`,
       )
       .bind(tq.fts, lo, tq.hi, HL_OPEN, HL_CLOSE, limit + 1),
   ]);
@@ -207,7 +246,13 @@ export async function apiFulltext(env: Env, url: URL, q: string, bareIsText: boo
   if (ids.length) {
     const [r, cms] = await Promise.all([
       env.DB.prepare(
-        `SELECT id, title, authors, license_code, withdrawn FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")})`,
+        `SELECT id, title, authors, license_code, withdrawn FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")})${
+          ids.some((id) => MANUSCRIPT_ID.test(id))
+            ? ` UNION ALL SELECT m.id, v.title, v.authors, 'CC BY', m.withdrawn_at IS NOT NULL FROM manuscripts m JOIN manuscript_versions v ON v.manuscript_id = m.id
+                 WHERE m.id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND m.removed_at IS NULL
+                   AND v.v = (SELECT max(v) FROM manuscript_versions WHERE manuscript_id = m.id)`
+            : ""
+        }`,
       )
         .bind(...ids)
         .all<HitMeta>(),
@@ -232,7 +277,8 @@ export async function apiFulltext(env: Env, url: URL, q: string, bareIsText: boo
       total_is_lower_bound: res.capped,
       per_page: PER_PAGE,
       next,
-      results: res.hits.map((h) => {
+      // A manuscript removed a moment ago may still have its text: never shown.
+      results: res.hits.filter((h) => !MANUSCRIPT_ID.test(h.id) || meta.has(h.id)).map((h) => {
         const m = meta.get(h.id);
         return {
           id: h.id,
@@ -244,7 +290,7 @@ export async function apiFulltext(env: Env, url: URL, q: string, bareIsText: boo
           withdrawn: !!m?.withdrawn,
           comments: countJson(origin, h.id, comments?.(h.id)),
           url: `${origin}/${h.id}`,
-          api_url: `${origin}/api/papers/${h.id}`,
+          api_url: `${origin}/api/${MANUSCRIPT_ID.test(h.id) ? "manuscripts" : "papers"}/${h.id}`,
           pdf_url: `${origin}/${h.id}.pdf#page=${h.page}`,
           text_url: `${origin}/${h.id}.md?page=${h.page}`,
         };
@@ -269,8 +315,28 @@ function plain(status: number, body: string, cache = "public, max-age=300"): Res
   });
 }
 
+/** What the text's pages say about the paper or manuscript it is of. */
+export interface TextOf {
+  id: string;
+  title: string;
+  authors: string[];
+  sha: string | null; // its PDF now
+  license: { code: string | null; url: string | null; label: string; attribution: string };
+  withdrawn: string | boolean; // when, if known
+}
+
+const paperText = (env: Env, p: Paper): TextOf => ({
+  id: p.id,
+  title: p.title,
+  authors: parseAuthors(p.authors),
+  sha: p.pdf_sha256,
+  license: licenseInfo(p, env.ORIGIN_BASE),
+  withdrawn: p.withdrawn ? p.withdrawn_on ?? true : false,
+});
+
 /** The text of PDF pages first..last of a paper, one entry per page (empty pages kept). */
-async function textPages(env: Env, year: number, num: number, first: number, last: number): Promise<[number, string][]> {
+async function textPages(env: Env, id: string, first: number, last: number): Promise<[number, string][]> {
+  const [year, num] = textKey(id)!;
   const r = await env.TEXT!.prepare("SELECT rowid AS r, body FROM pages_fts WHERE rowid BETWEEN CAST(?1 AS INTEGER) AND CAST(?2 AS INTEGER)")
     .bind(pageRowid(year, num, first), pageRowid(year, num, last))
     .all<{ r: number; body: string }>();
@@ -288,7 +354,6 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
   const origin = url.origin;
   const p = await getPaper(env, id);
   if (!p) return plain(404, (await unlisted(env, origin, year, num, id)).message, "public, max-age=60");
-  const lic = licenseInfo(p, env.ORIGIN_BASE);
   const doc = await textDoc(env, id);
   if (!doc) {
     return plain(
@@ -297,6 +362,18 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
       "public, max-age=600",
     );
   }
+  return markdown(env, url, paperText(env, p), doc);
+}
+
+/** /<id>.md of a manuscript (manuscripts.ts). */
+export async function manuscriptMarkdown(env: Env, url: URL, t: TextOf): Promise<Response> {
+  const doc = await textDoc(env, t.id);
+  return doc ? markdown(env, url, t, doc) : plain(404, `We have no text for this manuscript yet. The PDF: ${url.origin}/${t.id}.pdf`, "public, max-age=60");
+}
+
+async function markdown(env: Env, url: URL, t: TextOf, doc: TextDoc): Promise<Response> {
+  const { id, license: lic } = t;
+  const origin = url.origin;
   const pageParam = url.searchParams.get("page");
   let first = 1;
   let last = doc.pages;
@@ -305,14 +382,14 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
     if (!(n >= 1 && n <= doc.pages)) return plain(400, `page must be 1 to ${doc.pages}.`, "public, max-age=600");
     first = last = n;
   }
-  const [pages, comments] = await Promise.all([textPages(env, year, num, first, last), commentInfo(env, id)]);
+  const [pages, comments] = await Promise.all([textPages(env, id, first, last), commentInfo(env, id)]);
 
-  const current = doc.pdf_sha256 === p.pdf_sha256;
+  const current = doc.pdf_sha256 === t.sha;
   const front = [
     "---",
     `id: ${JSON.stringify(id)}`,
-    `title: ${JSON.stringify(p.title)}`,
-    `authors: ${JSON.stringify(parseAuthors(p.authors))}`,
+    `title: ${JSON.stringify(t.title)}`,
+    `authors: ${JSON.stringify(t.authors)}`,
     `license: ${JSON.stringify(lic.label)}`,
     ...(lic.url ? [`license_url: ${JSON.stringify(lic.url)}`] : []),
     `attribution: ${JSON.stringify(lic.attribution)}`,
@@ -322,16 +399,16 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
     `pages: ${doc.pages}`,
     ...(pageParam !== null ? [`page: ${first}`] : []),
     `note: ${JSON.stringify(`${TEXT_NOTE} (${origin}/${id}.pdf#page=N). Extracted with ${doc.extractor.split("/")[0]}.`)}`,
-    ...(p.withdrawn ? [`withdrawn: ${JSON.stringify(p.withdrawn_on ?? true)}`] : []),
+    ...(t.withdrawn ? [`withdrawn: ${JSON.stringify(t.withdrawn)}`] : []),
     ...commentsFrontMatter(origin, id, comments),
     "---",
     "",
-    `# ${p.title}`,
+    `# ${t.title}`,
     "",
     ...commentsNote(origin, id, comments),
     "",
   ];
-  const body = front.join("\n") + pages.map(([n, t]) => `## Page ${n}\n\n${t.replace(/\s+$/, "")}\n`).join("\n");
+  const body = front.join("\n") + pages.map(([n, s]) => `## Page ${n}\n\n${s.replace(/\s+$/, "")}\n`).join("\n");
   const headers = new Headers({
     "content-type": "text/markdown; charset=utf-8",
     "cache-control": "public, max-age=3600",
@@ -344,7 +421,7 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
   if (lic.url) headers.set("link", `<${lic.url}>; rel="license"`);
   if (lic.code) headers.set("x-license", lic.code);
   if (!current) headers.set("x-text-from-older-pdf", "1");
-  if (p.withdrawn) headers.set("x-withdrawn", "1");
+  if (t.withdrawn) headers.set("x-withdrawn", "1");
   setCommentHeaders(headers, origin, id, comments);
   return new Response(body, { status: 200, headers });
 }
@@ -365,7 +442,6 @@ export async function serveTextPage(env: Env, url: URL, year: number, num: numbe
         ? html`<p>This paper isn’t in the mirror. New ePrint papers show up here within a few hours.</p>${agentUploadLine(url.origin, id)}`
         : html`<p>This paper isn’t in the mirror.</p>`,
     );
-  const lic = licenseInfo(p, env.ORIGIN_BASE);
   const doc = await textDoc(env, id);
   if (!doc) {
     return messagePage(
@@ -378,39 +454,51 @@ export async function serveTextPage(env: Env, url: URL, year: number, num: numbe
       { cache: "public, max-age=600" },
     );
   }
-  const [pages, comments] = await Promise.all([textPages(env, year, num, 1, doc.pages), commentInfo(env, id)]);
+  return textPage(env, url, paperText(env, p), doc);
+}
+
+/** /<id>/text of a manuscript (manuscripts.ts). */
+export async function manuscriptTextPage(env: Env, url: URL, t: TextOf): Promise<Response> {
+  const doc = await textDoc(env, t.id);
+  if (doc) return textPage(env, url, t, doc);
+  return messagePage(env, 404, "No text yet", html`<p>We have no text for this manuscript yet. Read <a href="/${t.id}.pdf">the PDF</a>.</p>`, { cache: "public, max-age=60" });
+}
+
+async function textPage(env: Env, url: URL, t: TextOf, doc: TextDoc): Promise<Response> {
+  const { id, authors, license: lic } = t;
+  const ms = MANUSCRIPT_ID.test(id);
+  const [pages, comments] = await Promise.all([textPages(env, id, 1, doc.pages), commentInfo(env, id)]);
   const origin = siteOrigin(env, url);
-  const title = p.title || `Paper ${id}`;
-  const authors = parseAuthors(p.authors);
-  const body = html`<h4>Text of paper <a href="/${id}">${id}</a></h4>
+  const title = t.title || `Paper ${id}`;
+  const body = html`<h4>Text of ${ms ? "original manuscript" : "paper"} <a href="/${id}">${id}</a></h4>
 <h1 class="page-title tex">${title}</h1>
 ${authors.length > 0 && html`<p class="ft-by">${authors.join(", ")}</p>`}
-<p class="ft-links"><a href="/${id}.pdf">PDF</a> · <a href="/${id}">Paper page</a> · <a href="/${id}.md" rel="nofollow">Markdown</a> · <a href="${env.ORIGIN_BASE}/${id}" rel="noopener">ePrint ↗</a> · ${lic.url ? html`<a href="${lic.url}" rel="license noopener">${lic.label}</a>` : lic.label}</p>
+<p class="ft-links"><a href="/${id}.pdf">PDF</a> · <a href="/${id}">${ms ? "Manuscript" : "Paper"} page</a> · <a href="/${id}.md" rel="nofollow">Markdown</a> · ${!ms && html`<a href="${env.ORIGIN_BASE}/${id}" rel="noopener">ePrint ↗</a> · `}${lic.url ? html`<a href="${lic.url}" rel="license noopener">${lic.label}</a>` : lic.label}</p>
 ${commentsLine(id, comments)}
 <div class="alert alert-warning ft-note" role="note"><strong>For search only.</strong> This text was made from the PDF by a machine, so
-formulas, tables and figures may be garbled. <a href="/${id}.pdf">The PDF</a> is the source of truth: quote and cite it.${doc.pdf_sha256 === p.pdf_sha256 ? "" : " It comes from an older PDF than the current one."}</div>
+formulas, tables and figures may be garbled. <a href="/${id}.pdf">The PDF</a> is the source of truth: quote and cite it.${doc.pdf_sha256 === t.sha ? "" : " It comes from an older PDF than the current one."}</div>
 ${pages.map(
-  ([n, t]) => html`<section class="ft-page">
+  ([n, s]) => html`<section class="ft-page">
 <h2 id="page-${n}"><a href="/${id}.pdf#page=${n}">Page ${n}</a></h2>
-<pre class="ft-text">${t.replace(/\s+$/, "")}</pre>
+<pre class="ft-text">${s.replace(/\s+$/, "")}</pre>
 </section>`,
 )}`;
   return page(env, {
     title: `${id}: ${title} (full text)`,
-    description: `The text of “${title}” (Cryptology ePrint Archive ${id}), machine-generated from the PDF for search. The PDF is the source of truth.`,
+    description: `The text of “${title}” (${ms ? "Open Cryptology" : "Cryptology ePrint Archive"} ${id}), machine-generated from the PDF for search. The PDF is the source of truth.`,
     body,
     width: "narrow",
-    katex: hasTex(p.title, ...(comments?.posts ?? []).map((c) => c.title)),
+    katex: hasTex(t.title, ...(comments?.posts ?? []).map((c) => c.title)),
     canonical: `${origin}/${id}/text`,
     ogType: "article",
-    noindex: !!p.withdrawn,
+    noindex: !!t.withdrawn,
     head: html`<link rel="alternate" type="text/markdown" href="/${id}.md">`,
     cache: "public, max-age=3600",
     headers: lic.url ? { link: `<${lic.url}>; rel="license"` } : undefined,
   });
 }
 
-/** Ids of the papers that have a text page worth indexing, with when the text was extracted. */
+/** Ids of the papers and manuscripts that have a text page worth indexing, with when the text was extracted. */
 export async function textPageIds(env: Env): Promise<{ id: string; mod: string | null }[]> {
   if (!env.TEXT) return [];
   let docs: { paper_id: string; extracted_at: string | null }[];
@@ -419,7 +507,7 @@ export async function textPageIds(env: Env): Promise<{ id: string; mod: string |
   } catch {
     return []; // the text database is optional
   }
-  const skip = await env.DB.prepare("SELECT id FROM papers WHERE withdrawn <> 0").all<{ id: string }>();
+  const skip = await env.DB.prepare("SELECT id FROM papers WHERE withdrawn <> 0 UNION ALL SELECT id FROM manuscripts WHERE withdrawn_at IS NOT NULL OR removed_at IS NOT NULL").all<{ id: string }>();
   const out = new Set((skip.results ?? []).map((r) => r.id));
   return docs
     .filter((d) => !out.has(d.paper_id))

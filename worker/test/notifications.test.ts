@@ -45,7 +45,7 @@ async function setup() {
 
 test("a paper's followers hear of new posts and replies; nobody else, nor the writer", async () => {
   const { t, ada, bob, eve } = await setup();
-  assert.deepEqual(await follow(t, bob), { was: null, unread: 0, following: true, posts: {}, scans: [] });
+  assert.deepEqual(await follow(t, bob), { was: null, unread: 0, noEmail: true, following: true, posts: {}, scans: [], news: [] });
   await follow(t, eve);
   const post = await posts(t, eve, "Lemma 3");
   await replies(t, eve, post);
@@ -308,6 +308,43 @@ test("a removed manuscript leaves its authors' Following", async () => {
   t.d1.run("UPDATE manuscripts SET removed_at = 'x' WHERE id = ?1", ms);
   assert.equal((await state(t, ada, ms)).following, false);
   assert.doesNotMatch(await t.text("/notifications?show=following", ada), /2026-12-01/);
+});
+
+test("what the paper's page shows is read as it is seen: these comments, or the news of the paper itself", async () => {
+  const { t, ada, bob, eve } = await setup();
+  await follow(t, ada);
+  const one = await posts(t, bob, "one");
+  const two = await posts(t, bob, "two");
+  const issue = idFrom(await t.form(`/${ID}/comments`, { title: "Bug", body: "x", kind: "issue", severity: "low" }, eve));
+  await t.settle();
+  await send(t, "/notifications/read", { target: ID, seen: String(issue) }, ada);
+  await t.form(`/comments/${issue}/status`, { state: "closed" }, eve);
+  await t.settle();
+  const [{ id: line }] = t.d1.rows<{ id: number }>("SELECT id FROM comments WHERE event IS NOT NULL");
+  t.d1.run("INSERT INTO notifications (user_id, key, grp, kind, target, at) VALUES (?1, 'v', 'v', 'version', ?2, 'x')", ada.id, ID);
+  t.d1.run("INSERT INTO notifications (user_id, key, grp, kind, target, comment, at) VALUES (?1, 'o', 'o', 'post', ?2, ?3, 'x')", ada.id, OTHER, one);
+  const news = async () => ((await state(t, ada)) as unknown as { news: [number, number][] }).news.sort((x, y) => x[0] - y[0]);
+  // A change to an Issue shows on the Issue; the rest on their own comment; 0 is the paper itself.
+  assert.deepEqual(await news(), [[0, 0], [one, one], [two, two], [line, issue]]);
+  assert.equal((await send(t, "/notifications/read", { target: ID, seen: `${one},${line}` }, ada)).unread, 3);
+  assert.deepEqual(await news(), [[0, 0], [two, two]]);
+  await send(t, "/notifications/read", { target: ID, seen: "0" }, ada);
+  assert.deepEqual(await news(), [[two, two]]);
+  assert.equal((await send(t, "/notifications/read", { target: ID, seen: `${two}` }, bob)).unread, 0, "someone else's stay");
+  assert.equal((await state(t, ada, OTHER)).unread, 2, "and so does another paper's");
+});
+
+test("the bell's panel has each entry's buttons: mark as read, unfollow what it came from", async () => {
+  const { t, ada, bob } = await setup();
+  await follow(t, ada);
+  const post = await posts(t, bob, "Q");
+  const mine = await replies(t, ada, post);
+  await replies(t, bob, mine);
+  await posts(t, bob, "Other");
+  const panel = await t.text("/notifications/panel", ada);
+  assert.equal(panel.match(/data-tip="Mark as read"/g)!.length, 2);
+  assert.match(panel, new RegExp(`name="post" value="${post}"[^>]*>[^]*?data-tip="Unfollow this conversation"`));
+  assert.match(panel, /data-tip="Unfollow this paper"/);
 });
 
 test("the tabs, and what a person follows", async () => {

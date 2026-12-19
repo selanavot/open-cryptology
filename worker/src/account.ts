@@ -1,6 +1,7 @@
-// /account: the log-in page when logged out; when logged in, an account settings page (name,
-// log-in methods, sessions, danger zone), and /account/merge. Never cached. Data access lives in
-// auth.ts. Internal user ids never appear on these pages.
+// /account: the log-in page when logged out; when logged in, the settings, one page per section
+// (SECTIONS below) beside their menu: /account is the profile, /account/notifications the emails,
+// and so on. Also /account/merge. Never cached. Data access lives in auth.ts. Internal user ids
+// never appear on these pages.
 import type { Env } from "./db";
 import { html, raw, type Html } from "./html";
 import { messagePage, page } from "./layout";
@@ -46,10 +47,23 @@ import {
   setCustomName,
 } from "./auth";
 import { AVATAR_MAX } from "./bots";
-import { loginButtons, PROVIDER_ICON, PROVIDERS, providerHref } from "./login";
-import { CLAIM_LOGIN, CLAIM_NOTE, FIND, papersOf, pendingRequestsOf } from "./authors";
+import { loginButtons, PROVIDER_ICON, PROVIDERS, providerButton } from "./login";
+import { TYPES } from "./notify";
+import { EVERY, notifyChoice, saveNotifyChoice } from "./notifymail";
+import { CLAIM_LOGIN, CLAIM_NOTE, PAPERS, PAPERS_NOTICES, papersPost, papersSection } from "./authors";
+import { pageTitle, pills } from "./ui";
 
-export const isAccountPath = (path: string): boolean => path === "/account" || path === "/account/merge";
+/** The settings' pages, in the menu's order. A bot's account has only its log-in methods. */
+type Section = "profile" | "notifications" | "login" | "papers" | "maintainer";
+const SECTIONS: { key: Section; path: string; label: string; show: (u: User) => boolean }[] = [
+  { key: "profile", path: "/account", label: "Profile", show: (u) => u.botBio === null },
+  { key: "login", path: "/account/login", label: "Account", show: () => true },
+  { key: "notifications", path: "/account/notifications", label: "Notifications", show: (u) => u.botBio === null },
+  { key: "papers", path: "/account/papers", label: "Your papers", show: (u) => u.botBio === null },
+  { key: "maintainer", path: "/account/maintainer", label: "Maintainer", show: (u) => u.role === "maintainer" },
+];
+
+export const isAccountPath = (path: string): boolean => path === "/account/merge" || SECTIONS.some((s) => s.path === path);
 
 const NO_STORE = { cache: "no-store", noindex: true } as const;
 
@@ -85,7 +99,7 @@ export function identityChip(i: Identity): Html {
   return html`<a class="id-chip" href="${i.url}" rel="noopener">${PROVIDER_ICON[i.provider]}${label}${i.handle}</a>`;
 }
 
-/** A log-in method on its owner's /account page: as elsewhere, plus the email it gave us. */
+/** A log-in method on its owner's settings page: as elsewhere, plus the email it gave us. */
 const identityLine = (i: Identity, email?: string): Html =>
   !email ? identityDetail(i) : i.provider === "google" ? html`<span>${email}</span>` : html`${identityDetail(i)} · <span>${email}</span>`;
 
@@ -138,6 +152,7 @@ const SAVED: Record<string, string> = {
   "name-reset": "Name reset.",
   "photo-removed": "Photo removed.",
   linked: "Connected.",
+  notifications: "Saved.",
 };
 
 const SUSPENDED = "Your account is suspended.";
@@ -164,85 +179,95 @@ function photoOptions(u: User): { value: PhotoChoice; label: string; src: string
 /** Which photo option shows now. */
 const shownPhoto = (u: User): PhotoChoice => photoOptions(u).find((o) => o.src === u.avatar)?.value ?? "none";
 
-function profileCard(u: User, d: { name: string; status: string; website: string }): Html {
+/** One setting in a form: its label above, then the control. */
+const field = (label: string, control: Html, under: Html | "" = ""): Html =>
+  html`<div class="set-field"><label><span class="set-label">${label}</span>${control}</label>${under}</div>`;
+
+const saveButton = html`<button class="btn hm-primary set-save" type="submit">Save</button>`;
+
+function profileSection(u: User, d: { name: string; status: string; website: string }): Html {
   const shown = shownPhoto(u);
-  return html`<section class="acct-section">
-  <h2 class="acct-h">Profile</h2>
-  <form method="post" action="/account" enctype="multipart/form-data" class="acct-card profile-form">
-    <input type="hidden" name="action" value="profile">
-    <div class="acct-row acct-row-top">
-      <span class="acct-field">Photo</span>
-      <div class="photo-pick" role="radiogroup" aria-label="Photo">
-        ${photoOptions(u).map(
-          (o) => html`<label class="photo-opt" data-photo="${o.value}">
-          <input class="visually-hidden" type="radio" name="photo" value="${o.value}"${o.value === shown ? raw(" checked") : ""}>
-          ${o.src ? html`<img class="avatar" src="${o.src}" alt="" referrerpolicy="no-referrer">` : avatar({ displayName: u.displayName, avatar: "" })}
-          <span class="photo-opt-label">${o.label}</span>
-        </label>`,
-        )}
-        <label class="photo-opt photo-new">
-          <input class="visually-hidden" type="file" name="photo_file" accept="image/*">
-          <span class="avatar photo-plus" aria-hidden="true">+</span>
-          <span class="photo-opt-label">Upload</span>
-        </label>
-      </div>
-      ${u.uploaded && html`<button class="settings-link photo-remove" type="submit" form="photo-remove">Remove uploaded photo</button>`}
+  return html`<form method="post" action="/account" enctype="multipart/form-data" class="set-form">
+  <input type="hidden" name="action" value="profile">
+  <div class="set-field">
+    <span class="set-label">Photo</span>
+    <div class="photo-pick" role="radiogroup" aria-label="Photo">
+      ${photoOptions(u).map(
+        (o) => html`<label class="photo-opt" data-photo="${o.value}">
+        <input class="visually-hidden" type="radio" name="photo" value="${o.value}"${o.value === shown ? raw(" checked") : ""}>
+        ${o.src ? html`<img class="avatar" src="${o.src}" alt="" referrerpolicy="no-referrer">` : avatar({ displayName: u.displayName, avatar: "" })}
+        <span class="photo-opt-label">${o.label}</span>
+      </label>`,
+      )}
+      <label class="photo-opt photo-new">
+        <input class="visually-hidden" type="file" name="photo_file" accept="image/*">
+        <span class="avatar photo-plus" aria-hidden="true">+</span>
+        <span class="photo-opt-label">Upload</span>
+      </label>
     </div>
-    <label class="acct-row">
-      <span class="acct-field">Name</span>
-      <span class="acct-input">
-        <input class="form-control form-control-sm" name="name" value="${d.name}" maxlength="${NAME_MAX * 2}" required autocomplete="name">
-        ${u.customName && html`<button class="settings-link" type="submit" form="name-reset">Use ${nameFromIds(u)}</button>`}
-      </span>
-    </label>
-    <label class="acct-row">
-      <span class="acct-field">Status</span>
-      <span class="acct-input"><input class="form-control form-control-sm" name="status" value="${d.status}" maxlength="${STATUS_MAX * 2}" autocomplete="off"></span>
-    </label>
-    <label class="acct-row">
-      <span class="acct-field">Website</span>
-      <span class="acct-input"><input class="form-control form-control-sm" name="website" value="${d.website}" maxlength="${WEBSITE_MAX}" inputmode="url" autocomplete="url" spellcheck="false"></span>
-    </label>
-    <div class="acct-row acct-row-end">
-      <a class="settings-link" href="/u/${u.id}">View profile</a>
-      <button class="btn btn-sm btn-outline-dark" type="submit">Save</button>
-    </div>
-  </form>
-  <form id="name-reset" method="post" action="/account" hidden><input type="hidden" name="action" value="name-reset"></form>
-  <form id="photo-remove" method="post" action="/account" hidden><input type="hidden" name="action" value="photo-remove"></form>
-</section>`;
+    ${u.uploaded && html`<button class="settings-link" type="submit" form="photo-remove">Remove uploaded photo</button>`}
+  </div>
+  ${field(
+    "Name",
+    html`<input class="form-control" name="name" value="${d.name}" maxlength="${NAME_MAX * 2}" required autocomplete="name">`,
+    u.customName ? html`<button class="settings-link" type="submit" form="name-reset">Use ${nameFromIds(u)}</button>` : "",
+  )}
+  ${field("Status", html`<input class="form-control" name="status" value="${d.status}" maxlength="${STATUS_MAX * 2}" autocomplete="off">`)}
+  ${field("Website", html`<input class="form-control" name="website" value="${d.website}" maxlength="${WEBSITE_MAX}" inputmode="url" autocomplete="url" spellcheck="false">`)}
+  ${saveButton}
+</form>
+<form id="name-reset" method="post" action="/account" hidden><input type="hidden" name="action" value="name-reset"></form>
+<form id="photo-remove" method="post" action="/account" hidden><input type="hidden" name="action" value="photo-remove"></form>`;
 }
 
-async function accountPage(env: Env, a: Actor, notice: Notice, status = 200): Promise<Response> {
-  const u = a.user;
+/** Emails about notifications: where they go (a choice only for an account whose log-in methods
+ *  have different addresses), how often, and about what. Without an address on a
+ *  log-in method: how to add one. Google always gives one, also when it is connected already (from
+ *  before addresses were kept); GitHub gives its primary one. */
+async function notificationsSection(env: Env, u: User): Promise<Html> {
+  const here = "/account/notifications";
+  const c = await notifyChoice(env, u.id);
+  const row = (text: string, control: Html, under: Html | null = null): Html =>
+    html`<label class="acct-row"><span class="acct-main"><span class="acct-label">${text}</span>${under && html`<span class="acct-sub">${under}</span>`}</span>${control}</label>`;
+  const toggle = (name: string, value: string, on: boolean): Html => html`<input class="switch" type="checkbox" role="switch" name="${name}" value="${value}"${on ? raw(" checked") : ""}>`;
+  const select = (name: string, options: [string, string][], now: string): Html =>
+    html`<select class="form-select" name="${name}">${options.map(([v, label]) => html`<option value="${v}"${v === now ? raw(" selected") : ""}>${label}</option>`)}</select>`;
+  const group = (title: string, body: Html): Html => html`<section class="set-group"><h3 class="acct-h">${title}</h3><div class="acct-card">${body}</div></section>`;
+  const to = c.to ?? c.addresses[0];
+  const several = c.addresses.length > 1;
+  // Saved as it is changed (setupAutosave in app.js); the button is for when JavaScript is off.
+  const form = html`<form method="post" action="${here}" class="set-notify" data-autosave="notifications">
+  <input type="hidden" name="action" value="notifications">${to && html`<input type="hidden" name="on" value="0">`}${to && !several ? html`<input type="hidden" name="to" value="${to}">` : ""}
+  ${group("What to notify me about", html`${TYPES.map(([k, label]) => row(label, toggle("type", k, !c.skip.has(k))))}`)}
+  ${to &&
+  group(
+    "Emails",
+    html`${row("Email me my notifications", toggle("on", "1", c.to !== null), several ? null : html`${to}`)}
+      ${several ? row("Send emails to", select("to", c.addresses.map((x) => [x, x]), to)) : ""}
+      ${row("How often to send emails", select("every", EVERY.map(([m, label]) => [String(m), label]), String(c.every)))}`,
+  )}
+  <noscript>${saveButton}</noscript>
+</form>`;
+  if (to) return form;
+  const google = providerButton(env, "google", here, true, "btn btn-sm hm-primary email-connect", html`${PROVIDER_ICON.google}Connect Google`);
+  const github = u.identities.some((i) => i.provider === "github") ? null : providerButton(env, "github", here, true, "settings-link", "connect GitHub");
+  return html`${form}${group(
+    "Emails",
+    html`<div class="acct-row">
+  <span class="acct-main"><span class="acct-label">Connect Google to get email notifications</span>${github && html`<span class="acct-sub email-or">or ${github}</span>`}</span>
+  ${google}
+</div>`,
+  )}`;
+}
+
+/** Log-in methods, and deleting the account. */
+async function loginSection(env: Env, u: User): Promise<Html> {
+  const here = "/account/login";
   const emails = await accountEmails(env, u.id);
-  const papers = await papersOf(env, u.id);
-  const requests = await pendingRequestsOf(env, u.id);
   const missing = PROVIDERS.filter((p) => !u.identities.some((i) => i.provider === p));
   const order = (i: Identity) => PROVIDERS.indexOf(i.provider);
-  return settingsPage(
-    env,
-    "Account settings",
-    html`${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
-${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
-${u.suspended && !notice.err && html`<p class="settings-notice settings-notice-err" role="status">${SUSPENDED}</p>`}
-<header class="settings-head acct-head">
-  ${avatar(u, "avatar-lg")}
-  <div class="settings-who">
-    <div class="settings-name-row">
-      <h1 class="settings-name">${u.displayName}</h1>
-      ${u.role === "maintainer" && html`<span class="settings-badge">maintainer</span>`}
-    </div>
-    ${u.status && html`<p class="acct-status">${u.status}</p>`}
-  </div>
-  <form method="post" action="/auth/logout" class="settings-logout"><input type="hidden" name="next" value="/">
-    <button class="btn btn-sm btn-outline-dark" type="submit">Log out</button></form>
-</header>
-
-${u.botBio === null && profileCard(u, notice.draft ?? { name: u.displayName, status: u.status ?? "", website: u.website ?? "" })}
-
-<section class="acct-section">
-  <h2 class="acct-h">Log-in methods</h2>
+  return html`<section class="set-group">
+  <h3 class="acct-h">Log-in methods</h3>
   <ul class="acct-card">
     ${[...u.identities].sort((x, y) => order(x) - order(y)).map(
       (i) => html`<li class="acct-row">
@@ -252,58 +277,75 @@ ${u.botBio === null && profileCard(u, notice.draft ?? { name: u.displayName, sta
     </li>`,
     )}
     ${missing.map((p) => {
-      const h = providerHref(env, p, "/account", true);
+      const b = providerButton(env, p, here, true, "btn btn-sm btn-outline-dark", "Connect");
       return html`<li class="acct-row">
       <span class="acct-tile">${PROVIDER_ICON[p]}</span>
       <span class="acct-main"><span class="acct-label">${PROVIDER_LABEL[p]}</span><span class="acct-sub">Not connected</span></span>
-      ${h ? html`<a class="btn btn-sm btn-outline-dark" href="${h}">Connect</a>` : html`<span class="acct-sub">Not available yet</span>`}
+      ${b ?? html`<span class="acct-sub">Not available yet</span>`}
     </li>`;
     })}
   </ul>
 </section>
+<section class="set-group">
+  <h3 class="acct-h">Delete account</h3>
+  <p class="settings-hint">Your posts stay, credited to “deleted user”. Can’t be undone.</p>
+  <details class="danger-confirm">
+    <summary class="btn btn-sm btn-danger-outline">Delete account…</summary>
+    <form method="post" action="${here}" class="danger-form">
+      <input type="hidden" name="action" value="delete">
+      <label class="set-check"><input type="checkbox" name="confirm" value="yes" required> Yes, delete my account</label>
+      <button class="btn btn-sm btn-danger-outline" type="submit">Delete forever</button>
+    </form>
+  </details>
+</section>`;
+}
 
-${u.botBio === null &&
-html`<section class="acct-section">
-  <h2 class="acct-h">Your papers</h2>
-  <div class="acct-card">
-    ${papers.map((p) =>
-      p.position === null
-        ? html`<div class="acct-row find-row"><span class="acct-main"><a class="acct-label tex" href="/${p.target}">${p.title}</a><span class="acct-sub">${p.target}</span></span><a class="btn btn-sm btn-outline-dark" href="/${p.target}/authors/claim">Which author?</a></div>`
-        : html`<a class="acct-row acct-link" href="/${p.target}"><span class="acct-main"><span class="acct-label tex">${p.title}</span><span class="acct-sub">${p.target}</span></span>${chevron}</a>`,
-    )}
-    ${requests.map((r) => html`<a class="acct-row acct-link" href="/${r.target}"><span class="acct-main"><span class="acct-label tex">${r.title}</span><span class="acct-sub">${r.target} · requested, pending</span></span>${chevron}</a>`)}
-    <a class="acct-row acct-link" href="${FIND}"><span class="acct-main"><span class="acct-label">Add or remove papers</span></span>${chevron}</a>
-  </div>
-</section>`}
+/** A row that opens another page. */
+const linkRow = (href: string, label: string): Html =>
+  html`<a class="acct-row acct-link" href="${href}"><span class="acct-main"><span class="acct-label">${label}</span></span>${chevron}</a>`;
 
-${u.role === "maintainer" &&
-html`<section class="acct-section">
-  <h2 class="acct-h">Maintainer</h2>
-  <div class="acct-card">
-    <a class="acct-row acct-link" href="/account/bots"><span class="acct-main"><span class="acct-label">Manage bot accounts</span></span>${chevron}</a>
-    <a class="acct-row acct-link" href="/review"><span class="acct-main"><span class="acct-label">Upload review queue</span></span>${chevron}</a>
-    <a class="acct-row acct-link" href="/review/authors"><span class="acct-main"><span class="acct-label">Authorship requests</span></span>${chevron}</a>
-  </div>
-</section>`}
+const maintainerSection = (): Html => html`<div class="acct-card">
+  ${linkRow("/account/bots", "Manage bot accounts")}
+  ${linkRow("/review", "Upload review queue")}
+  ${linkRow("/review/authors", "Authorship requests")}
+</div>`;
 
-<section class="acct-section">
-  <h2 class="acct-h">Delete account</h2>
-  <div class="acct-card">
-    <div class="acct-row acct-row-top">
-      <span class="acct-main"><span class="acct-sub">Your posts stay, credited to “deleted user”. Can’t be undone.</span></span>
-      <details class="danger-confirm">
-        <summary class="btn btn-sm btn-danger-outline">Delete account…</summary>
-        <form method="post" action="/account" class="danger-form">
-          <input type="hidden" name="action" value="delete">
-          <label class="acct-check"><input type="checkbox" name="confirm" value="yes" required> Yes, delete my account</label>
-          <button class="btn btn-sm btn-danger-outline" type="submit">Delete forever</button>
-        </form>
-      </details>
-    </div>
-  </div>
-</section>`,
+/** The settings: their menu (down the left, or along the top on a phone) and one section. */
+async function accountPage(env: Env, a: Actor, url: URL, want: Section, notice: Notice, status = 200): Promise<Response> {
+  const u = a.user;
+  const menu = SECTIONS.filter((s) => s.show(u));
+  const at = menu.find((s) => s.key === want) ?? menu[0];
+  const body =
+    at.key === "profile"
+      ? profileSection(u, notice.draft ?? { name: u.displayName, status: u.status ?? "", website: u.website ?? "" })
+      : at.key === "notifications"
+        ? await notificationsSection(env, u)
+        : at.key === "login"
+          ? await loginSection(env, u)
+          : at.key === "papers"
+            ? await papersSection(env, u, url)
+            : maintainerSection();
+  return page(env, {
+    title: `${at.label} · Settings`,
     status,
-  );
+    ...NO_STORE,
+    width: "list",
+    katex: at.key === "papers" && /\$/.test(body.value),
+    body: html`${pageTitle(
+      "Settings",
+      html`<form method="post" action="/auth/logout"><input type="hidden" name="next" value="/"><button class="btn btn-sm btn-outline-dark" type="submit">Log out</button></form>`,
+    )}
+<div class="set">
+${pills("Settings", menu.map((s) => ({ href: s.path, label: s.label, current: s === at })))}
+<div class="set-main">
+${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
+${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
+${u.suspended && !notice.err && html`<p class="settings-notice settings-notice-err" role="status">${SUSPENDED}</p>`}
+<div class="set-head"><h2>${at.label}</h2>${at.key === "profile" && html`<a href="/u/${u.id}">View profile</a>`}</div>
+${body}
+</div>
+</div>`,
+  });
 }
 
 /** /account/merge: the log-in method just connected belongs to another account; merge it in? */
@@ -344,6 +386,7 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
   if (!sameOrigin(req, env)) return messagePage(env, 403, "Rejected", html`<p>Cross-site requests aren’t accepted.</p>`, NO_STORE);
   const a = await currentUser(env, req);
   if (!a) return redirect303("/account");
+  const back = (section: Section, notice: Notice, status: number) => accountPage(env, a, new URL(req.url), section, notice, status);
   const form = await req.formData();
   const action = form.get("action")?.toString();
   const withCookie = async (saved: string) => {
@@ -351,21 +394,21 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     return redirect303(`/account?saved=${saved}`, u ? [loginCookie(u)] : []);
   };
   if (action === "delete") {
-    if (form.get("confirm") !== "yes") return accountPage(env, a, { err: "Tick the box to confirm." }, 422);
+    if (form.get("confirm") !== "yes") return back("login", { err: "Tick the box to confirm." }, 422);
     await deleteAccount(env, a.user.id);
     return redirect303("/?account=deleted", clearCookies());
   }
   if (action === "merge" || action === "merge-cancel") {
     const m = await pendingMerge(env, req, a.user.id);
-    if (!m) return accountPage(env, a, { err: "That merge expired. Connect the account again to start over." }, 410);
+    if (!m) return back("login", { err: "That merge expired. Connect the account again to start over." }, 410);
     if (action === "merge-cancel") {
       await dropMerge(env, m.id);
-      return redirect303("/account?saved=merge-cancelled", [clearMergeCookie]);
+      return redirect303("/account/login?saved=merge-cancelled", [clearMergeCookie]);
     }
-    if (a.user.suspended || m.other.suspended) return accountPage(env, a, { err: SUSPENDED }, 403);
+    if (a.user.suspended || m.other.suspended) return back("login", { err: SUSPENDED }, 403);
     await mergeAccounts(env, a.user.id, m.other.id, m.id);
     const u = await loadUser(env, a.user.id);
-    return redirect303("/account?saved=merged", [clearMergeCookie, ...(u ? [loginCookie(u)] : [])]);
+    return redirect303("/account/login?saved=merged", [clearMergeCookie, ...(u ? [loginCookie(u)] : [])]);
   }
   if (action === "profile") {
     const u = a.user;
@@ -375,7 +418,7 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
       return typeof v === "string" ? v : now;
     };
     const draft = { name: field("name", u.displayName), status: field("status", u.status ?? ""), website: field("website", u.website ?? "") };
-    const fail = (err: string, code = 400) => accountPage(env, a, { err, draft }, code);
+    const fail = (err: string, code = 400) => back("profile", { err, draft }, code);
     if (u.suspended) return fail(SUSPENDED, 403);
     const problem = nameProblem(draft.name) ?? statusProblem(draft.status);
     if (problem) return fail(problem);
@@ -396,6 +439,16 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     else if (PHOTO_CHOICES.includes(choice) && choice !== shownPhoto(u) && photoOptions(u).some((o) => o.value === choice)) await setPhoto(env, u.id, choice);
     return withCookie("profile");
   }
+  if (action === "notifications") {
+    // Without an address the form has no emails part. The switch's "1" comes after the form's own "0".
+    const on = form.getAll("on").at(-1)?.toString();
+    const ok = await saveNotifyChoice(env, a.user.id, {
+      types: form.getAll("type").map(String),
+      ...(on === undefined ? {} : { email: { to: on === "1" ? (form.get("to")?.toString() ?? "") : null, every: Number(form.get("every")?.toString() || NaN) } }),
+    });
+    if (!ok) return back("notifications", { err: "Couldn’t save that. Try again." }, 400);
+    return redirect303("/account/notifications?saved=notifications");
+  }
   if (action === "photo-remove") {
     await removePhoto(env, a.user.id);
     return withCookie("photo-removed");
@@ -404,13 +457,15 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     await setCustomName(env, a.user.id, null);
     return withCookie("name-reset");
   }
-  return accountPage(env, a, { err: "Unknown action." }, 400);
+  return back("profile", { err: "Unknown action." }, 400);
 }
 
 export async function handleAccount(req: Request, env: Env, url: URL): Promise<Response> {
-  if (req.method === "POST") return accountPost(env, req);
+  if (req.method === "POST") return url.pathname === PAPERS ? papersPost(env, req, url) : accountPost(env, req);
   if (req.method !== "GET" && req.method !== "HEAD") return messagePage(env, 405, "Method not allowed", html`<p>Use the forms on this page.</p>`, NO_STORE);
   const a = await currentUser(env, req);
+  // Logging in happens on /account, which keeps where the person was headed.
+  if (!a && url.pathname !== "/account") return redirect303(`/account?next=${encodeURIComponent(url.pathname === "/account/merge" ? "/account/login" : url.pathname)}`);
   if (!a) {
     const res = logInPage(env, url);
     // The session expired (or was revoked) but the navbar's display cookie remains: clear it.
@@ -419,7 +474,11 @@ export async function handleAccount(req: Request, env: Env, url: URL): Promise<R
   }
   if (url.pathname === "/account/merge") {
     const m = await pendingMerge(env, req, a.user.id);
-    return m ? mergePage(env, a, m) : redirect303("/account");
+    return m ? mergePage(env, a, m) : redirect303("/account/login");
   }
-  return accountPage(env, a, { ok: SAVED[url.searchParams.get("saved") ?? ""] });
+  const section = SECTIONS.find((s) => s.path === url.pathname)!;
+  // A section this account doesn't have (the maintainers' one, say).
+  if (!section.show(a.user) && section.key !== "profile") return redirect303("/account");
+  const notice = section.key === "papers" ? PAPERS_NOTICES[url.searchParams.get("n") ?? ""] : { ok: SAVED[url.searchParams.get("saved") ?? ""] };
+  return accountPage(env, a, url, section.key, notice ?? {});
 }

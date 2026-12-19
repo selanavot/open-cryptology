@@ -7,11 +7,12 @@
 // stored, and it's minted when the agent collects it. A token can post and read manuscripts, and
 // post and edit comments (comments.ts), as that person, nothing else: it can't change the account
 // or remove anything.
+import { rememberCredential } from "./budget";
 import type { Env } from "./db";
 import { html, type Html } from "./html";
 import { messagePage, page } from "./layout";
 import { authOrigin, currentUser, randomId, randomToken, redirect303, sameOrigin, sha256hex, loadUser, type User } from "./auth";
-import { latestManuscriptsJson, manuscriptJson, MAX_PDF, publishManuscript, type AuthorIn } from "./manuscripts";
+import { latestManuscriptsJson, manuscriptJson, MAX_PDF, publishManuscript, publishVersion, withdrawManuscript, type AuthorIn } from "./manuscripts";
 import { siteOrigin } from "./seo";
 import { avatar } from "./account";
 
@@ -106,8 +107,9 @@ export async function tokenActor(env: Env, req: Request, origin: string, scope: 
   const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.get("authorization") ?? "");
   if (!m) return unauthorized("no_token", `Send "Authorization: Bearer ${TOKEN_PREFIX}...". To get a token, connect first: see ${origin}/llms.txt.`);
   if (!m[1].startsWith(TOKEN_PREFIX)) return unauthorized("bad_token", "That isn't an Open Cryptology token.");
+  const hash = await sha256hex(m[1]);
   const t = await env.DB.prepare("SELECT id, user_id, scopes, expires_at FROM api_tokens WHERE hash = ?1 AND revoked_at IS NULL")
-    .bind(await sha256hex(m[1]))
+    .bind(hash)
     .first<TokenRow>();
   if (!t) return unauthorized("token_revoked", `That token is unknown or was revoked. ${CONNECT_AGAIN}`);
   if (Date.parse(t.expires_at) < Date.now()) return unauthorized("token_expired", `This token expired. ${CONNECT_AGAIN}`);
@@ -116,6 +118,8 @@ export async function tokenActor(env: Env, req: Request, origin: string, scope: 
   const user = await loadUser(env, t.user_id);
   if (!user) return unauthorized("token_revoked", "The account behind this token is gone.");
   if (user.suspended) return err(403, "suspended", "This account is suspended.");
+  // A real token: its requests skip the signed-out budget from now on (budget.ts).
+  await rememberCredential(env, hash);
   return { user, token: t };
 }
 
@@ -175,8 +179,9 @@ async function readMetadata(form: FormData): Promise<Metadata | string> {
   };
 }
 
-/** POST /api/manuscripts. Checks the token, the rate and the size before reading the body. */
-async function postManuscript(env: Env, req: Request, origin: string): Promise<Response> {
+/** POST /api/manuscripts, and with `of` /api/manuscripts/<id>/versions (a new version of that one). Checks
+ *  the token, the rate and the size before reading the body. */
+async function postManuscript(env: Env, req: Request, origin: string, of?: string): Promise<Response> {
   const who = await tokenActor(env, req, origin, "manuscripts");
   if (who instanceof Response) return who;
   if (env.API_UPLOAD_LIMITER) {
@@ -191,7 +196,7 @@ async function postManuscript(env: Env, req: Request, origin: string): Promise<R
   const meta = await readMetadata(form);
   if (typeof meta === "string") return err(400, "bad_metadata", meta);
   const file = form.get("file") ?? form.get("pdf");
-  const r = await publishManuscript(env, who.user.id, {
+  const post = {
     title: meta.title,
     authors: meta.authors,
     abstract: meta.abstract,
@@ -201,12 +206,32 @@ async function postManuscript(env: Env, req: Request, origin: string): Promise<R
       message: `Set "license": "${LICENSE_ID}". It confirms that the person you post for agrees to the terms (${origin}/terms) and licenses this manuscript under CC BY 4.0.`,
     },
     viaToken: who.token.id,
-  });
+  };
+  const r = of ? await publishVersion(env, who.user.id, of, post) : await publishManuscript(env, who.user.id, post);
   if (!r.ok) return json({ error: r.code, message: r.message, ...(r.existing ? { id: r.existing, url: `${origin}/${r.existing}` } : {}) }, r.status);
   const ms = await manuscriptJson(env, origin, r.id);
   return json({ ...ms, duplicate: r.duplicate }, r.duplicate ? 200 : 201, r.duplicate ? {} : { location: `${origin}/${r.id}` });
 }
 
+/** POST /api/manuscripts/<id>/withdraw, with an optional {"reason": "..."}. */
+async function postWithdraw(env: Env, req: Request, origin: string, id: string): Promise<Response> {
+  const who = await tokenActor(env, req, origin, "manuscripts");
+  if (who instanceof Response) return who;
+  const body = await req.text();
+  let reason: unknown = "";
+  if (body.trim()) {
+    try {
+      reason = (JSON.parse(body) as { reason?: unknown } | null)?.reason ?? "";
+    } catch {
+      reason = null;
+    }
+    if (typeof reason !== "string") return err(400, "bad_json", 'Send JSON {"reason": "..."}, or nothing.');
+  }
+  const r = await withdrawManuscript(env, who.user.id, id, reason as string);
+  return r.ok ? json(await manuscriptJson(env, origin, id), 200) : err(r.status, r.code, r.message);
+}
+
+const API_MS_CHANGE_RE = /^\/api\/manuscripts\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})\/(versions|withdraw)\/?$/;
 const API_MS_RE = /^\/api\/manuscripts\/(\d{4}-\d{2}-\d{2})\/(\d{1,4})\/?$/;
 const hasBearer = (req: Request) => /^Bearer\s/i.test(req.headers.get("authorization") ?? "");
 
@@ -215,6 +240,7 @@ const hasBearer = (req: Request) => /^Bearer\s/i.test(req.headers.get("authoriza
 export const isAgentApiPath = (path: string, req: Request): boolean =>
   path === "/api/manuscripts" ||
   API_MS_RE.test(path) ||
+  API_MS_CHANGE_RE.test(path) ||
   path === "/api/oauth/device" ||
   path === "/api/oauth/token" ||
   path === "/connect" ||
@@ -264,6 +290,12 @@ async function routeAgentApi(req: Request, env: Env, url: URL): Promise<Response
     if (!isGet) return err(405, "method_not_allowed", "GET lists the newest manuscripts; POST posts one.");
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 20));
     return json({ manuscripts: await latestManuscriptsJson(env, origin, limit) }, 200, pub);
+  }
+  const change = API_MS_CHANGE_RE.exec(path);
+  if (change) {
+    if (req.method !== "POST") return err(405, "method_not_allowed", "Use POST. A manuscript's versions are in its JSON.");
+    const id = `${change[1]}/${Number(change[2])}`;
+    return change[3] === "versions" ? postManuscript(env, req, origin, id) : postWithdraw(env, req, origin, id);
   }
   const mm = API_MS_RE.exec(path)!;
   if (!isGet) return err(405, "method_not_allowed", "Use GET.");

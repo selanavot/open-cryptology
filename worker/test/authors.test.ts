@@ -300,12 +300,16 @@ test("an account without ORCID is pointed at connecting it", async () => {
   assert.match(page, /<h1 class="page-title">Claim this paper<\/h1>/);
   assert.doesNotMatch(page, /Authors on the site/);
   // Connecting comes back here, to claim it.
-  assert.match(page, /href="\/auth\/dev-orcid\?link=1&amp;[^"]*next=%2F2025%2F542%2Fauthors%2Fclaim"[^>]*>Connect</);
+  // A small form (not a link, so crawlers don't follow it), with link=1 and the way back.
+  const form = page.match(/<form class="provider-form" method="get" action="(\/auth\/dev-orcid)">(.*?)<button[^>]*>Connect</)!;
+  const fields = new URLSearchParams([...form[2].matchAll(/name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2].replace(/&amp;/g, "&")]));
+  assert.equal(fields.get("link"), "1");
+  assert.equal(fields.get("next"), "/2025/542/authors/claim");
   assert.match(page, FOLDED);
   assert.equal(notice(await claim(t, "2025/542", { action: "add" }, me)), "");
   assert.equal(links(t).length, 0);
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [] });
-  const href = page.match(/href="(\/auth\/dev-orcid[^"]*)"/)![1].replace(/&amp;/g, "&");
+  const href = `${form[1]}?${fields}`;
   const back = await t.fetch(href, { who: me, headers: { "sec-fetch-site": "same-origin" } });
   assert.equal(back.headers.get("location"), "/2025/542/authors/claim");
   assert.equal(notice(await claim(t, "2025/542", { action: "add" }, me)), "linked");
@@ -350,7 +354,7 @@ test("re-reading an ORCID record is logged and limited; suspended accounts aren'
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
   const ada = await orcidSignIn(t, ADA);
   let last = "";
-  for (let i = 0; i < 21; i++) last = notice(await t.form("/authors/find", { action: "check" }, ada)) ?? "";
+  for (let i = 0; i < 21; i++) last = notice(await t.form("/account/papers", { action: "check" }, ada)) ?? "";
   assert.equal(last, "rate");
   assert.equal(events(t, `orcid/${ADA}`).filter((e) => e.event === "checked").length, 20);
 
@@ -388,7 +392,7 @@ test("a request: pending, emailed, visible to its sender; approved, it links and
   const asked = await t.text("/2025/542/authors/claim", me);
   assert.match(asked, /pending/);
   assert.doesNotMatch(asked, FOLDED);
-  assert.match(await t.text("/account", me), /requested, pending/);
+  assert.match(await t.text("/account/papers", me), /authors\/claim">Requested</);
   assert.equal(t.mail.filter((m) => /authorship/.test(m.subject)).length, 1);
   assert.doesNotMatch(await t.text("/2025/542"), /cm-flair-author/);
 
@@ -465,19 +469,20 @@ test("a manuscript links the accounts behind the iDs its uploader gave, before o
   let r = await t.multipart("/submit", msForm(ADA), up);
   assert.equal(r.status, 303, await r.clone().text());
   const id1 = r.headers.get("location")!.slice(1);
-  assert.deepEqual(links(t).map((l) => [l.target, l.user_id, l.position, l.via]), [[id1, ada.id, 0, "manuscript-orcid"]]);
+  const others = () => links(t).filter((l) => l.user_id !== up.id); // besides the uploader, always linked
+  assert.deepEqual(others().map((l) => [l.target, l.user_id, l.position, l.via]), [[id1, ada.id, 0, "manuscript-orcid"]]);
   assert.match(await t.text(`/${id1}`), new RegExp(`<a href="/u/${ada.id}">Ada Lovelace</a>`));
 
   r = await t.multipart("/submit", msForm(BOB, "On Lattices II", 1), up);
   assert.equal(r.status, 303, await r.clone().text());
   const id2 = r.headers.get("location")!.slice(1);
-  assert.equal(links(t).filter((l) => l.target === id2).length, 0);
+  assert.equal(others().filter((l) => l.target === id2).length, 0);
   const bob = await orcidSignIn(t, BOB, "Bob Babbage");
-  assert.deepEqual(links(t).filter((l) => l.target === id2).map((l) => [l.user_id, l.position]), [[bob.id, 1]]);
+  assert.deepEqual(others().filter((l) => l.target === id2).map((l) => [l.user_id, l.position]), [[bob.id, 1]]);
   assertLogged(t);
 });
 
-test("an uploader's own iD on someone else's name links nothing", async () => {
+test("an uploader's own iD on someone else's name doesn't link that name", async () => {
   const t = await setup();
   records.set(BOB, { given: "Bob", family: "Babbage", works: [] });
   const bob = await orcidSignIn(t, BOB, "Bob Babbage");
@@ -485,10 +490,74 @@ test("an uploader's own iD on someone else's name links nothing", async () => {
   const r = await t.multipart("/submit", msForm(BOB), bob);
   assert.equal(r.status, 303, await r.clone().text());
   const id = r.headers.get("location")!.slice(1);
-  assert.equal(links(t).filter((l) => l.target === id).length, 0);
+  const of = () => links(t).filter((l) => l.target === id).map((l) => [l.user_id, l.position, l.via]);
+  assert.deepEqual(of(), [[bob.id, 1, "uploader"]]);
   await orcidSignIn(t, BOB, "Bob Babbage");
-  assert.equal(links(t).filter((l) => l.target === id).length, 0);
-  assert.doesNotMatch(await t.text(`/${id}`), /<a href="\/u\//);
+  assert.deepEqual(of(), [[bob.id, 1, "uploader"]]);
+  const page = await t.text(`/${id}`); // his own name, not Ada's
+  assert.match(page, new RegExp(`<a href="/u/${bob.id}">Bob Babbage</a>`));
+  assert.match(page, new RegExp(`<a href="/${id}/authors/1" rel="nofollow">Ada Lovelace</a>`));
+});
+
+test("the uploader is an author at once, listed or not, and stays one", async () => {
+  const t = await setup();
+  const up = await t.person({ name: "Grace Hopper" });
+  const of = (id: string) => links(t).filter((l) => l.target === id && !l.removed_at).map((l) => [l.user_id, l.position, l.via]);
+  // Not listed: an author all the same, with no name of the list linked to them.
+  let r = await t.multipart("/submit", msForm(ADA), up);
+  const id = r.headers.get("location")!.slice(1);
+  assert.deepEqual(of(id), [[up.id, null, "uploader"]]);
+  const page = await t.text(`/${id}`);
+  assert.match(page, new RegExp(`data-not-uploader="${up.id}"> · <a class="claim-link"`));
+  assert.doesNotMatch(page, new RegExp(`<a href="/u/${up.id}">(Ada|Bob)`));
+  const profile = await t.text(`/u/${up.id}`);
+  assert.match(profile, /Author of <span class="profile-count">1</);
+  assert.doesNotMatch(profile, /Original manuscripts uploaded/);
+  // Their comment has the Author badge.
+  const c = await t.postJson(`/api/manuscripts/${id}/comments`, { title: "A note", body: "Hello." }, await t.token(up));
+  assert.ok(c.status < 300, await c.clone().text());
+  assert.match(await t.text(`/${id}`), /cm-flair-author/);
+
+  // Nothing takes them off but a maintainer.
+  const claim = await t.text(`/${id}/authors/claim`, up);
+  assert.match(claim, /You(?:'|&#39;)re an author of this manuscript/);
+  assert.match(claim, /as the uploader/);
+  assert.doesNotMatch(claim, /Remove me/);
+  await t.form(`/${id}/authors/claim`, { action: "remove" }, up);
+  await t.form("/account/papers", { action: "remove", paper: id }, up);
+  assert.deepEqual(of(id), [[up.id, null, "uploader"]]);
+  assert.doesNotMatch(await t.text("/account/papers", up), /Remove from my papers/);
+
+  // Listed under the account's name: that name links to them.
+  const ada = await t.person({ name: "Ada Lovelace" });
+  r = await t.multipart("/submit", msForm("", "On Lattices III"), ada);
+  assert.equal(r.status, 303, await r.clone().text());
+  const id2 = r.headers.get("location")!.slice(1);
+  assert.deepEqual(of(id2), [[ada.id, 0, "uploader"]]);
+  assert.match(await t.text(`/${id2}`), new RegExp(`<a href="/u/${ada.id}">Ada Lovelace</a>`));
+  assertLogged(t);
+});
+
+test("uploaders of older manuscripts are linked by the hourly run; not one a maintainer took off", async () => {
+  const t = await setup();
+  const up = await t.person({ name: "Grace Hopper" });
+  const main = await t.person({ name: "Ada Lovelace" });
+  const ms = (id: string, who: string, removed: string | null = null) => {
+    t.d1.run("INSERT INTO manuscripts (id, day, num, uploader_id, created_at, removed_at) VALUES (?1, ?2, ?3, ?4, '2026-12-01T00:00:00Z', ?5)", id, id.slice(0, 10), Number(id.split("/")[1]), who, removed);
+    t.d1.run("INSERT INTO manuscript_versions (manuscript_id, v, title, authors, abstract, format, sha256, size, created_at) VALUES (?1, 1, 'T', '[\"Ada Lovelace\"]', '', 'pdf', '', 0, '2026-12-01')", id);
+  };
+  ms("2026-12-01/1", up.id);
+  ms("2026-12-01/2", up.id, "2026-12-02T00:00:00Z");
+  // Uploaded from an account since merged into Ada's.
+  t.d1.run("UPDATE users SET merged_into = ?1 WHERE id = ?2", main.id, up.id);
+  const { linkUploaders, unlink } = await import("../src/authors");
+  assert.equal(await linkUploaders(t.env), 1);
+  assert.deepEqual(links(t).map((l) => [l.target, l.user_id, l.position, l.via]), [["2026-12-01/1", main.id, 0, "uploader"]]);
+  assert.equal(await linkUploaders(t.env), 0);
+  await unlink(t.env, "2026-12-01/1", main.id, "maintainer42", "removed");
+  assert.equal(await linkUploaders(t.env), 0);
+  assert.ok(links(t).every((l) => l.removed_at));
+  assertLogged(t);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -543,8 +612,8 @@ test("a record nobody vouches for links too, and the maintainer is emailed its l
   // One more by name: emailed on its own. One already removed isn't.
   t.paper("2021/300", ["Ada Lovelace"]);
   t.paper("2021/301", ["Ada Lovelace"]);
-  for (const paper of ["2021/300", "2021/301"]) await t.form("/authors/find", { action: "add", paper }, ada);
-  await t.form("/authors/find", { action: "remove", paper: "2021/301" }, ada);
+  for (const paper of ["2021/300", "2021/301"]) await t.form("/account/papers", { action: "add", paper }, ada);
+  await t.form("/account/papers", { action: "remove", paper: "2021/301" }, ada);
   assert.equal(await emailUnvouchedLinks(t.env, "https://x.test"), 1);
   assert.match(t.mail[1].text, /2021\/300/);
   assert.doesNotMatch(t.mail[1].text, /2025\/542|2021\/301/);
@@ -552,7 +621,8 @@ test("a record nobody vouches for links too, and the maintainer is emailed its l
   // The email's page removes a link.
   const m = await t.person({ maintainer: true });
   assert.match(await t.text("/review/authors?target=2025%2F542", m), /value="remove"/);
-  assert.equal((await t.get("/authors/verify", ada)).headers.get("location"), "/authors/find");
+  assert.equal((await t.get("/authors/verify", ada)).headers.get("location"), "/account/papers");
+  assert.equal((await t.get("/authors/find?q=x", ada)).headers.get("location"), "/account/papers?q=x");
 });
 
 test("links that couldn't be emailed are emailed by the next run", async () => {
@@ -622,35 +692,34 @@ test("with ORCID, papers listing the person's name are suggested and add in one 
   const ada = await orcidSignIn(t, ADA);
   assert.deepEqual(links(t).map((l) => l.target), ["2025/542"]);
 
-  assert.equal((await t.get("/authors/find")).headers.get("location"), `/account?next=${encodeURIComponent("/authors/find")}`);
-  assert.match(await t.text("/account", ada), /href="\/authors\/find"/);
+  assert.equal((await t.get("/account/papers")).headers.get("location"), `/account?next=${encodeURIComponent("/account/papers")}`);
   assert.match(await t.text(`/u/${ada.id}`), new RegExp(`class="profile-more" data-owner="${ada.id}"`));
-  let page = await t.text("/authors/find", ada);
+  let page = await t.text("/account/papers", ada);
   assert.match(page, /<strong>A\. Lovelace<\/strong>/);
   assert.doesNotMatch(page, /value="add"><input type="hidden" name="paper" value="2025\/542"/);
   assert.doesNotMatch(page, /2023\/700/);
 
-  const r = await t.form("/authors/find", { action: "add", paper: "2024/100" }, ada);
+  const r = await t.form("/account/papers", { action: "add", paper: "2024/100" }, ada);
   assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "added");
   assert.deepEqual(links(t).map((l) => [l.target, l.position, l.via]), [["2024/100", 0, "orcid-name"], ["2025/542", 0, "orcid-work"]]);
   assertLogged(t);
-  page = await t.text("/authors/find", ada);
+  page = await t.text("/account/papers", ada);
   assert.doesNotMatch(page, /value="add"><input type="hidden" name="paper" value="2024\/100"/);
 
   // A paper that doesn't list the name isn't added.
-  const no = await t.form("/authors/find", { action: "add", paper: "2023/700" }, ada);
+  const no = await t.form("/account/papers", { action: "add", paper: "2023/700" }, ada);
   assert.equal(new URL(no.headers.get("location")!, "https://x.test").searchParams.get("n"), "no-match");
   assert.equal(links(t).length, 2);
 
   // The search box: an id shows that paper (claimed through its page when the name isn't on it),
   // words search titles and authors; a paper already linked says so; adding keeps the search.
-  assert.match(await t.text("/authors/find?q=2023/700", ada), /href="\/2023\/700\/authors\/claim">Claim</);
-  assert.match(await t.text("/authors/find?q=lattice+folding", ada), /value="2025\/542"><input type="hidden" name="q" value="lattice folding"><button class="cm-menu-item" type="submit">Remove from my profile/);
-  assert.match(await t.text("/authors/find?q=nothing+like+this", ada), /No papers found/);
+  assert.match(await t.text("/account/papers?q=2023/700", ada), /href="\/2023\/700\/authors\/claim">Claim</);
+  assert.match(await t.text("/account/papers?q=lattice+folding", ada), /value="2025\/542"><input type="hidden" name="q" value="lattice folding"><button class="cm-menu-item" type="submit">Remove from my papers/);
+  assert.match(await t.text("/account/papers?q=nothing+like+this", ada), /No papers found/);
   t.paper("2021/300", ["Ada Lovelace"]);
   t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id = '2021/300'");
-  const s = await t.form("/authors/find", { action: "add", paper: "2021/300", q: "2021/300" }, ada);
-  assert.equal(s.headers.get("location"), "/authors/find?q=2021%2F300&n=added");
+  const s = await t.form("/account/papers", { action: "add", paper: "2021/300", q: "2021/300" }, ada);
+  assert.equal(s.headers.get("location"), "/account/papers?q=2021%2F300&n=added#find");
 });
 
 test("'Add all' links every suggested paper", async () => {
@@ -659,8 +728,8 @@ test("'Add all' links every suggested paper", async () => {
   t.d1.run("INSERT INTO papers_fts (rowid, id, title, authors, abstract) SELECT rowid, id, title, authors, abstract FROM papers WHERE id = '2022/500'");
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
   const ada = await orcidSignIn(t, ADA);
-  assert.match(await t.text("/authors/find", ada), /Add all 2/);
-  const r = await t.form("/authors/find", { action: "add-all" }, ada);
+  assert.match(await t.text("/account/papers", ada), /Add all 2/);
+  const r = await t.form("/account/papers", { action: "add-all" }, ada);
   assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "added-all");
   assert.deepEqual(links(t).map((l) => [l.target, l.position, l.via]), [["2022/500", 1, "orcid-name"], ["2024/100", 0, "orcid-name"], ["2025/542", 0, "orcid-work"]]);
   assertLogged(t);
@@ -670,25 +739,25 @@ test("a person unlinks a paper from their page of papers, with or without ORCID"
   const t = await setup();
   records.set(ADA, { given: "Ada", family: "Lovelace", works: [{ title: "Faster Lattice Folding" }] });
   const ada = await orcidSignIn(t, ADA);
-  let page = await t.text("/authors/find", ada);
-  assert.match(page, /Linked to you[\s\S]*value="2025\/542"[\s\S]*>Remove from my profile</);
-  assert.match(await t.text("/account", ada), /href="\/2025\/542"><span class="acct-main">/);
-  const r = await t.form("/authors/find", { action: "remove", paper: "2025/542" }, ada);
+  let page = await t.text("/account/papers", ada);
+  assert.match(page, /value="remove"><input type="hidden" name="paper" value="2025\/542">[\s\S]*>Remove from my papers<[\s\S]*Suggested papers/);
+  const r = await t.form("/account/papers", { action: "remove", paper: "2025/542" }, ada);
   assert.equal(new URL(r.headers.get("location")!, "https://x.test").searchParams.get("n"), "removed");
   assert.ok(links(t).find((l) => l.target === "2025/542")!.removed_at);
   assert.ok(events(t, "2025/542").some((e) => e.event === "removed_self" && e.by === ada.id));
   assert.doesNotMatch(await t.text(`/u/${ada.id}`), /href="\/2025\/542"/);
-  page = await t.text("/authors/find", ada);
-  assert.doesNotMatch(page, /Linked to you/);
+  page = await t.text("/account/papers", ada);
+  assert.doesNotMatch(page, /Remove from my papers/);
+  assert.match(page, /None yet\./);
 
   // An account without ORCID (linked by a maintainer) can unlink too.
   const bob = await t.person();
   t.d1.run("INSERT INTO paper_authors (target, user_id, position, via, created_at) VALUES ('2024/100', ?1, 1, 'maintainer', '2026-01-01')", bob.id);
-  await t.form("/authors/find", { action: "remove", paper: "2024/100" }, bob);
+  await t.form("/account/papers", { action: "remove", paper: "2024/100" }, bob);
   assert.ok(links(t).find((l) => l.target === "2024/100" && l.user_id === bob.id)!.removed_at);
 });
 
-test("a profile's lists come 20 at a time, in papersOf's order, each paging on its own", async () => {
+test("a profile's lists come 20 at a time, newest first, each paging on its own", async () => {
   const t = await setup();
   const me = await t.person({ name: "Pat Paged" });
   // 41 links: ePrint papers across years and numbers (2 vs 10 sorts by number), and manuscripts,
@@ -709,9 +778,9 @@ test("a profile's lists come 20 at a time, in papersOf's order, each paging on i
   t.d1.run("UPDATE users SET merged_into = ?1 WHERE id = ?2", me.id, other.id);
   t.d1.run("INSERT INTO paper_authors (target, user_id, position, via, created_at) VALUES ('2020/2', ?1, 0, 'maintainer', '2026-01-01')", other.id);
 
-  const { papersOf } = await import("../src/authors");
-  const expected = (await papersOf(t.env, me.id)).map((p) => p.target);
-  assert.equal(expected.length, ids.length);
+  // Year, then manuscripts by day and number, then ePrint papers by number.
+  const key = (id: string) => [id.slice(0, 4), id.includes("-") ? `1${id.slice(5, 10)}` : "0", id.split("/")[1].padStart(4, "0")].join(" ");
+  const expected = [...ids].sort((a, b) => (key(a) < key(b) ? 1 : -1));
   const seen: string[] = [];
   for (const a of [1, 2, 3]) {
     const page = await t.text(`/u/${me.id}${a > 1 ? `?a=${a}` : ""}`);
@@ -721,11 +790,13 @@ test("a profile's lists come 20 at a time, in papersOf's order, each paging on i
     assert.match(authored, new RegExp(`<span class="pager-at">${a} of 3</span>`));
   }
   assert.deepEqual(seen, expected);
+  // In their settings too.
+  const mine = (page: string) => [...page.slice(0, page.indexOf("Suggested papers")).matchAll(/class="acct-label tex" href="\/([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual([...mine(await t.text("/account/papers", me)), ...mine(await t.text("/account/papers?page=2", me)), ...mine(await t.text("/account/papers?page=3", me))], expected);
 
-  // Uploads page by themselves, keeping the other list's page.
+  // Manuscripts they uploaded are under "Author of", not listed twice.
   const p2 = await t.text(`/u/${me.id}?a=2`);
-  assert.match(p2, /Original manuscripts uploaded <span class="profile-count">5<\/span>/);
-  assert.doesNotMatch(p2.slice(p2.indexOf('id="uploads"')), /class="pager"/);
+  assert.doesNotMatch(p2, /Original manuscripts uploaded/);
   assert.match(p2, new RegExp(`href="/u/${me.id}\\?a=3#authored" rel="next"`));
   assert.match(p2, new RegExp(`href="/u/${me.id}#authored" rel="prev"`));
 });
@@ -739,8 +810,8 @@ test("a name ePrint spells with the Dutch ĳ ligature is still found as the plai
   records.set(ADA, { given: "Krijn", family: "Reijnders", works: [{ title: "Pairings on Kummer Lines" }] });
   const krijn = await orcidSignIn(t, ADA, "Krijn Reijnders");
   assert.deepEqual(links(t).map((l) => l.target), ["2022/010"]);
-  assert.match(await t.text("/authors/find", krijn), /name="paper" value="2026\/2377"/);
-  const r = await t.form("/authors/find", { action: "add", paper: "2026/2377" }, krijn);
+  assert.match(await t.text("/account/papers", krijn), /name="paper" value="2026\/2377"/);
+  const r = await t.form("/account/papers", { action: "add", paper: "2026/2377" }, krijn);
   assert.equal(notice(r), "added");
   assert.deepEqual(links(t).map((l) => [l.target, l.position]), [["2022/010", 0], ["2026/2377", 1]]);
 });

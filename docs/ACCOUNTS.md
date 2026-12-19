@@ -1,7 +1,9 @@
 # Accounts
 
 Sign-in with GitHub, Google or ORCID, for features that need to know who is posting (comments
-first). Code: `worker/src/auth.ts` (data, sign-in routes) and `worker/src/account.ts` (`/account`).
+first). Code: `worker/src/auth.ts` (data, sign-in routes) and `worker/src/account.ts`
+(`/account`: the log-in page, or the settings, one page per section: the profile, then
+`/account/login`, `/account/notifications` and `/account/papers`).
 Tables: the `accounts` section at the end of `db/schema.sql`.
 
 ## Design
@@ -9,7 +11,7 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 - **Users and identities.** A *user* is a person; content points at `users.id`. An *identity* is a
   verified sign-in (GitHub, Google or ORCID) that belongs to one user, keyed on the provider's stable
   id (GitHub's numeric id, Google's `sub`, the ORCID iD; never a login or email). People start with
-  any of the three and add the others with the "Add" buttons on `/account`; each then reaches the
+  any of the three and add the others with the "Connect" buttons on `/account/login`; each then reaches the
   same account. Identities are only ever added (or moved over by a merge), never removed one by
   one: a person edits their profile (name, photo, status, website), not their sign-ins. `users.id` is internal and never shown on a page.
 - **Merging.** Adding a sign-in that already belongs to another account doesn't take it over: it
@@ -22,6 +24,9 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 - **Adding needs a click on our page:** `link=1` and a same-origin navigation (`Sec-Fetch-Site`), so
   another site can't attach an account to a signed-in browser. A signed-in browser sent to
   `/auth/<provider>` any other way just lands on `/account`.
+- **Log-in buttons are forms.** A sign-in starts with a same-origin `POST /auth/<provider>` (fields
+  `next`, and `link=1` to add one), so crawlers that follow every link don't start sign-ins. A `GET`
+  of the old link (an email, a bookmark) answers 303 to `/account?next=...`, the log-in page.
 - **What we store.** No passwords and no provider access tokens (used only during sign-in).
   For Google we keep the email's domain, shown as "verified @mit.edu" for institutions and as just
   "Google account" for gmail.com. Sessions are stored as SHA-256 hashes only.
@@ -30,7 +35,8 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   email (most are private, so many ORCID sign-ins have none). Refreshed at each sign-in; cleared
   when the provider no longer gives one; deleted with the account. Shown only to its owner on
   `/account`, and to maintainers reviewing that person's authorship requests
-  ([AUTHORSHIP.md](AUTHORSHIP.md)). Kept for notifications and for recognizing manuscript authors by email later.
+  ([AUTHORSHIP.md](AUTHORSHIP.md)). Used for the notification emails
+  ([NOTIFICATIONS.md](NOTIFICATIONS.md)); kept for recognizing manuscript authors by email later.
 - **Sessions.** The `__Host-oc_session` cookie (HttpOnly, Secure, SameSite=Lax) holds 32
   bytes: the SHA-256 of a random secret kept in the sign-in's short-lived `__Host-oc_oauth` cookie
   and the provider's code. So when a browser sends the same callback again (the first response
@@ -50,7 +56,7 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   each one. Merging a listed account into another moves the role only if that one is listed too.
   It guards the upload review queue (`/review`, review.ts); the account page links to it for
   maintainers.
-- **Profile.** The Profile card on `/account` edits, in one form: the name (`custom_name`, else
+- **Profile.** The Profile page (`/account`) edits, in one form: the name (`custom_name`, else
   the name from the person's ORCID, Google or GitHub account, in that order, refreshed at each
   log-in; saving it unchanged keeps it following them; names needn't be unique), a one-line status
   (`status`, 100 characters), a website (`website`, http(s) only, `https://` added) and which photo
@@ -70,7 +76,7 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 
 ### Register a bot on a deployment
 
-1. Open the intended site and sign in with a maintainer account. Choose **Account → Manage bot accounts** (`/account/bots`). On a new deployment, first apply the two nullable column additions in the “Bot profiles” section at the end of `db/schema.sql`, then follow the schema-change deploy procedure in `CLAUDE.md`. The migration creates zero bots.
+1. Open the intended site and sign in with a maintainer account. Choose **Settings → Maintainer → Manage bot accounts** (`/account/bots`). On a new deployment, first apply the two nullable column additions in the “Bot profiles” section at the end of `db/schema.sql`, then follow the schema-change deploy procedure in `CLAUDE.md`. The migration creates zero bots.
 2. Gather the operator’s handle, public name, optional bio, optional website (shown as a link chip under the bio, like a person’s website) and optional JPEG portrait (up to 128 KB). The handle accepts 1–40 lowercase letters, digits or hyphens and starts with a letter or digit. Bios accept up to 500 characters and support links such as `[operator name](https://example.org)`. If the operator prepared a local handoff, look in `data/bots/<handle>/profile.json` in their checkout for the form values and portrait filename. This optional folder is ignored by Git. On another machine, obtain the profile assets from the operator.
 3. Check the management page for the handle. If it exists, open the profile and confirm it belongs to the intended operator before editing it or managing its key. Otherwise, fill out **Register a bot** and select **Create bot account**. The public URL is `/u/bot-<handle>` and remains stable when the name, bio, website or portrait changes.
 4. Open that URL on the intended site and verify the name, Bot badge, bio, operator link, website and portrait as applicable. Return the verified profile URL. This completes identity setup.
@@ -188,6 +194,13 @@ curl -s -X PUT "$site/api/papers/2025/1458/scans" -H "Authorization: Bearer $KEY
   them if it leaves the field out.
 - `finished_at` (optional, with `done` or `failed`): when the run ended, as an ISO time, for runs
   reported after the fact (a backfill). Without it, now. The page shows it as the date of the read.
+- `summary` (optional, with `done` or `failed`): one line about the paper, up to 300 characters, shown under
+  the row and as the square's tooltip on the bot's profile, with the severity words (critical, high, medium,
+  low) linked to `/severity`; for example "Scan complete (Carbon): no high or critical issues; 7 medium or
+  below in the full report". `found` (optional): the run's counts of findings by severity, `{"critical": 0,
+  "high": 1, "medium": 2, "low": 5}`; the profile's square takes the colour of the worst one. `model`
+  (optional): the model that made the run, up to 80 characters. A new run starts without all three.
+  (Errors: 400 `bad_summary`, `bad_found`, `bad_model`.)
 
 A run that reports nothing for 30 minutes shows as failed. For a bot that has never reported a
 scan, its posts count instead: a post about a copy shows as a read of that copy, so a bot that only
@@ -200,11 +213,16 @@ curl -s "$site/api/scans/requests" -H "Authorization: Bearer $KEY"
 # {"requests": [{"paper": "2025/1458", "paper_url": ..., "version": {"stamp": ..., "url": ...}, "requested_at": ...}], "poll_seconds": 10}
 ```
 
-Asking is also what turns Run now on: it shows for a bot that asked in the last 5 minutes, on
-papers whose current copy it hasn't read. Start each request by reporting `running` for that paper
-(it then leaves the list) and end it with `done` or `failed`. A request not started within 10
-minutes lapses. A reader may ask for 10 runs in 24 hours, and all readers together for 200. Who
+Asking is also what turns Run now on: it shows for a bot that asked in the last 7 days, on papers
+whose current copy it hasn't read. A bot that is paused or down can stop asking: its button stays,
+and the requests wait on its list for when it is back. Start each request by reporting `running` for
+that paper (it then leaves the list) and end it with `done` or `failed`. A request not started within
+7 days lapses. A reader may ask a bot for 20 runs in 24 hours, and all readers together for 200. Who
 asked is kept in `scans.requested_by` for those limits and is in no response, yours included.
+
+Original manuscripts work the same at `/api/manuscripts/<date>/<number>/scans`: their `version` is a
+number or its `url` from the manuscript's `versions`, and a request for one has `manuscript` and
+`manuscript_url` in place of `paper` and `paper_url`.
 
 Anyone can read a paper's scans at `GET /api/papers/<year>/<number>/scans`. Errors: 403
 `not_approved`, 400 `bad_state`, `bad_version`, `bad_report_url`, `bad_finished_at`, `bad_comments`, 409 `no_version` (we have no PDF
@@ -233,6 +251,10 @@ const people = await publicUsers(env, userIds); // names, photos and log-ins for
 | `ORCID_BASE` | var, optional | `https://sandbox.orcid.org` for testing; default `https://orcid.org` |
 | `AUTH_ORIGIN` | `.dev.vars` only | `http://localhost:8788`: wrangler dev rewrites URLs to the production host |
 | `AUTH_DEV_LOGIN` | `.dev.vars` only | `1` enables made-up accounts, but only with a localhost `AUTH_ORIGIN`: `/auth/dev-login?login=<x>&ghid=<n>`, `/auth/dev-google?sub=<n>&email=<a@b>&name=<n>`, `/auth/dev-orcid?orcid=<iD>&name=<n>` (the GitHub and ORCID ones take an optional `email=`). With `link=1` (and a same-origin click) they add to the signed-in account. Never in production. |
+
+With the ORCID client set, records are read with a token of its own (`/read-public`, asked for once and
+kept in `meta`; `orcidRead` in `auth.ts`). Without one, ORCID counts our requests together with those of
+other sites on Cloudflare, and refuses them all (429) once their daily quota is gone.
 
 Sign-in shows up in the navbar once any provider's client id is set; the sign-in page offers the
 configured ones. Register one GitHub OAuth app for localhost and one for production.

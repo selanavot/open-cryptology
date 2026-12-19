@@ -237,7 +237,7 @@
   //   log in, like /report): it is what works without JS, on a modifier- or middle-click, for
   //   people already logged in, and on /account itself.
   // - Clicks are delegated from the document, so elements added later work too.
-  // - From script: window.ocLogin(heading, next) opens it (both optional); it returns false when
+  // - From script: window.ocLogin(heading, next, note) opens it (all optional); it returns false when
   //   there is no pop-up on the page (logging in isn't switched on).
   function setupLoginDialog() {
     var dlg = document.getElementById("login-dialog");
@@ -255,16 +255,14 @@
         note.textContent = (line || "").trim();
         note.hidden = !note.textContent;
       }
-      dlg.querySelectorAll(".login-buttons a").forEach(function (a) {
-        var u = new URL(a.getAttribute("href"), location.origin);
-        u.searchParams.set("next", next || here());
-        a.setAttribute("href", u.pathname + u.search);
+      dlg.querySelectorAll(".login-buttons input[name=next]").forEach(function (i) {
+        i.value = next || here();
       });
       returnTo = document.activeElement;
       dlg.showModal();
       return true;
     }
-    window.ocLogin = function (heading, next) { return open(heading, next); };
+    window.ocLogin = function (heading, next, line) { return open(heading, next, line); };
 
     document.addEventListener("click", function (ev) {
       if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
@@ -513,6 +511,68 @@
     texLoading.then(cb);
   }
 
+  // Long comments show their first lines (style.css clamps them); this adds "Show more" to the ones
+  // that are cut, again when their width changes (a resize, a thread or a tab shown). One that
+  // would hide a single line shows whole. `is-open` is whole, for either reason.
+  var folds = window.ResizeObserver && new ResizeObserver(function (es) {
+    fold(es.filter(function (e) { return e.target.foldWidth !== e.target.clientWidth; }).map(function (e) { return e.target; }));
+  });
+  function fold(bodies) {
+    bodies = bodies.filter(function (b) {
+      b.foldWidth = b.clientWidth;
+      if (b.classList.contains("is-open") && !b.foldShort) return false; // opened by the reader or a link
+      b.classList.remove("is-open");
+      return b.clientWidth > 0;
+    });
+    var cut = bodies.map(function (b) { return b.scrollHeight - b.clientHeight; });
+    bodies.forEach(function (b, i) {
+      var btn = b.querySelector(":scope > .cm-show");
+      b.foldShort = cut[i] < 1.5 * parseFloat(getComputedStyle(b).lineHeight);
+      if (b.foldShort) {
+        b.classList.add("is-open");
+        if (btn) btn.remove();
+      } else if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cm-show";
+        btn.textContent = "Show more";
+        btn.setAttribute("aria-expanded", "false");
+        b.append(btn);
+      }
+    });
+  }
+  function openBody(b, open) {
+    var btn = b.querySelector(":scope > .cm-show");
+    b.foldShort = false;
+    b.classList.toggle("is-open", open);
+    b.scrollTop = 0;
+    if (!btn) return;
+    btn.textContent = open ? "Show less" : "Show more";
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  function foldIn(el) {
+    if (!folds) return;
+    var bodies = Array.prototype.slice.call(el.querySelectorAll(":is(.cm-thread, .scan-card) .cm-body:not(.cm-body-gone)"));
+    fold(bodies);
+    bodies.forEach(function (b) { folds.observe(b); });
+  }
+  function setupFolds() {
+    document.addEventListener("click", function (e) {
+      var btn = e.target.closest && e.target.closest(".cm-show");
+      if (!btn) return;
+      var b = btn.parentElement;
+      openBody(b, !b.classList.contains("is-open"));
+      var c = b.closest(".cm, .scan-card");
+      if (!b.classList.contains("is-open") && c.getBoundingClientRect().top < (parseFloat(getComputedStyle(c).scrollMarginTop) || 0)) c.scrollIntoView({ block: "start" });
+    });
+    // Find in page, or Tab to a link, in the hidden part scrolls the box: show it all.
+    document.addEventListener("scroll", function (e) {
+      var b = e.target;
+      if (b.classList && b.classList.contains("cm-body") && !b.classList.contains("is-open") && b.scrollTop > 0) openBody(b, true);
+    }, true);
+    foldIn(document);
+  }
+
   // Comments (comments.ts), Reddit-like. Pages are cached for everyone, so the server renders the
   // public view: this shows the person's own controls (from /api/me), opens reply and edit boxes,
   // and sends signed-out people to log in when they try to write. The server checks everything.
@@ -530,16 +590,18 @@
 
   // Bot scans on a paper's page (scans.ts): while a bot is running, fetch the box again every few
   // seconds so its progress and its result show without a reload. When the run ends the page is
-  // loaded again for the bot's new comments, unless that would lose something being typed.
+  // loaded again for the bot's new comments, unless that would lose something being typed. A review
+  // can run for hours (AI Reviewer's limit is 4), so it keeps going that long, less often after a while.
   function setupScans() {
     var sec = document.getElementById("bot-scans");
     if (!sec || !window.fetch || !sec.replaceWith) return;
     var url = sec.getAttribute("data-url");
-    var until = Date.now() + 30 * 60000;
+    var start = Date.now();
+    var until = start + 5 * 3600000;
     var timer = null;
     function plan() {
       if (timer || document.hidden || Date.now() > until || !sec.querySelector('.scan[data-state="running"]')) return;
-      timer = setTimeout(refresh, 4000);
+      timer = setTimeout(refresh, Date.now() - start < 10 * 60000 ? 4000 : 15000);
     }
     // Show the box as it is now. With the same rows as before only the parts that changed are
     // swapped, so the spinner keeps turning and nothing else on the page moves.
@@ -606,7 +668,7 @@
         .then(function (text) {
           panel.classList.remove("is-loading");
           panel.innerHTML = text;
-          withTex(function () { texIn(panel); });
+          withTex(function () { texIn(panel); foldIn(panel); });
         })
         .catch(function () { location.assign(tg.href); });
     });
@@ -664,6 +726,37 @@
   // The bell, the Follow buttons and /notifications (notifications.ts). Pages are cached for everyone,
   // so the server renders every Follow as not followed; this shows the person's own state, and does
   // the forms' POSTs in place. Signed out, Follow opens the log-in pop-up and is done on the way back.
+  // A settings form that is saved as it is changed: <form data-autosave="notifications"> (account.ts)
+  // goes to its action, which answers with ?saved=notifications. If it can't be saved, it goes back to how it was.
+  function setupAutosave() {
+    document.querySelectorAll("form[data-autosave]").forEach(function (form) {
+      var fields = [].slice.call(form.elements);
+      var state = function () { return fields.map(function (el) { return el.type === "checkbox" ? el.checked : el.value; }); };
+      var kept = state(), busy = false, again = false;
+      function save() {
+        if (busy) { again = true; return; } // one at a time, so the last change is what stays
+        busy = true;
+        again = false;
+        var now = state();
+        // (form.action would be its field of that name.)
+        fetch(form.getAttribute("action"), { method: "POST", credentials: "same-origin", body: new URLSearchParams(new FormData(form)) })
+          .then(function (r) {
+            if (!r.ok || new URL(r.url).searchParams.get("saved") !== form.getAttribute("data-autosave")) throw new Error("not saved");
+            kept = now;
+            if (!again) toast("Saved");
+          })
+          .catch(function () {
+            again = false;
+            fields.forEach(function (el, i) { if (el.type === "checkbox") el.checked = kept[i]; else el.value = kept[i]; });
+            toast("Couldn’t save that. Try again.");
+          })
+          .then(function () { busy = false; if (again) save(); });
+      }
+      form.addEventListener("change", save);
+      form.addEventListener("submit", function (e) { e.preventDefault(); save(); });
+    });
+  }
+
   function setupNotifications() {
     var bell = document.querySelector(".nav-bell");
     if (!bell || !window.fetch || !window.URLSearchParams) return;
@@ -683,9 +776,13 @@
       if (b.hasAttribute("aria-label")) b.setAttribute("aria-label", tip);
       if (s) s.textContent = on ? "Following" : "Follow";
     }
+    var HINTED = "oc_email_hint";
+    function hinted() { try { return !!localStorage.getItem(HINTED); } catch (x) { return false; } }
     function show(d) {
       bell.querySelector(".bell-count").textContent = d.unread ? (d.unread > 99 ? "99+" : d.unread) : "";
       bell.querySelector("summary").setAttribute("aria-label", "Notifications" + (d.unread ? ", " + d.unread + " unread" : ""));
+      // No address to email: a red dot, until the panel (which says how to add one) has been opened.
+      if ("unread" in d) bell.classList.toggle("no-email", !!d.noEmail && !hinted());
       if (!target || !d.posts) return;
       document.querySelectorAll("form.follow-form").forEach(function (f) {
         var post = f.elements.post && f.elements.post.value;
@@ -799,15 +896,22 @@
       done();
       var next = f.post ? "/comments/" + f.post : "/" + f.target;
       remember(f);
-      if (!(window.ocLogin && window.ocLogin("Log in or create an account to follow " + f.what, next))) location.assign("/account?next=" + encodeURIComponent(next));
+      if (!(window.ocLogin && window.ocLogin("Log in or create an account to follow " + f.what, next, "Log in with Google to get email notifications too."))) location.assign("/account?next=" + encodeURIComponent(next));
     });
     var dlg = document.getElementById("login-dialog");
     if (dlg) dlg.addEventListener("close", function () { try { sessionStorage.removeItem(PENDING); } catch (x) { /* none */ } });
 
     if (!signedIn) return;
     bell.hidden = false;
-    bell.addEventListener("toggle", function () { if (bell.open) loadPanel(); });
-    document.addEventListener("click", function (e) { if (bell.open && !bell.contains(e.target)) bell.open = false; });
+    bell.addEventListener("toggle", function () {
+      if (!bell.open) return;
+      loadPanel();
+      if (bell.classList.contains("no-email")) {
+        bell.classList.remove("no-email");
+        try { localStorage.setItem(HINTED, "1"); } catch (x) { /* it shows again next time */ }
+      }
+    });
+    document.addEventListener("click", function (e) { if (bell.open && !bell.contains(e.target) && !(toastEl && toastEl.contains(e.target))) bell.open = false; });
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape" || !bell.open) return;
       bell.open = false;
@@ -822,6 +926,56 @@
       var row = bot && bot.closest(".scan");
       return !!row && (scan.state === "done" ? row.getAttribute("data-state") === "current" : !!row.querySelector(".scan-note:not(.scan-refused)"));
     }
+    // What is unread about this paper is read once the person has seen it: a comment when its first
+    // line has been on screen (an Issue's, for a change to it), news of the paper itself when its
+    // page is. `news` pairs each notification's comment (0: the paper itself) with the one that shows it.
+    var watched = {}, shownBy = {}, sawQueue = [], sawTimer = 0, io = null;
+    function sendSaw() {
+      var ids = sawQueue.splice(0);
+      if (!ids.length) return;
+      fetch("/notifications/read", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" }, body: new URLSearchParams({ target: target, seen: ids.join(",") }) })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || d.error) return;
+          show(d);
+          if (bell.open) loadPanel();
+        })
+        .catch(ignore);
+    }
+    function saw(ids) {
+      sawQueue = sawQueue.concat(ids);
+      clearTimeout(sawTimer);
+      sawTimer = setTimeout(sendSaw, 600);
+    }
+    function watch(news) {
+      (news || []).forEach(function (n) {
+        var key = n[0] + ":" + n[1];
+        if (watched[key]) return;
+        if (document.hidden) { unseen = true; return; }
+        if (!n[1]) { watched[key] = 1; return saw([n[0]]); }
+        var el = document.getElementById("comment-" + n[1]);
+        var head = el && el.querySelector(":scope > .cm-content > .cm-head");
+        if (!head || !window.IntersectionObserver) return;
+        watched[key] = 1;
+        if (shownBy[n[1]]) return void shownBy[n[1]].push(n[0]);
+        shownBy[n[1]] = [n[0]];
+        if (!io) {
+          var nav = document.getElementById("topNavbar");
+          io = new IntersectionObserver(function (es) {
+            es.forEach(function (e) {
+              if (!e.isIntersecting) return;
+              var id = e.target.parentElement.parentElement.id.slice(8), ids = shownBy[id] || [];
+              io.unobserve(e.target);
+              delete shownBy[id];
+              // In a tab nobody is looking at: when they come back.
+              if (document.hidden) { ids.forEach(function (c) { delete watched[c + ":" + id]; }); unseen = true; return; }
+              saw(ids);
+            });
+          }, { threshold: 1, rootMargin: "-" + (nav ? nav.offsetHeight : 0) + "px 0px 0px 0px" });
+        }
+        io.observe(head);
+      });
+    }
     var asked = 0, unseen = false;
     function load() {
       asked = Date.now();
@@ -831,6 +985,7 @@
           if (!d) return;
           var seen = (d.scans || []).filter(shows);
           unseen = document.hidden && seen.length > 0;
+          watch(d.news);
           if (unseen || !seen.length) return show(d);
           return Promise.all(seen.map(function (s) { return post("/notifications/read", { target: target, bot: s.bot }); })).catch(function () { show(d); });
         }).catch(function () { /* no count */ });
@@ -1288,6 +1443,8 @@
       }
       var all = filters && filters.querySelector('.cm-filter[data-filter=""]');
       if (all && !c.getClientRects().length) all.click();
+      var b = c.querySelector(":scope > .cm-content > .cm-body");
+      if (b) openBody(b, true);
       c.scrollIntoView({ block: "start" });
     }
     window.addEventListener("hashchange", function () { reveal(false); });
@@ -1340,6 +1497,9 @@
       var me = d && d.user;
       if (!me) return;
       var mod = me.role === "maintainer";
+      // A manuscript's uploader gets its New version and Withdraw links, and no "Claim authorship": it's theirs.
+      document.querySelectorAll("[data-not-uploader]").forEach(function (el) { el.hidden = el.getAttribute("data-not-uploader") === me.id; });
+      document.querySelectorAll("[data-uploader]").forEach(function (el) { el.hidden = el.getAttribute("data-uploader") !== me.id; });
       var author = (sec.getAttribute("data-authors") || "").split(" ").indexOf(me.id) >= 0;
       sec.querySelectorAll(".cm[data-owner]").forEach(function (c) {
         var own = c.getAttribute("data-owner") === me.id;
@@ -1364,9 +1524,11 @@
   }
 
   setupNotifications();
+  setupAutosave();
   setupComments();
   setupScans();
   renderTex();
+  setupFolds();
   setupAccountLink();
   setupLoginDialog();
   scrollToHash();
@@ -1411,7 +1573,7 @@
     var me = d && d.user;
     if (!me || me.id !== more.getAttribute("data-owner")) return;
     var a = more.querySelector("a");
-    a.href = "/authors/find";
+    a.href = "/account/papers";
     a.removeAttribute("rel");
     a.textContent = "Add or remove papers";
     more.hidden = false;

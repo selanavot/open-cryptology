@@ -1,10 +1,11 @@
 // Bot scans (scans.ts): an approved bot reports which copy of a paper it read, people ask a
-// listening bot for a run (Run now), and the paper's page shows both.
+// bot that takes requests for a run (Run now), and the paper's page shows both.
 // Run: npm --prefix worker test
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deleteAccount } from "../src/auth";
-import { testWorker, type TestWorker, type Who } from "./harness";
+import { REVIEWERS, RUNS_PERSON, runsDailyFor } from "../src/scans";
+import { MAINTAINER_ID, testWorker, type TestWorker, type Who } from "./harness";
 
 const ID = "2025/542";
 const OLD = "20250301T120000Z";
@@ -134,7 +135,7 @@ test("an older copy: a grey tick, with Run now once the bot listens", async () =
   assert.doesNotMatch(b, /Run now/, "no button for a bot that isn't taking requests");
   assert.equal((await listen(t, bot)).status, 200);
   b = await box(t);
-  assert.match(b, /<button class="btn btn-sm scan-run" type="submit" title="Up to 10 runs a day"/);
+  assert.match(b, /<button class="btn btn-sm scan-run" type="submit" title="Up to 20 runs a day"/);
 
   // a run on the copy we serve: its step is a line under what the older read left
   await put(t, bot, { state: "running", progress: "Reading 2024/123" });
@@ -148,7 +149,7 @@ test("Run now: a listening bot gets the request, and who asked is never sent", a
   paper(t);
   const bot = await approvedBot(t);
   const me = await t.person();
-  assert.equal(new URL((await runNow(t, me, bot)).headers.get("location")!, "https://x").searchParams.get("scan"), "bot_off", "the bot isn't listening yet");
+  assert.equal(new URL((await runNow(t, me, bot)).headers.get("location")!, "https://x").searchParams.get("scan"), "bot_off", "the bot has never asked for its requests");
 
   const first = (await (await listen(t, bot)).json()) as Requests;
   assert.deepEqual([first.requests, first.poll_seconds], [[], 10]);
@@ -190,25 +191,61 @@ test("Run now: a listening bot gets the request, and who asked is never sent", a
   assert.deepEqual(asker(t), [{ requested_by: me.id, state: "done" }], "a read copy can't be asked for again");
 });
 
-test("ten runs a day for an account", async () => {
+test("runs a day for an account, per bot", async () => {
   const t = await testWorker();
   const bot = await approvedBot(t);
-  const ids = Array.from({ length: 11 }, (_, i) => `2025/${700 + i}`);
+  const other = await approvedBot(t, "Other Bot");
+  RUNS_PERSON[bot.id] = 3;
+  try {
+    const ids = Array.from({ length: 4 }, (_, i) => `2025/${700 + i}`);
+    for (const id of ids) paper(t, id);
+    await listen(t, bot);
+    await listen(t, other);
+    const me = await t.person();
+    for (const id of ids.slice(0, 3)) assert.equal((await runNow(t, me, bot, id)).headers.get("location"), `/${id}?scan=asked#bot-scans`);
+    const last = ids[3];
+    const refused = await runNow(t, me, bot, last);
+    assert.equal(refused.headers.get("location"), `/${last}?scan=limit&bot=${bot.id}#bot-scans`);
+    const page = await t.get(`/${last}?scan=limit&bot=${bot.id}`);
+    assert.equal(page.headers.get("cache-control"), "no-store");
+    const b = /<section id="bot-scans"[\s\S]*?<\/section>/.exec(await page.text())![0];
+    assert.match(b, /type="submit" disabled /);
+    assert.match(b, /That’s 3 runs in 24 hours\. Try again tomorrow\./);
+    assert.match(b, /title="Up to 20 runs a day"/, "the other bot keeps its own limit");
+    assert.equal(asker(t).length, 3);
+    // the same person can still ask another bot, and someone else can ask this one
+    assert.equal((await runNow(t, me, other, last)).headers.get("location"), `/${last}?scan=asked#bot-scans`);
+    assert.equal((await runNow(t, await t.person(), bot, last)).headers.get("location"), `/${last}?scan=asked#bot-scans`);
+  } finally {
+    delete RUNS_PERSON[bot.id];
+  }
+});
+test("each bot has a daily cap for everyone together; a maintainer has no limit and doesn't count", async () => {
+  const t = await testWorker();
+  const bot = await approvedBot(t);
+  const other = await approvedBot(t, "Another bot");
+  const ids = Array.from({ length: 13 }, (_, i) => `2025/${800 + i}`);
   for (const id of ids) paper(t, id);
   await listen(t, bot);
+  await listen(t, other);
+  assert.equal(runsDailyFor(bot.id), 200);
+  assert.equal(runsDailyFor("bot-ai-reviewer"), 100);
+  // 199 runs of this bot asked for by others today, and one each of a maintainer's and of another bot's
+  const now = new Date().toISOString();
+  for (let i = 0; i < 199; i++)
+    t.d1.run("INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at) VALUES (?1, ?2, 'x', 'done', ?3, ?4, ?4)", bot.id, `2024/${1000 + i}`, `someone-${i}`, now);
+  t.d1.run("INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at) VALUES (?1, '2024/9', 'x', 'done', ?2, ?3, ?3)", bot.id, MAINTAINER_ID, now);
+  t.d1.run("INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at) VALUES (?1, '2024/8', 'x', 'done', 'someone', ?2, ?2)", other.id, now);
   const me = await t.person();
-  for (const id of ids.slice(0, 10)) assert.equal((await runNow(t, me, bot, id)).headers.get("location"), `/${id}?scan=asked#bot-scans`);
-  const last = ids[10];
-  const refused = await runNow(t, me, bot, last);
-  assert.equal(refused.headers.get("location"), `/${last}?scan=limit&bot=${bot.id}#bot-scans`);
-  const page = await t.get(`/${last}?scan=limit&bot=${bot.id}`);
-  assert.equal(page.headers.get("cache-control"), "no-store");
-  const b = /<section id="bot-scans"[\s\S]*?<\/section>/.exec(await page.text())![0];
-  assert.match(b, /type="submit" disabled /);
-  assert.match(b, /That’s 10 runs in 24 hours\. Try again tomorrow\./);
-  assert.equal(asker(t).length, 10);
-  // someone else still can
-  assert.equal((await runNow(t, await t.person(), bot, last)).headers.get("location"), `/${last}?scan=asked#bot-scans`);
+  assert.equal((await runNow(t, me, bot, ids[0])).headers.get("location"), `/${ids[0]}?scan=asked#bot-scans`, "the 200th");
+  const refused = await runNow(t, await t.person(), bot, ids[1]);
+  assert.equal(refused.headers.get("location"), `/${ids[1]}?scan=busy&bot=${bot.id}#bot-scans`);
+  assert.match(await t.text(`/${ids[1]}?scan=busy&bot=${bot.id}`), /This bot is at its limit for today\. Try again tomorrow\./);
+  // the other bot has its own
+  assert.equal((await runNow(t, me, other, ids[1])).headers.get("location"), `/${ids[1]}?scan=asked#bot-scans`);
+  // a maintainer has no limit: over the cap, and past ten of their own
+  const boss = await t.person({ maintainer: true });
+  for (const id of ids.slice(1, 13)) assert.equal((await runNow(t, boss, bot, id)).headers.get("location"), `/${id}?scan=asked#bot-scans`);
 });
 
 test("a bot's post counts as a read of the copy it is about", async () => {
@@ -371,7 +408,37 @@ test("a row's comments open as cards: where each is, its text, its score and the
   assert.equal((await t.get(`/2025/999/scans/comments?bot=${bot.id}&ids=${away}`)).status, 404);
 });
 
-test("a request nobody picked up lapses, and a run that goes quiet has failed", async () => {
+test("a bot that is away keeps its row and Run now, and the request waits for it", async () => {
+  const t = await testWorker();
+  paper(t);
+  const bot = await approvedBot(t);
+  const me = await t.person();
+  await listen(t, bot);
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+  const away = (hours: number) => t.d1.run("UPDATE scan_bots SET listening_at = ?1", ago(hours));
+  away(6);
+  assert.match(await box(t), /Not scanned yet[\s\S]*Run now/);
+  assert.equal((await runNow(t, me, bot)).headers.get("location"), `/${ID}?scan=asked#bot-scans`);
+  // days later it is still waiting, asked for once, and the bot gets it when it is back
+  t.d1.run("UPDATE scans SET requested_at = ?1, updated_at = ?1", ago(72));
+  away(78);
+  const b = await box(t);
+  assert.match(b, /Waiting for the bot/);
+  assert.doesNotMatch(b, /Run now|Scanning now/);
+  await runNow(t, await t.person(), bot);
+  assert.deepEqual(asker(t), [{ requested_by: me.id, state: "requested" }]);
+  assert.deepEqual(((await (await listen(t, bot)).json()) as Requests).requests.map((x) => x.paper), [ID]);
+
+  // gone for over a week: no row on a paper it never read, and no requests
+  const other = "2025/543";
+  paper(t, other);
+  assert.match(await box(t, other), /Run now/);
+  away(8 * 24);
+  assert.equal(await box(t, other), "");
+  assert.match((await runNow(t, me, bot, other)).headers.get("location")!, /scan=bot_off/);
+});
+
+test("a request nobody picked up in a week lapses, and a run that goes quiet has failed", async () => {
   const t = await testWorker();
   paper(t);
   const bot = await approvedBot(t);
@@ -379,7 +446,7 @@ test("a request nobody picked up lapses, and a run that goes quiet has failed", 
   await listen(t, bot);
   await runNow(t, me, bot);
   const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-  t.d1.run("UPDATE scans SET requested_at = ?1, updated_at = ?1", ago(11));
+  t.d1.run("UPDATE scans SET requested_at = ?1, updated_at = ?1", ago(8 * 1440));
   assert.deepEqual(((await (await listen(t, bot)).json()) as Requests).requests, []);
   let b = await box(t);
   assert.match(b, /Not scanned yet[\s\S]*Run now/);
@@ -396,26 +463,27 @@ test("a request nobody picked up lapses, and a run that goes quiet has failed", 
   assert.equal(asker(t).length, 1);
 });
 
-test("a registered bot that is coming soon is listed under the others until it is approved", async () => {
+test("a reviewer's row doesn't say what it received from other papers, running or not", async () => {
   const t = await testWorker();
   paper(t);
-  const soon = "bot-ai-reviewer";
-  t.d1.run("INSERT INTO users (id, custom_name, bot_bio, created_at) VALUES (?1, 'AI Reviewer', '', '2026-12-15T00:00:00Z')", soon);
-  assert.equal(await box(t), "", "it doesn't bring up the box by itself");
-
-  const bot = await approvedBot(t);
-  await put(t, bot, { state: "done" });
-  const b = await box(t);
-  assert.match(b, /AI Reviewer<\/a>\s*<span class="scan-line"><strong>Coming soon<\/strong>/);
-  assert.match(b, /href="\/contact\?topic=ai-review"/);
-  assert.ok(b.indexOf("Future Work") < b.indexOf("AI Reviewer"), "last in the list");
-  assert.doesNotMatch(b, /on this version/, "it doesn't count as a bot that could have scanned the paper");
-  assert.match(await t.text("/contact?topic=ai-review"), /<option value="ai-review" selected>/);
-  const api = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: unknown[] };
-  assert.equal(api.scans.length, 1, "the API lists scans only");
-
-  t.d1.run("UPDATE users SET bot_approved_at = '2026-12-16T00:00:00Z' WHERE id = ?1", soon);
-  assert.doesNotMatch(await box(t), /Coming soon/);
+  const bot = await approvedBot(t, "AI Reviewer");
+  REVIEWERS.add(bot.id);
+  try {
+    await listen(t, bot);
+    await put(t, bot, { state: "running", progress: "Reading the paper" });
+    let b = await box(t);
+    assert.match(b, /Reading the paper/);
+    assert.doesNotMatch(b, /Received/);
+    await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no issues found" });
+    b = await box(t);
+    assert.doesNotMatch(b, /Received/);
+    // Future Work, which links papers, still says it at zero
+    const fw = await approvedBot(t);
+    await put(t, fw, { state: "done" });
+    assert.match(await box(t), /Received no comments from other papers yet/);
+  } finally {
+    REVIEWERS.delete(bot.id);
+  }
 });
 
 test("deleting an account forgets that it asked", async () => {
@@ -437,6 +505,11 @@ test("a bot's profile shows the papers it scanned: a tile per year and a square 
   t.paper("2025/544", ["Cy"]);
   paper(t, "2024/007");
   const bot = await approvedBot(t);
+  // its bio: each line a paragraph, links kept; the page's description runs them together
+  t.d1.run("UPDATE users SET bot_bio = ?2 WHERE id = ?1", bot.id, "Reads papers. Full reviews at [our site](https://bot.example/).\r\n\r\n[Contact us](https://bot.example/contact) with feedback.");
+  const profile = await t.text(`/u/${bot.id}`);
+  assert.match(profile, /<p class="bot-bio">Reads papers\. Full reviews at <a href="https:\/\/bot\.example\/" rel="ugc noopener">our site<\/a>\.<\/p>\s*<p class="bot-bio"><a href="https:\/\/bot\.example\/contact" rel="ugc noopener">Contact us<\/a> with feedback\.<\/p>/);
+  assert.match(profile, /<meta name="description" content="Reads papers\. Full reviews at our site\. Contact us with feedback\.">/);
   const card = async (q = "") => /<section class="eprintCard bot-scanned"[\s\S]*?<\/section>/.exec(await t.text(`/u/${bot.id}${q}`))?.[0] ?? "";
   assert.equal(await card(), "", "no card before it has finished a scan");
   assert.equal((await t.get(`/u/${bot.id}/scanned/2025`)).status, 404);
@@ -468,4 +541,184 @@ test("a bot's profile shows the papers it scanned: a tile per year and a square 
   // a bot that is no longer approved shows none
   t.d1.run("UPDATE users SET bot_approved_at = NULL WHERE id = ?1", bot.id);
   assert.equal(await card(), "");
+});
+
+test("a finished run says what it found: its counts make the row a review's, and the profile's squares", async () => {
+  const t = await testWorker();
+  paper(t);
+  paper(t, "2025/543");
+  const bot = await approvedBot(t, "AI Reviewer");
+  const line = "Scan complete (Carbon): 1 high issue, already reported by Future Work; lesser issues in the full report";
+  const found = { critical: 0, high: 1, medium: 1, low: 2 };
+
+  // while running, the fields are ignored; a done report keeps them
+  assert.equal((await put(t, bot, { state: "running", summary: line, found, model: "gemini-4-carbon" })).status, 200);
+  let r = (await (await put(t, bot, { state: "done", summary: ` ${line}\n`, found, model: "gemini-4-carbon" })).json()) as { summary: string; found: Record<string, number>; model: string };
+  assert.deepEqual([r.summary, r.found, r.model], [line, found, "gemini-4-carbon"]);
+  let b = await box(t);
+  // counts but nothing posted: it found the issue, it didn't post it (a review's row: reviewRow below)
+  assert.match(b, /<span class="scan-line">Found 1 high issue<\/span>/);
+  assert.doesNotMatch(b, /scan-summary/);
+  const pub = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { summary: string; found: Record<string, number>; model: string }[] };
+  assert.deepEqual([pub.scans[0].summary, pub.scans[0].found, pub.scans[0].model], [line, found, "gemini-4-carbon"]);
+
+  // the profile's square takes the worst severity's colour and the line as its tooltip; the legend links the word
+  await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no issues found", found: { critical: 0, high: 0, medium: 0, low: 0 } }, "2025/543");
+  // medium and low are one colour, "lesser issues", never told apart
+  paper(t, "2025/544");
+  await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no high or critical issues; lesser issues in the full report", found: { critical: 0, high: 0, medium: 2, low: 1 } }, "2025/544");
+  const card = /<section class="eprintCard bot-scanned"[\s\S]*?<\/section>/.exec(await t.text(`/u/${bot.id}`))?.[0] ?? "";
+  assert.match(card, /<a class="sev-high" href="\/2025\/542" title="2025\/542 · scanned · Scan complete \(Carbon\): 1 high issue, already reported by Future Work; lesser issues in the full report"/);
+  assert.match(card, /<a href="\/2025\/543" title="2025\/543 · scanned · Scan complete \(Carbon\): no issues found"/);
+  assert.match(card, /<li><i class="sev-high"><\/i>found a <a href="\/severity#high"[^>]*>high<\/a> issue<\/li>/);
+  assert.match(card, /<a class="sev-lesser" href="\/2025\/544" title="2025\/544 · scanned · Scan complete \(Carbon\): no high or critical issues; lesser issues in the full report"/);
+  assert.match(card, /<li><i class="sev-lesser"><\/i>found <a href="\/severity">lesser issues<\/a><\/li>/);
+  assert.doesNotMatch(card, /sev-medium|sev-low|medium|\blow\b/);
+
+  // bad values are refused; a new run starts without them
+  assert.equal(await errorOf(await put(t, bot, { state: "done", found: { high: "one" } })), "bad_found");
+  assert.equal(await errorOf(await put(t, bot, { state: "done", found: [1] })), "bad_found");
+  assert.equal(await errorOf(await put(t, bot, { state: "done", summary: 7 })), "bad_summary");
+  assert.equal(await errorOf(await put(t, bot, { state: "done", model: "x".repeat(81) })), "bad_model");
+  await put(t, bot, { state: "running", progress: "Reading the paper" });
+  r = (await (await put(t, bot, { state: "done" })).json()) as typeof r;
+  assert.deepEqual([r.summary, r.found, r.model], [null, null, null]);
+  b = await box(t);
+  assert.doesNotMatch(b, /scan-summary/);
+
+  // a line with no counts is shown under the row as the bot wrote it, each severity word linked
+  await put(t, bot, { state: "done", summary: line });
+  b = await box(t);
+  assert.match(b, /<span class="scan-summary">Scan complete \(Carbon\): 1 <a class="scan-sev" href="\/severity#high" title="High: [^"]+">high<\/a> issue, already reported by Future Work; lesser issues in the full report<\/span>/);
+});
+
+test("a review's row: what it posted, each Issue on a line, the rest counted in its full report", async () => {
+  const t = await testWorker();
+  paper(t);
+  const fw = await approvedBot(t, "Future Work");
+  const bot = await approvedBot(t, "AI Reviewer");
+  const post = async (who: Who, f: Record<string, unknown>) => ((await (await t.postJson(`/api/papers/${on}/comments`, f, who)).json()) as { id: number }).id;
+  let on = ID;
+  const done = (found: Record<string, number>, comments: number[] = []) =>
+    put(t, bot, { state: "done", found, comments, model: "gemini-4-carbon", report_url: "https://review.example/2025/542" }, on);
+  // the reviewer's row, and its text
+  const row = async () => /<li class="scan[^"]*"[^>]*>(?:(?!<\/li>)[\s\S])*?AI Reviewer[\s\S]*?<\/li>/.exec(await box(t, on))?.[0] ?? "";
+  const text = (r: string) => [...`>${r}<`.matchAll(/>([^<>]*)</g)].map((m) => m[1]).join(" ").replace(/\s+/g, " ").trim();
+
+  // nothing to post: one link to the scale, and the rest left to the report, uncounted; the date stands alone on the right
+  await done({ critical: 0, high: 0, medium: 4, low: 3 });
+  let r = await row();
+  assert.equal(line(r), "No high or critical issues to post");
+  assert.match(r, /^<li class="scan scan-review" data-state="current">/);
+  assert.equal(r.match(/href="\/severity/g)?.length, 1);
+  assert.match(text(r), /Gemini 4 Carbon · Lesser issues in the full report ↗$/);
+  assert.match(r, /<a href="https:\/\/review.example\/2025\/542" rel="noopener">full report ↗<\/a>/);
+  assert.doesNotMatch(r, /Full report|Received|scan-summary/);
+  assert.doesNotMatch(text(r), /medium|low\b|\b7\b/, "no count of them");
+
+  // an Issue it opened: the headline says it posted it, and the Issue's line goes to it
+  const own = await post(bot, { kind: "issue", severity: "high", title: "Past session keys recoverable", body: "x" });
+  await done({ critical: 0, high: 1, medium: 2, low: 3 }, [own]);
+  r = await row();
+  assert.equal(line(r), "Posted 1 high issue");
+  assert.match(r, new RegExp(`<span class="scan-issue"><a class="cm-flair cm-flair-issue cm-sev cm-sev-high" href="/severity#high"[^>]*>High issue</a> <a href="#comment-${own}">Past session keys recoverable</a></span>`));
+  assert.match(text(r), /Gemini 4 Carbon · Lesser issues in the full report ↗$/);
+
+  // an issue someone else reported first (on another paper): it answered in their thread, and the line goes to their Issue
+  paper(t, (on = "2025/543"));
+  const theirs = await post(fw, { kind: "issue", severity: "high", title: "First-order leak in the refresh gadget", body: "x" });
+  const reply = await post(bot, { body: "Found independently.", reply_to: theirs });
+  await done({ critical: 0, high: 1, medium: 0, low: 0 }, [reply]);
+  r = await row();
+  assert.equal(line(r), "Posted 1 high issue");
+  assert.match(r, new RegExp(`<a href="#comment-${theirs}">First-order leak in the refresh gadget</a><span class="scan-issue-by"> · first reported by Future Work[^<]*</span>`));
+  assert.match(text(r), /Gemini 4 Carbon · Full report ↗$/);
+
+  // many: three lines, then the rest open in place
+  paper(t, (on = "2025/544"));
+  const ids = [];
+  for (const n of [1, 2, 3, 4]) ids.push(await post(bot, { kind: "issue", severity: "critical", title: `Break ${n}`, body: "x" }));
+  await done({ critical: 4, high: 0, medium: 0, low: 0 }, ids);
+  r = await row();
+  assert.equal(line(r), "Posted 4 critical issues");
+  assert.equal(r.match(/<span class="scan-issue">/g)?.length, 4);
+  assert.match(r, new RegExp(`<span class="scan-issue"><a class="scan-toggle" href="#comment-${ids[3]}"[^>]*>1 more</a></span>`));
+  assert.doesNotMatch(r, /Break 4/);
+
+  // a run on a new copy is not a review of the one we serve: back to the usual row
+  t.d1.run("UPDATE scans SET version = ?1 WHERE target = ?2", OLD, on);
+  r = await row();
+  assert.doesNotMatch(r, /scan-issue|scan-tail|scan-review/);
+});
+
+/** An original manuscript with `n` versions. */
+function manuscript(t: TestWorker, uploader: Who, id = "2026-11-15/3", n = 2) {
+  t.d1.run("INSERT INTO manuscripts (id, day, num, uploader_id, created_at) VALUES (?1, ?2, ?3, ?4, '2026-11-15T10:00:00Z')", id, id.slice(0, 10), Number(id.slice(11)), uploader.id);
+  for (let v = 1; v <= n; v++)
+    t.d1.run(
+      "INSERT INTO manuscript_versions (manuscript_id, v, title, authors, abstract, format, file_key, sha256, size, created_at) VALUES (?1, ?2, ?3, '[\"Ada\"]', 'An abstract.', 'pdf', ?4, ?5, 9, ?6)",
+      id, v, `A note, v${v}`, `manuscripts/${id}-${v}.pdf`, `sha-${v}`, `2026-11-${14 + v}T10:00:00Z`,
+    );
+}
+
+test("an original manuscript has the box too: scans by version number, Run now, requests named as manuscripts", async () => {
+  const t = await testWorker();
+  const MS = "2026-11-15/3";
+  const ada = await t.person();
+  manuscript(t, ada, MS, 10);
+  const bot = await approvedBot(t);
+  const report = (body: unknown, id = MS) => t.postJson(`/api/manuscripts/${id}/scans`, body, bot, "PUT");
+  assert.equal(await box(t, MS), "");
+  const r = await report({ state: "done", version: "https://opencryptology.test/2026-11-15/3/v9.pdf" });
+  assert.equal(r.status, 200, await r.clone().text());
+  const j = (await r.json()) as { manuscript: string; paper?: string; version: { stamp: string; url: string } };
+  assert.deepEqual([j.manuscript, j.paper, j.version], [MS, undefined, { stamp: "9", url: "https://opencryptology.test/2026-11-15/3/v9.pdf" }]);
+  assert.match(await box(t, MS), /data-state="older"[\s\S]*<a href="\/2026-11-15\/3\/v9\.pdf"/);
+  assert.equal(await errorOf(await report({ state: "done", version: "11" })), "bad_version");
+  assert.equal((await report({ state: "done" }, "2026-11-15/4")).status, 404);
+  assert.notEqual((await t.postJson(`/api/papers/${MS}/scans`, { state: "done" }, bot, "PUT")).status, 200, "a manuscript isn't a paper");
+
+  // Run now, and what the bot gets
+  await listen(t, bot);
+  assert.match(await box(t, MS), /action="\/2026-11-15\/3\/scans"/);
+  assert.equal((await runNow(t, ada, bot, MS)).headers.get("location"), `/${MS}?scan=asked#bot-scans`);
+  const q = (await (await listen(t, bot)).json()) as { requests: Record<string, unknown>[] };
+  assert.deepEqual(q.requests.map(({ requested_at: _, ...x }) => x), [
+    { manuscript: MS, manuscript_url: `https://opencryptology.test/api/manuscripts/${MS}`, version: { stamp: "10", url: `https://opencryptology.test/${MS}/v10.pdf` } },
+  ]);
+  assert.equal((await t.get(`/${MS}`)).headers.get("cache-control"), "no-store", "a run is on its way");
+  assert.equal((await report({ state: "done" })).status, 200);
+  assert.match(await box(t, MS), /data-state="current"/, "v10 is newer than v9");
+  assert.equal(((await (await t.get(`/api/manuscripts/${MS}/scans`)).json()) as { manuscript: string }).manuscript, MS);
+
+  // the bot's profile: counted apart from the ePrint papers of 2026
+  paper(t, "2026/100");
+  await put(t, bot, { state: "done" }, "2026/100");
+  const card = /<section class="eprintCard bot-scanned"[\s\S]*?<\/section>/.exec(await t.text(`/u/${bot.id}`))![0];
+  assert.match(card, /<strong>1 of 1 paper<\/strong> scanned\./);
+  assert.match(card, /1 of 1 <a href="\/manuscripts">original manuscripts<\/a> scanned\./);
+
+  t.d1.run("UPDATE manuscripts SET removed_at = '2026-12-01T00:00:00Z' WHERE id = ?1", MS);
+  assert.equal((await report({ state: "done" })).status, 404, "removed");
+});
+
+test("comments left across papers and manuscripts: each side's panel names the other", async () => {
+  const t = await testWorker();
+  paper(t);
+  manuscript(t, await t.person());
+  const MS = "2026-11-15/3";
+  const bot = await approvedBot(t);
+  const post = async (path: string, title: string) => ((await (await t.postJson(`${path}/comments`, { kind: "issue", severity: "high", title, body: "x" }, bot)).json()) as { id: number }).id;
+  const onMs = await post(`/api/manuscripts/${MS}`, "The bound fails");
+  const onPaper = await post(`/api/papers/${ID}`, "Broken by a note");
+  await put(t, bot, { state: "done", comments: [onMs] });
+  await t.postJson(`/api/manuscripts/${MS}/scans`, { state: "done", comments: [onPaper] }, bot, "PUT");
+  let b = await box(t);
+  assert.equal(line(b), `Left 1 comment on ${MS}`);
+  assert.match(await t.text(panelUrl(b)), /On<\/span> <a class="scan-card-paper" href="\/2026-11-15\/3">2026-11-15\/3<\/a><span class="scan-card-title">A note, v2</);
+  assert.match(await t.text(panelUrl(b, "got")), /From the scan of<\/span> <a class="scan-card-paper" href="\/2026-11-15\/3">/);
+  b = await box(t, MS);
+  assert.equal(line(b), `Left 1 comment on ${ID}`);
+  assert.equal(got(b), "Received 1 comment from other papers");
+  assert.match(await t.text(panelUrl(b, "got")), /From the scan of<\/span> <a class="scan-card-paper" href="\/2025\/542">/);
 });

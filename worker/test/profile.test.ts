@@ -90,7 +90,7 @@ test("an uploaded photo: stripped, shown, swapped for initials, removed", async 
   r = await save({ photo: "none" }, jpeg());
   assert.equal(r.status, 303);
 
-  const src = /<img class="avatar avatar-lg" src="([^"]+)"/.exec(await t.text("/account", me))![1];
+  const src = /value="upload" checked>\s*<img class="avatar" src="([^"]+)"/.exec(await t.text("/account", me))![1];
   assert.match(src, new RegExp(`^/u/${me.id}/avatar\\.jpg\\?v=\\d+$`));
   r = await t.get(src);
   assert.equal(r.status, 200);
@@ -138,4 +138,21 @@ test("deleting an account clears its profile; maintainers can clear one", async 
   assert.equal(r.status, 303);
   assert.deepEqual(profile(b.id), cleared);
   assert.equal(t.d1.db.prepare("SELECT action FROM mod_log WHERE target = ? ORDER BY rowid DESC").get(b.id)!.action, "clear_profile");
+});
+
+test("the settings: a page per section, with a menu of the ones the account has", async () => {
+  const t = await testWorker();
+  const me = await t.person({ name: "Ada" });
+  const menu = (page: string) => [...(/<nav class="pills" aria-label="Settings">([^]*?)<\/nav>/.exec(page)?.[1] ?? "").matchAll(/href="([^"]+)"( aria-current="page")?/g)].map((m) => m[1] + (m[2] ? " *" : ""));
+  assert.deepEqual(menu(await t.text("/account", me)), ["/account *", "/account/login", "/account/notifications", "/account/papers"]);
+  const login = await t.text("/account/login", me);
+  assert.deepEqual(menu(login), ["/account", "/account/login *", "/account/notifications", "/account/papers"]);
+  assert.match(login, /Log-in methods[^]*Delete account/);
+  assert.equal(location(await t.get("/account/maintainer", me)), "/account", "only for maintainers");
+  // Signed out: to the log-in page, and back here after.
+  assert.equal(location(await t.get("/account/notifications")), "/account?next=%2Faccount%2Fnotifications");
+  // A form that fails comes back in its own section.
+  const r = await t.form("/account/login", { action: "delete" }, me);
+  assert.equal(r.status, 422);
+  assert.match(await r.text(), /Tick the box to confirm[^]*Log-in methods/);
 });

@@ -18,6 +18,7 @@ import { pager, pageTitle, pills, reviewNav } from "./ui";
 import { messagePage, page } from "./layout";
 import { CLEAR_PROFILE, isAuthFailure, publicUsers, redirect303, requireUser, setCustomName, type Actor } from "./auth";
 import { revokeAgentsOfManuscript } from "./agentapi";
+import { queueText } from "./textjob";
 import { EVENT_COLS } from "./events";
 
 type Kind = "comment" | "manuscript" | "user";
@@ -131,6 +132,7 @@ export async function removeManuscript(env: Env, by: string, id: string, revoke:
   ]);
   const ok = (r[0].meta.changes ?? 0) > 0;
   if (ok && files.results.length) await env.PDFS.delete(files.results.map((x) => x.file_key));
+  if (ok) await queueText(env, id); // takes its text out of search (textjob.ts)
   const revoked = ok && revoke && (await revokeAgentsOfManuscript(env, id));
   return { ok, revoked };
 }

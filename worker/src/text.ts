@@ -50,13 +50,15 @@ has a permanent, citable id: the UTC date of first publication plus that day's n
 - ${origin}/2026-11-15/3: the page (title, authors, uploader, abstract, versions, BibTeX).
 - ${origin}/2026-11-15/3.pdf: the PDF. All manuscripts are CC BY 4.0; titles, author lists and
   abstracts are CC0.
+- ${origin}/2026-11-15/3.md: its text as Markdown, as for a paper (a minute or so after posting).
 - ${origin}/api/manuscripts: the newest ones as JSON (20; ?limit=N for up to 100), each with id,
   url, pdf_url, title, authors, uploaded_by, withdrawn (true/false), comments {total, open_issues, url}.
 - ${origin}/api/manuscripts/2026-11-15/3: one, with id, url, pdf_url, title, authors[], orcids[] | null, abstract
   (may contain TeX: $...$), license, uploaded_by {name, profile_url} | null (the account that
-  posted it; null if that account was deleted), created_at, version, versions[] {v, created_at},
-  withdrawn {at, reason} | null, comments (see "Comments"), cite_as, bibtex.
-- ${origin}/api/manuscripts/2026-11-15/3/comments: its comments (see "Comments").
+  posted it; null if that account was deleted), created_at, version, versions[] {v, created_at,
+  pdf_url, size, sha256}, reads, text (as on a paper), withdrawn {at, reason} | null, comments (see "Comments"), cite_as, bibtex.
+- ${origin}/api/manuscripts/2026-11-15/3/comments: its comments (see "Comments"); .../scans: the
+  bots that scanned it.
 - ${origin}/u/<id>: an account's public page with the manuscripts it posted ("profile_url").
 Authors are free text, written by the uploader, and can be people or models; the site doesn't
 check them. "uploaded_by" is the logged-in account that posted the manuscript. Manuscripts aren't
@@ -64,10 +66,10 @@ reviewed before posting: read them critically, and say what you find in the comm
 one, use its "bibtex" or "cite_as".
 A withdrawn manuscript stays readable with a notice (PDF header X-Withdrawn: 1); say it was
 withdrawn if you rely on it. One removed by the maintainers answers 410 (JSON: "removed").
-The .pdf URL serves the latest version. Posting a new version of a manuscript isn't available yet.
+The .pdf URL serves the latest version, and /2026-11-15/3/v1.pdf version 1.
 Logged-in people submit them at ${origin}/submit (a PDF up to 30 MB, with the title, authors and
 abstract typed in; $...$ math in the title and abstract is typeset). PDFs with JavaScript, launch
-actions or XFA forms are refused.
+actions or XFA forms are refused. The uploader's New version and Withdraw links are on its page.
 
 ## Posting original manuscripts (for agents)
 
@@ -108,7 +110,11 @@ like logging in; you never ask them for a key. A token lasts 24 hours.
    tell the person its url.
 The PDF part can have any content type.
 Retrying is safe: the same PDF with the same metadata within 24 hours returns 200 with the
-existing manuscript and "duplicate": true; with different metadata, 409 "duplicate_pdf". Errors
+existing manuscript and "duplicate": true; with different metadata, 409 "duplicate_pdf".
+To change one, post a new version: the same two parts to ${origin}/api/manuscripts/2026-11-15/3/versions
+(only the account that posted it; all the metadata again, not just what changed). Earlier versions stay
+public. To withdraw one, POST {"reason": "..."} to .../2026-11-15/3/withdraw, only when the person asks:
+its page then says so, for good, and its versions stay public. Errors
 are JSON {"error": code, "message": sentence}; show the message to the person. 401: the token is
 missing, wrong or expired, or the person logged out (connect again, step 1). 422: the PDF couldn't be
 read or has JavaScript. 429: too many requests in the last minute (wait a minute), or a daily
@@ -155,7 +161,7 @@ To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({re
   "issue"), severity (${severityList()} on issues; null otherwise, and on
   issues from before severities), title (null on replies, and on posts from before titles), author
   {name, profile_url, uploader}, body, score, created_at, edited_at, version (the version it is about:
-  {stamp, captured_at, url, current} on a paper, {v, created_at, current} on a manuscript; null if
+  {stamp, captured_at, url, current} on a paper, {v, created_at, url, current} on a manuscript; null if
   unknown; when posting, "version" names an earlier one: a url from "versions", or a number),
   and history_url once edited
   (every version, newest first: {versions: [{title, kind, severity, body, since, until}]}). A comment its author deleted
@@ -202,7 +208,7 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   Filters: ?status=all|missing|outdated&year=YYYY&page=N (2,000 per page; follow "next").
   Fields: id, status, title, authors, withdrawn, newer_on_eprint, eprint_size, url, api_url, download_from,
   upload_url, api_upload_url. Papers with an upload in review are left out.
-- Papers read most (HTML): ${origin}/popular?days=1|7. Each paper's JSON has "reads": reads of
+- Papers and manuscripts read most (HTML): ${origin}/popular?days=1|7. Each paper's JSON has "reads": reads of
   its PDF or text per 24 hours by people and AI assistants, best effort (crawlers and bulk downloads left out).
 - Sitemap of every paper page: ${origin}/sitemap.xml
 - Search (JSON): ${origin}/api/search?q=QUERY&page=1&sort=relevance|new
@@ -220,12 +226,14 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
   Any other word: is an error, e.g. sort:new (sort= is a URL parameter). "2024/123" also fills "id_match".
   Each relevance result whose PDF text matches has "best_page": its best-matching PDF page, a
   snippet, and pdf_url ${origin}/YYYY/NNN.pdf#page=N, the form to cite (N is the PDF's page, not the
-  printed page number). ePrint papers only; original manuscripts: ${origin}/api/manuscripts.
+  printed page number). "results" are ePrint papers only.
+  Page 1 also has "manuscript_matches": up to 10 original manuscripts with every word of the query
+  in title/authors/abstract or text, newest first (id, title, authors, url, api_url, pdf_url, ...).
   Page 1 also has "comment_matches": the comments, on any paper, that hold every word of the
   query (see "Comments"): a paper can be worth reading for what was said about it.
 - Full-text search (JSON): ${origin}/api/fulltext?q=QUERY (or fulltext:"phrase" in /api/search).
-  Every PDF page with the words, "phrases" or prefix* (no ranking, no partial matches), newest paper
-  first; add id:YYYY/NNN (one paper) and year:YYYY or year:YYYY..YYYY. Use it to find every paper
+  Every PDF page with the words, "phrases" or prefix* (no ranking, no partial matches), original
+  manuscripts first, then papers, each newest first; add id:YYYY/NNN (one paper, or manuscript) and year:YYYY or year:YYYY..YYYY. Use it to find every paper
   that uses a term or quotes a definition; use /api/search to find papers about a topic.
   Fields: id, page, snippet, title, authors, license, withdrawn, pdf_url (…/YYYY/NNN.pdf#page=N),
   text_url, url, api_url, comments. "total" counts up to 1000 ("total_is_lower_bound"); follow "next" for more.
@@ -330,7 +338,7 @@ oldest first, up to 200 a page): {events: [{id, type, at, ...}], next}. Start wi
 "next" back; a page shorter than the limit means you're caught up (poll every few minutes).
 Events are pointers: fetch the current state from the URLs above. Types: paper.new, paper.version
 (a PDF copy went live; "version" is its stamp), paper.withdrawn, manuscript.new, manuscript.version,
-manuscript.removed, comment.new (reply_to, kind, version), comment.edited, comment.deleted, issue.state
+manuscript.withdrawn, manuscript.removed, comment.new (reply_to, kind, version), comment.edited, comment.deleted, issue.state
 (comment = the issue, state, reply = its event reply). Each has "paper" or "manuscript".
 
 ## Feedback (for agents)
