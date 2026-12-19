@@ -19,6 +19,7 @@ import { loadThread, threadHasTex } from "./comments";
 import { commentInfo, commentsJson, setCommentHeaders } from "./commentinfo";
 import { authorHref, claimLink, linkedPositions } from "./authors";
 import { loadScans } from "./scans";
+import { publishedLine } from "./venues";
 import { textDoc, textJson } from "./fulltext";
 import { agentUploadLine, uploadAsk } from "./apiupload";
 import { holdable, unlisted } from "./early";
@@ -39,7 +40,7 @@ export async function paperPage(
   const orig = originalUrl(env.ORIGIN_BASE, id);
   // Everything that needs only the id starts at once: with a coalesced DB (burst.ts) these
   // queries go to D1 as one batch.
-  const parts = Promise.all([getVersions(env, id), loadThread(env, id), paperReads(env, id), linkedPositions(env, id), commentStats(env, [id])]);
+  const parts = Promise.all([getVersions(env, id), loadThread(env, id), paperReads(env, id), linkedPositions(env, id), commentStats(env, [id]), publishedLine(env, id)]);
   parts.catch(() => {}); // awaited below; not left unhandled if getPaper fails first
   const p = await getPaper(env, id);
   if (!p) {
@@ -53,7 +54,7 @@ export async function paperPage(
   const authors = parseAuthors(p.authors);
   const affs = parseAffiliations(p.affiliations);
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
-  const [[versions, thread, reads, linked, counts], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
+  const [[versions, thread, reads, linked, counts, published], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
   const scans = await loadScans(env, thread, !withdrawn);
   const title = p.title || `Withdrawn paper ${id}`;
 
@@ -78,6 +79,7 @@ export async function paperPage(
     ${affs.some(Boolean)
       ? html`${authors.map((a, i) => html`<div class="author">${authorLink(a, i)}${affs[i] && html`<span class="affiliation">, ${affs[i]}</span>`}</div>`)}${claimLink(id)}`
       : html`<p class="authors">${authors.map((a, i) => html`${i ? ", " : ""}${authorLink(a, i)}`)}${authors.length ? " · " : ""}${claimLink(id)}</p>`}
+    ${published}
     ${pdfHref && !outdated ? uploadNotice(url.searchParams.get("upload")) : ""}
     ${(!pdfHref || outdated) && uploadForm(env, p, orig, uploadNotice(url.searchParams.get("upload")))}`,
     abstract: p.abstract,

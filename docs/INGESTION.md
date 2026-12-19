@@ -93,3 +93,11 @@ The cron does **not** fetch PDFs, and nothing fetches PDFs from eprint.iacr.org.
   license from OAI `dc:rights`.
 - We never trigger Save Page Now or anything else that would make a third party fetch ePrint
   PDFs on our behalf.
+
+## Conference lists
+
+Bot profiles say how much of each conference a bot has scanned (`worker/src/venues.ts`).
+`python3 pipeline/venues.py --apply` fills `venue_papers`: the IACR proceedings and CiC from Crossref,
+each paper matched to ePrint by title and authors, then by the script's `MATCHES` (checked by hand;
+`data/venues-unmatched.txt` lists what is left). Run it by hand when proceedings appear, and now and
+then to pick up papers posted to ePrint later (`--local` for the dev database).

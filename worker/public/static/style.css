@@ -353,6 +353,7 @@ span.authorName { font-style: italic; }
 .paper-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; margin-bottom: .5rem; }
 .paper-head h4 { margin: 0; }
 .paper-head time { font-size: .925rem; color: var(--muted); }
+.paper-published { margin: -.25rem 0 .75rem; font-size: .925rem; color: var(--muted); }
 .paper-head a { text-decoration: none; }
 .paper-head a:hover .badge { color: var(--link-hover); }
 .claim-link { font-size: .875rem; white-space: nowrap; }
@@ -467,6 +468,17 @@ a.year-tile.sel { outline: 3px solid var(--link); outline-offset: 1px; }
 .home-missing a.year-tile.sel, .bot-scanned a.year-tile.sel { outline-width: 2px; }
 .yt-year { font-size: .8rem; font-weight: 600; }
 .yt-pct { font-size: .7rem; }
+.venues { list-style: none; margin: 0; padding: 0; font-size: .875rem; }
+.venues a { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) 2.6rem .5rem; align-items: center; gap: .6rem; padding: .15rem 0; color: var(--text); text-decoration: none; }
+.venues a::after { content: "›"; color: var(--muted); }
+.venues a:hover, .venues a:focus-visible { color: var(--link-hover); text-decoration: underline; }
+.venue-bar { display: flex; justify-content: space-between; height: .5rem; border-radius: 999px; background: #ddd4bf; overflow: hidden; }
+.venue-bar i { background: #40c463; }
+.venue-bar b, .venue-legend i.x { background: repeating-linear-gradient(135deg, #a7a7a7 0 2px, #cfcfcf 2px 4px); }
+.venue-legend { font-size: .8rem; }
+.rows li.venue-missing { opacity: .55; }
+.venue-pct { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.venue-page > .venue-legend { margin: .4rem 0 1rem; }
 .paper-grid { --cell: 11px; display: grid; grid-template-columns: repeat(auto-fill, var(--cell)); gap: 2px; }
 .paper-grid.small { --cell: 6px; gap: 1px; }
 .paper-grid > * { display: block; width: var(--cell); height: var(--cell); border-radius: 2px; background: #40c463; }
@@ -764,7 +776,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
    it scanned (narrower screens: between the two) */
 .bot-page { row-gap: 0; }
 .bot-page .hm-side { margin: .5rem 0 0; }
-@media (min-width: 992px) { .bot-page .hm-side { grid-column: 2; grid-row: 1 / span 2; margin: 0; } }
+@media (min-width: 992px) { .bot-page { grid-template-rows: auto 1fr; } .bot-page .hm-side { grid-column: 2; grid-row: 1 / span 2; margin: 0; } }
 /* tablets: the card is as wide as the page, so more, smaller tiles a row */
 @media (min-width: 576px) and (max-width: 991.98px) { .bot-page .year-tiles { grid-template-columns: repeat(auto-fill, minmax(3.1rem, 1fr)); } }
 
@@ -1490,3 +1502,6 @@ button[data-tip] { position: relative; }
   .nt-pills .pills a { padding: .2rem .33rem; }
 }
 @media (max-width: 359.98px) { .nav-inner:has(.nav-bell:not([hidden])) .site-logo { display: none; } }
+
+/* a bot's profile: the conference card sits above the year grid */
+.hm-side .bot-venues + .bot-scanned { margin-top: 1.5rem; }
