@@ -42,7 +42,7 @@ All of this can be had again, or isn't worth keeping:
 - **Pre-built pages** (KV namespace `open-cryptology-pages`): the crons make them again
   (`worker/src/prebuilt.ts`).
 - **Worker secrets.** Cloudflare never shows them again, so keep the values in a password manager.
-  The site has `CONTACT_FORM_TO`, `CONTACT_TO`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET`,
+  The site has `CONTACT_CC`, `CONTACT_FORM_TO`, `CONTACT_TO`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET`,
   `INDEXNOW_KEY`, `ORCID_CLIENT_SECRET` and `TURNSTILE_SECRET`.
 - **Traffic logs** (Workers Logs, Analytics Engine) and the staging database and bucket.
 - **The bots' keys to the site** (`oc_auth` in their databases): connect the bot again instead.

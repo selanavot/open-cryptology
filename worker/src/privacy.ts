@@ -66,8 +66,8 @@ export function privacyPage(env: Env): Response {
   tracking or advertising cookies.</p>
 
   <h2>Contact form and uploads</h2>
-  <p>Messages sent with the contact form are emailed to the maintainer, with your email address if you
-  choose to give one. The form uses Cloudflare Turnstile to block spam. Reports agents send to
+  <p>Messages sent with the contact form are emailed to the maintainers and their team chat, with your
+  email address if you choose to give one. The form uses Cloudflare Turnstile to block spam. Reports agents send to
   /api/feedback are emailed the same way. For paper uploads we keep a
   salted hash of your IP address to limit abuse, never the address itself.</p>
 
@@ -76,7 +76,7 @@ export function privacyPage(env: Env): Response {
   and sessions right away. What you posted stays, credited to “deleted user”.</p>
 
   <p>Questions: use the <a href="/contact">contact form</a>.</p>
-  <p class="text-muted small">Last updated 17 December 2026.</p>
+  <p class="text-muted small">Last updated 19 December 2026.</p>
 </article>`,
   });
 }
