@@ -719,3 +719,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users(email_key) WHERE emai
 UPDATE notifications SET emailed_at = at WHERE kind = 'scan' AND emailed_at IS NULL;
 CREATE INDEX IF NOT EXISTS notifications_pending ON notifications(user_id, at) WHERE read_at IS NULL AND emailed_at IS NULL;
 DROP INDEX IF EXISTS notifications_to_email;
+
+-- conference lists (2026-12): pipeline/venues.py fills it, bot profiles show it (worker/src/venues.ts).
+-- Run on an existing database with:
+--   sed -n '/^-- conference lists (2026-12)/,$p' db/schema.sql
+-- (idempotent).
+CREATE TABLE IF NOT EXISTS venue_papers (
+  venue     TEXT NOT NULL,                   -- 'crypto-2025'
+  doi       TEXT NOT NULL,                   -- the proceedings chapter's, lower case
+  title     TEXT NOT NULL,                   -- as published
+  authors   TEXT NOT NULL,                   -- JSON array of names, as published
+  paper_id  TEXT,                            -- its ePrint paper, or NULL when none was found
+  PRIMARY KEY (venue, doi)
+);
+CREATE INDEX IF NOT EXISTS venue_papers_paper ON venue_papers(paper_id);

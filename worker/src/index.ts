@@ -25,6 +25,7 @@ import { handleManuscripts, isManuscriptPath } from "./manuscripts";
 import { handleAgentApi, isAgentApiPath } from "./agentapi";
 import { handleComments, isCommentsPath } from "./comments";
 import { handleScans, isScansPath } from "./scans";
+import { isVenuePath, venuePage } from "./venues";
 import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
 import { prunePaperReads, recordPaperRead } from "./popular";
@@ -241,6 +242,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext, reach: Reach
   }
   if (isCommentsPath(path)) return handleComments(req, env, url);
   if (isScansPath(path)) return handleScans(req, env, url);
+  if (isVenuePath(path) && (req.method === "GET" || req.method === "HEAD")) return venuePage(env, url);
   if (isNotificationsPath(path)) return handleNotifications(req, env, url);
   if (isPeoplePath(path)) return handlePeople(req, env, url);
   if (isAgentApiPath(path, req)) return handleAgentApi(req, env, url);

@@ -25,6 +25,7 @@ import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, loadThread } from "./comments";
 import { loadScans, scannedCard } from "./scans";
+import { venuesCard } from "./venues";
 import { paperReads, readsJson } from "./reads";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
 import { authorHref, authorSearchHref, claimLink, linkedPositions, movePositions, papersOfPage, syncManuscript } from "./authors";
@@ -589,7 +590,11 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
   if (u.deleted) return messagePage(env, 410, "Deleted account", html`<p>This account was deleted.</p>`);
   if (u.botBio !== null) {
     const bio = botBio(u.botBio);
-    const [scanned, feed] = await Promise.all([scannedCard(env, url.origin, userId, Number(url.searchParams.get("year"))), botCommentFeed(env, userId, url)]);
+    const [scanned, venues, feed] = await Promise.all([
+      scannedCard(env, url.origin, userId, Number(url.searchParams.get("year"))),
+      venuesCard(env, url.origin, userId),
+      botCommentFeed(env, userId, url),
+    ]);
     const about = html`<header class="ms-profile-head">
     ${avatar(u, "avatar-lg")}
     <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
@@ -609,7 +614,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
       body: scanned
         ? html`<div class="hm bot-page">
   <div class="bot-about">${about}</div>
-  <aside class="hm-side">${scanned}</aside>
+  <aside class="hm-side">${scanned}${venues}</aside>
   <div class="bot-main">${activity}</div>
 </div>`
         : html`  ${about}
