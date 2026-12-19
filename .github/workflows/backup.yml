@@ -1,5 +1,5 @@
-# Off-site backup: the main database and the PDF bucket, copied every night to a private bucket
-# outside Cloudflare (scripts/backup.sh; docs/BACKUP.md says what is kept and how to restore).
+# Off-site backup: the main database and the manuscripts posted on the site, copied every night to a
+# private bucket outside Cloudflare (scripts/backup.sh; docs/BACKUP.md says what is kept and how to restore).
 # D1 answers no other query while the dump is made (some seconds), so it runs at a quiet hour, and the
 # script starts the dump between the Worker's 5-minute crons.
 # A failed run is the alert, as for the metadata harvest; a missing secret or variable fails it with
@@ -14,7 +14,7 @@ on:
       part:
         description: "What to back up"
         type: choice
-        options: [all, database, pdfs]
+        options: [all, database, manuscripts]
         default: all
 
 concurrency:
@@ -27,21 +27,16 @@ permissions:
 jobs:
   backup:
     runs-on: ubuntu-latest
-    # The first run copies every PDF (tens of GB); after that a run copies the day's few.
-    timeout-minutes: 300
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Install rclone and age
-        # age from source (checked against Go's checksum database): the runner's Ubuntu has one too
-        # old for the post-quantum keys in scripts/backup-recipients.txt.
+      - name: Install rclone
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq rclone
-          go install filippo.io/age/cmd/age@v1.4.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          rclone version | head -1 && "$(go env GOPATH)/bin/age" --version
+          rclone version | head -1
       - name: Back up
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
