@@ -17,6 +17,6 @@
   },
   "dependencies": {
     "@cloudflare/containers": "0.3.7",
-    "unpdf": "2.2.3"
+    "unpdf": "3.0.0"
   }
 }
