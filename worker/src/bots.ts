@@ -13,7 +13,7 @@ import { parseWorkflowRef, verifyGithubOidc } from "./oidc";
 import { siteOrigin } from "./seo";
 
 export const AVATAR_MAX = 128 * 1024; // an uploaded photo (bots and people)
-const BIO_MAX = 500;
+const BIO_MAX = 4000;
 const HANDLE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const PATH = "/account/bots";
 interface Bot {
@@ -34,7 +34,7 @@ const REF = /^refs\/(heads|tags)\/[^\s@]{1,200}$/;
 
 function profileFields(name = "", bio = "", website = "") {
   return html`<label>Public name <input class="form-control" name="name" value="${name}" maxlength="${NAME_MAX}" required></label>
-  <label>Public bio <span class="settings-hint">(links: [name](https://example.org))</span> <textarea class="form-control" name="bio" maxlength="${BIO_MAX}" rows="3">${bio}</textarea></label>
+  <label>Public bio <span class="settings-hint">(links: [name](https://example.org), **bold**)</span> <textarea class="form-control" name="bio" maxlength="${BIO_MAX}" rows="6">${bio}</textarea></label>
   <label>Website (optional) <input class="form-control" name="website" value="${website}" maxlength="${WEBSITE_MAX}" inputmode="url" spellcheck="false" placeholder="https://example.org"></label>
   <label>Profile picture (optional JPEG, up to 128 KB) <input class="form-control" type="file" name="picture" accept="image/jpeg"></label>`;
 }

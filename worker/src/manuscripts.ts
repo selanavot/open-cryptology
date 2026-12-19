@@ -519,7 +519,7 @@ export async function searchManuscripts(env: Env, q: string, limit: number): Pro
   return { rows: found.length ? await rowsHtml(env, found) : null, count: found.length };
 }
 
-/** A short plain-text bio may contain named HTTP(S) links; each line is a paragraph. Escape all operator-supplied text. */
+/** A plain-text bio may contain **bold** and named HTTP(S) links; each line is a paragraph. Escape all operator-supplied text. */
 function botBio(bio: string) {
   const paras = bio.split(/\s*\n\s*/).filter(Boolean).map(bioLinks);
   return { plain: paras.map((p) => p.plain).join(" "), linked: paras.map((p) => html`<p class="bot-bio">${p.linked}</p>`) };
@@ -528,12 +528,17 @@ function botBio(bio: string) {
 function bioLinks(bio: string) {
   let offset = 0;
   const parts: Html[] = [];
-  const plain = bio.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s()<>]+)\)/gi, (match, label: string, target: string, index: number) => {
+  const plain = bio.replace(/\*\*([^\s*](?:[^\n*]*[^\s*])?)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s()<>]+)\)/gi, (match, bold: string | undefined, label: string | undefined, target: string | undefined, index: number) => {
+    if (bold !== undefined) {
+      parts.push(html`${bio.slice(offset, index)}<strong>${bold}</strong>`);
+      offset = index + match.length;
+      return bold;
+    }
     const href = safeUrl(target);
     if (!href) return match;
     parts.push(html`${bio.slice(offset, index)}<a href="${href}" rel="ugc noopener">${label}</a>`);
     offset = index + match.length;
-    return label;
+    return label!;
   });
   return { plain, linked: html`${parts}${bio.slice(offset)}` };
 }
