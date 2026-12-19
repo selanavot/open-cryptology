@@ -109,6 +109,10 @@ const linkIcon = html`<svg class="provider-icon" viewBox="0 0 16 16" aria-hidden
 export const websiteChip = (url: string): Html =>
   html`<a class="id-chip" href="${url}" rel="nofollow ugc noopener">${linkIcon}<span class="visually-hidden">Website: </span>${websiteLabel(url)}</a>`;
 
+/** A bot's website, as a link under its name. */
+export const botSiteLink = (url: string): Html =>
+  html`<a class="bot-site" href="${url}" rel="nofollow ugc noopener">${linkIcon}<span class="visually-hidden">Website: </span><span>${websiteLabel(url)}</span></a>`;
+
 /** Icon + name, e.g. for a row label. */
 export const providerTag = (p: Provider): Html => html`<span class="provider-tag">${PROVIDER_ICON[p]}${PROVIDER_LABEL[p]}</span>`;
 
