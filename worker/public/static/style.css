@@ -353,6 +353,7 @@ span.authorName { font-style: italic; }
 .paper-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; margin-bottom: .5rem; }
 .paper-head h4 { margin: 0; }
 .paper-head time { font-size: .925rem; color: var(--muted); }
+.paper-published { margin: -.25rem 0 .75rem; font-size: .925rem; color: var(--muted); }
 .paper-head a { text-decoration: none; }
 .paper-head a:hover .badge { color: var(--link-hover); }
 .claim-link { font-size: .875rem; white-space: nowrap; }

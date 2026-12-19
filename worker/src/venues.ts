@@ -4,6 +4,7 @@
 // read, are the grey end of the bar.
 //   card on /u/<bot>                 a bar per conference year, most scanned first (venuesCard)
 //   GET /u/<bot>/venues/<venue>      all its papers: unscanned, then scanned, then not on ePrint
+//   on a paper's page                where it was published (publishedLine)
 import { publicUsers } from "./auth";
 import { APPROVED, listCounts } from "./counts";
 import { parseAuthors, type Env } from "./db";
@@ -20,6 +21,23 @@ const PAGE_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/venues\/([a-z]{2,12})-(\d{
 export const isVenuePath = (path: string): boolean => PAGE_RE.test(path);
 
 const venueName = (series: string, year: number) => `${SERIES[series]} ${year}`;
+
+/** "Published at CRYPTO 2025" under a paper's authors, linking to the proceedings version; "" when
+ *  it is in none of the lists. */
+export async function publishedLine(env: Env, id: string): Promise<Html | ""> {
+  const r = await env.DB.prepare("SELECT venue, doi FROM venue_papers WHERE paper_id = ?1 ORDER BY substr(venue, -4), venue, doi").bind(id).all<{ venue: string; doi: string }>();
+  // one link per conference, its first chapter
+  const found = new Map<string, string>();
+  for (const v of r.results) if (v.venue.slice(0, -5) in SERIES && !found.has(v.venue)) found.set(v.venue, v.doi);
+  if (!found.size) return "";
+  const links = [...found].map(([venue, doi], i) => {
+    const series = venue.slice(0, -5);
+    return html`${i ? ", " : ""}<a href="https://doi.org/${encodeURI(doi)}" rel="noopener">${venueName(series, Number(venue.slice(-4)))}</a>`;
+  });
+  // CiC is a journal; the others are conferences
+  const journal = [...found.keys()].every((v) => v.startsWith("cic-"));
+  return html`<p class="paper-published">Published ${journal ? "in" : "at"} ${links}</p>`;
+}
 
 interface Venue {
   venue: string;
