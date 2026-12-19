@@ -46,6 +46,8 @@ interface Cell {
   outdated: number;
   withdrawn: number;
   title: string | null;
+  /** visible comments, counted as the Discussion heading counts them */
+  comments: number;
 }
 
 /** Small JSON results kept in the colo's cache for a few minutes, so the homepage doesn't scan
@@ -83,7 +85,7 @@ export async function coverageChanged(origin: string, paperId: string): Promise<
   }
 }
 const YEARS_KEY = "years-v5";
-const CELLS_KEY = "cells-v5";
+const CELLS_KEY = "cells-v6";
 
 /** A year's counts from its (fresh) cells, the same way yearStats counts them. */
 function statOf(year: number, cells: Cell[]): YearStat {
@@ -118,15 +120,20 @@ export async function yearStats(env: Env, origin: string): Promise<YearStat[]> {
   });
 }
 
+/** Comment counts of one year's papers (?2 to ?3 bounds its ids), for a LEFT JOIN as `c`. */
+const COMMENTS = `(SELECT target, count(*) AS n FROM comments
+  WHERE target >= ?2 AND target < ?3 AND state = 'visible' AND (event IS NULL OR body != '') GROUP BY target) c ON c.target = papers.id`;
+const idBounds = (year: number) => [`${year}/`, `${year}0`] as const;
+
 async function yearCells(env: Env, year: number): Promise<Cell[]> {
   const r = await env.DB.prepare(
     `SELECT num, pdf_key IS NOT NULL AS have, withdrawn,
        ((pdf_key IS NULL OR ${STALE}) AND ${PENDING}) AS pending,
        (${STALE} AND NOT ${PENDING}) AS outdated,
-       CASE WHEN pdf_key IS NULL OR ${STALE} THEN title END AS title
-     FROM papers WHERE year = ?1 ORDER BY num`,
+       CASE WHEN pdf_key IS NULL OR ${STALE} THEN title END AS title, coalesce(c.n, 0) AS comments
+     FROM papers LEFT JOIN ${COMMENTS} WHERE year = ?1 ORDER BY num`,
   )
-    .bind(year)
+    .bind(year, ...idBounds(year))
     .all<Cell>();
   return r.results ?? [];
 }
@@ -178,37 +185,60 @@ function yearTiles(years: YearStat[], selected: number | null = null, aria = "pa
   );
 }
 
-/** One square per paper of a year, in number order, each a link to its paper. Missing and outdated
+/** How deep a square's colour is: none, 1, 2, or 3 and more comments (style.css .paper-grid.talk). */
+const level = (comments: number) => Math.min(comments, 3);
+
+/** One square per paper of a year, in number order, each a link to its paper; its colour is deeper
+ *  the more comments the paper has. Missing and outdated
  *  papers link to their upload box and are the only ones in the tab order; the rest are hidden from
  *  assistive tech. Built as one string: a year has thousands of cells. The small (homepage) grid keeps
  *  the markup light: no titles in the tooltips. */
 function paperGrid(year: number, cells: Cell[], small = false): Html {
-  let out = `<div class="paper-grid${small ? " small" : ""}">`;
+  let out = `<div class="paper-grid talk${small ? " small" : ""}">`;
+  const hidden = ` tabindex="-1" aria-hidden="true"`;
   for (const c of cells) {
     const id = canonicalId(year, c.num);
-    if (small) {
-      if (c.pending) out += `<a class="p" href="/${id}" title="${id} · upload in review" tabindex="-1" aria-hidden="true"></a>`;
-      else if (c.outdated) out += `<a class="o" href="/${id}#upload" title="${id} · may be outdated"></a>`;
-      else if (c.have) out += `<a href="/${id}" title="${id}" tabindex="-1" aria-hidden="true"></a>`;
-      else out += `<a class="m" href="/${id}#upload" title="${id} · ${c.withdrawn ? "withdrawn, " : ""}no PDF yet"></a>`;
-    } else if (c.pending) out += `<a class="p" href="/${id}" title="${esc(`${id} · upload in review · ${c.title ?? ""}`)}"></a>`;
-    else if (c.outdated) out += `<a class="o" href="/${id}#upload" title="${esc(`${id} · may be outdated: ePrint changed it after our copy · ${c.title ?? ""}`)}"></a>`;
-    else if (c.have) out += `<a href="/${id}" title="${id}${c.withdrawn ? " · withdrawn" : ""}" tabindex="-1" aria-hidden="true"></a>`;
-    else {
-      const what = c.withdrawn ? "withdrawn, no PDF yet" : "no PDF yet";
-      out += `<a class="m" href="/${id}#upload" title="${esc(`${id} · ${what} · ${c.title || (c.withdrawn ? "title unknown" : "Untitled")}`)}"></a>`;
+    const n = level(c.comments);
+    let state = "";
+    let href = `/${id}`;
+    let what = "";
+    let attrs = "";
+    let title = "";
+    if (c.pending) {
+      state = "p";
+      what = " · upload in review";
+      title = c.title ?? "";
+      if (small) attrs = hidden;
+    } else if (c.outdated) {
+      state = "o";
+      href += "#upload";
+      what = small ? " · may be outdated" : " · may be outdated: ePrint changed it after our copy";
+      title = c.title ?? "";
+    } else if (c.have) {
+      what = !small && c.withdrawn ? " · withdrawn" : "";
+      attrs = hidden;
+    } else {
+      state = "m";
+      href += "#upload";
+      what = ` · ${c.withdrawn ? "withdrawn, " : ""}no PDF yet`;
+      title = c.title || (c.withdrawn ? "title unknown" : "Untitled");
     }
+    if (c.comments) what += ` · ${c.comments} comment${c.comments === 1 ? "" : "s"}`;
+    const cls = [state, n ? `c${n}` : ""].filter(Boolean).join(" ");
+    const tip = `${id}${what}${!small && title ? ` · ${title}` : ""}`;
+    out += `<a${cls ? ` class="${cls}"` : ""} href="${href}" title="${esc(tip)}"${attrs}></a>`;
   }
   return raw(out + "</div>");
 }
 
 const legend = (cells: Cell[]) => {
   const any = (f: (c: Cell) => unknown) => cells.some(f);
-  return html`<ul class="grid-legend small">
+  return html`<ul class="grid-legend talk small">
   <li><i></i>PDF here</li>
   <li><i class="m"></i>missing</li>
   ${any((c) => c.outdated) && html`<li><i class="o"></i>may be outdated</li>`}
   ${any((c) => c.pending) && html`<li><i class="p"></i>in review</li>`}
+  ${any((c) => c.comments) && html`<li class="scale">fewer <i></i><i class="c1"></i><i class="c2"></i><i class="c3"></i> more comments</li>`}
 </ul>`;
 };
 
@@ -315,10 +345,10 @@ export async function yearPage(env: Env, url: URL, year: number): Promise<Respon
     env.DB.prepare(
       `SELECT id, num, title, authors, submitted, pdf_key IS NOT NULL AS have, withdrawn,
          ((pdf_key IS NULL OR ${STALE}) AND ${PENDING}) AS pending,
-         (${STALE} AND NOT ${PENDING}) AS outdated
-       FROM papers WHERE year = ?1 ORDER BY num`,
+         (${STALE} AND NOT ${PENDING}) AS outdated, coalesce(c.n, 0) AS comments
+       FROM papers LEFT JOIN ${COMMENTS} WHERE year = ?1 ORDER BY num`,
     )
-      .bind(year)
+      .bind(year, ...idBounds(year))
       .all<YearRow>(),
   ]);
   const rows = r.results ?? [];
