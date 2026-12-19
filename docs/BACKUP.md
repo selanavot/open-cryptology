@@ -19,7 +19,8 @@ nine tenths of the backup's files. A failed run emails the repository owner, as 
 scheduled workflow does.
 
 D1 answers no other query while the dump is made, so the site's database pauses for those seconds
-once a night.
+once a night. The script starts the dump between the Worker's 5-minute crons, so that the pause
+doesn't cut into a run that is sending notification emails.
 
 ## What is not in it
 
@@ -29,6 +30,8 @@ All of this is made again from the database and the PDFs, or isn't worth keeping
   (`.github/workflows/text.yml`).
 - **Search vectors** (Vectorize index `open-cryptology-papers`): the hourly cron embeds every paper
   after `meta.dense_cursor`; set that row to `|` to start from the first paper (`worker/src/dense.ts`).
+- **Pre-built pages** (KV namespace `open-cryptology-pages`): the crons make them again
+  (`worker/src/prebuilt.ts`).
 - **Worker secrets.** Cloudflare never shows them again, so keep the values in a password manager.
   The site has `CONTACT_FORM_TO`, `CONTACT_TO`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET`,
   `INDEXNOW_KEY`, `ORCID_CLIENT_SECRET` and `TURNSTILE_SECRET`.
@@ -92,7 +95,7 @@ npx wrangler d1 execute open-cryptology --remote --file d1.sql
 ```
 
 Then put the new database's id in `worker/wrangler.jsonc`, `worker/wrangler.text.jsonc` and the
-workflows. `to-d1` writes tables and rows first, makes the full-text tables again and fills them,
+workflows (in a new Cloudflare account, the KV namespace's id too). `to-d1` writes tables and rows first, makes the full-text tables again and fills them,
 and adds indexes and triggers last. The import is one transaction: it lands whole or not at all.
 Delete `dump.sql` and `d1.sql` when you are done: they hold the private tables in the clear.
 

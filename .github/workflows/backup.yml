@@ -1,7 +1,7 @@
 # Off-site backup: the main database and the PDF bucket, copied every night to a private bucket
 # outside Cloudflare (scripts/backup.sh; docs/BACKUP.md says what is kept and how to restore).
-# D1 answers no other query while the dump is made (some seconds), so it runs at a quiet hour, away
-# from the minutes the other jobs and the Worker's crons use.
+# D1 answers no other query while the dump is made (some seconds), so it runs at a quiet hour, and the
+# script starts the dump between the Worker's 5-minute crons.
 # A failed run is the alert, as for the metadata harvest; a missing secret or variable fails it with
 # its name (docs/BACKUP.md lists them). These logs are public: the script prints counts and sizes only.
 name: Off-site backup

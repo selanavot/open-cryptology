@@ -61,6 +61,10 @@ backup_database() {
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
+  # The export holds up the database, so start it between the Worker's crons: the 5-minute one sends
+  # notification emails, and the hourly one runs at :02 (worker/wrangler.jsonc). GitHub starts
+  # scheduled jobs late, so the workflow's own minute can't be relied on.
+  while [ $((10#$(date -u +%M) % 5)) -ne 3 ]; do sleep 5; done
   name=open-cryptology-$(date -u +%Y-%m-%dT%H%M%SZ).sql.gz.age
   node "$root/scripts/backup-db.mjs" export "$tmp/db.sql"
   gzip -9 <"$tmp/db.sql" | age -R "$recipients" -o "$tmp/$name"
