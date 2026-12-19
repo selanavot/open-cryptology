@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { testWorker } from "./harness";
 
 const ID = "2025/778";
+/** An HTML fragment's text, entities still escaped. */
+const textOf = (h: string) => h.split(/<[^>]*>/).join("");
 
 test("bold, italics and code are formatted, keeping the text as written", async () => {
   const t = await testWorker();
@@ -19,12 +21,12 @@ test("bold, italics and code are formatted, keeping the text as written", async 
   const id = Number(/comment-(\d+)/.exec(r.headers.get("location")!)![1]);
   const page = await t.text(`/${ID}`);
   const b = new RegExp(`id="comment-${id}"[\\s\\S]*?<div class="cm-body tex">([\\s\\S]*?)</div>\\s*<div class="cm-actions">`).exec(page)![1];
-  const shown = (tag: string) => [...b.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => m[1].replace(/<span class="cm-mk">.*?<\/span>|<[^>]+>/g, ""));
+  const shown = (tag: string) => [...b.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => textOf(m[1].split(/<span class="cm-mk">.*?<\/span>/).join("")));
   assert.deepEqual(shown("em"), ["vindicating release", "Let $G^*$ be"]);
   assert.deepEqual(shown("strong"), ["binding F_Com"]);
   assert.deepEqual(shown("code"), ["F_Com", "2026/032", "*not italic*"]);
   assert.match(b, /<a href="\/2026\/032">2026\/032<\/a>/);
   assert.match(b, /href="https:\/\/example\.org\/a\*b\*c"/);
-  const textContent = b.replace(/<[^>]+>/g, "").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+  const textContent = textOf(b).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
   assert.equal(textContent, text);
 });
