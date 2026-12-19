@@ -1502,5 +1502,5 @@ button[data-tip] { position: relative; }
 }
 @media (max-width: 359.98px) { .nav-inner:has(.nav-bell:not([hidden])) .site-logo { display: none; } }
 
-/* a bot's profile: the conference card sits above the year grid */
-.hm-side .bot-venues + .bot-scanned { margin-top: 1.5rem; }
+/* a bot's profile: the conference card sits below the year grid */
+.hm-side .bot-scanned + .bot-venues { margin-top: 1.5rem; }

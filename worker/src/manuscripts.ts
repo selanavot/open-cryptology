@@ -614,7 +614,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
       body: scanned
         ? html`<div class="hm bot-page">
   <div class="bot-about">${about}</div>
-  <aside class="hm-side">${venues}${scanned}</aside>
+  <aside class="hm-side">${scanned}${venues}</aside>
   <div class="bot-main">${activity}</div>
 </div>`
         : html`  ${about}
