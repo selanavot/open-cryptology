@@ -608,7 +608,7 @@ test("a review's row: what it posted, each Issue on a line, the rest counted in 
   // nothing to post: one link to the scale, and the rest left to the report, uncounted; the date stands alone on the right
   await done({ critical: 0, high: 0, medium: 4, low: 3 });
   let r = await row();
-  assert.equal(line(r), "No high or critical issues to post");
+  assert.equal(line(r), "No high or critical issues");
   assert.match(r, /^<li class="scan scan-review" data-state="current">/);
   assert.equal(r.match(/href="\/severity/g)?.length, 1);
   assert.match(text(r), /Gemini 4 Carbon · Lesser issues in the full report ↗$/);
@@ -633,6 +633,22 @@ test("a review's row: what it posted, each Issue on a line, the rest counted in 
   assert.equal(line(r), "Posted 1 high issue");
   assert.match(r, new RegExp(`<a href="#comment-${theirs}">First-order leak in the refresh gadget</a><span class="scan-issue-by"> · first reported by Future Work[^<]*</span>`));
   assert.match(text(r), /Gemini 4 Carbon · Full report ↗$/);
+
+  // a reply in someone's low Issue: a lesser issue, so it has no line, alone or beside a high one
+  paper(t, (on = "2025/545"));
+  const low = await post(fw, { kind: "issue", severity: "low", title: "Incomplete amplification proof", body: "x" });
+  const agreed = await post(bot, { body: "Found independently.", reply_to: low });
+  await done({ critical: 0, high: 0, medium: 1, low: 2 }, [agreed]);
+  r = await row();
+  assert.equal(line(r), "No high or critical issues");
+  assert.doesNotMatch(r, /scan-issue|cm-sev-low/);
+  assert.match(text(r), /Gemini 4 Carbon · Lesser issues in the full report ↗$/);
+  const high = await post(bot, { kind: "issue", severity: "high", title: "The bound fails", body: "x" });
+  await done({ critical: 0, high: 1, medium: 1, low: 2 }, [agreed, high]);
+  r = await row();
+  assert.equal(line(r), "Posted 1 high issue");
+  assert.equal(r.match(/<span class="scan-issue">/g)?.length, 1);
+  assert.doesNotMatch(r, /cm-sev-low/);
 
   // many: three lines, then the rest open in place
   paper(t, (on = "2025/544"));

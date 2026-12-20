@@ -375,18 +375,20 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     const f = c.found ?? {};
     const big = SEVERITY.filter((l) => l.key === "critical" || l.key === "high").filter((l) => (f[l.key] ?? 0) > 0);
     const many = big.reduce((k, l) => k + f[l.key], 0) === 1 ? "issue" : "issues";
+    // An Issue rated lower, such as another bot's low one this run replied in, is one of the lesser issues: not listed.
+    const issues = big.length ? c.issues.filter((i) => i.severity !== "medium" && i.severity !== "low") : [];
     const headline = !big.length
-      ? html`No <a class="scan-sev" href="/severity" title="How severity is rated">high or critical</a> issues to post`
-      : html`${c.issues.length ? "Posted" : "Found"} ${big.map((l, i) => html`${i ? " and " : ""}${f[l.key]} ${l.key}`)} ${many}`;
+      ? html`No <a class="scan-sev" href="/severity" title="How severity is rated">high or critical</a> issues`
+      : html`${issues.length ? "Posted" : "Found"} ${big.map((l, i) => html`${i ? " and " : ""}${f[l.key]} ${l.key}`)} ${many}`;
     const issueLine = (i: BotScan["issues"][number]): Html => {
       const l = SEVERITY.find((x) => x.key === i.severity);
       return html`<span class="scan-issue">${l && html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short}">${l.label} issue</a> `}<a href="#comment-${i.id}">${i.title}</a>${i.by && html`<span class="scan-issue-by"> · first reported by ${i.by}</span>`}</span>`;
     };
-    const more = c.issues.length - ISSUES_SHOWN;
+    const more = issues.length - ISSUES_SHOWN;
     const rest = (f.medium ?? 0) + (f.low ?? 0); // said, not counted: "Lesser issues in the full report"
     const report = c.report && html`<a href="${c.report}" rel="noopener">${rest ? "full report" : "Full report"} ↗</a>`;
     const tail = html`<span class="scan-tail">${c.model && html`${modelName(c.model)}${(rest || report) && " · "}`}${rest ? html`Lesser issues in the ${report || "full report"}` : report}</span>`;
-    const reviewLines = review && html`${c.issues.slice(0, ISSUES_SHOWN).map(issueLine)}${more > 0 && html`<span class="scan-issue">${toggle(`#comment-${c.issues[ISSUES_SHOWN].id}`, `${more} more`)}</span>`}${tail}`;
+    const reviewLines = review && html`${issues.slice(0, ISSUES_SHOWN).map(issueLine)}${more > 0 && html`<span class="scan-issue">${toggle(`#comment-${issues[ISSUES_SHOWN].id}`, `${more} more`)}</span>`}${tail}`;
     // What the run says about the paper, under the row, each severity word a link to what it means.
     const summary = !review && c.summary && html`<span class="scan-summary">${severityLinks(c.summary)}</span>`;
     return html`<li class="scan${review ? " scan-review" : ""}" data-state="${mark}">
