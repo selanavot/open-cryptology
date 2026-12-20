@@ -22,15 +22,15 @@ test("windows end at the top of the hour, never before SINCE; scales", () => {
 
 test("the chart labels its scale and days, and each window's count is in its tooltip", () => {
   const ends = [Date.parse("2026-12-03T17:00:00Z"), Date.parse("2026-12-04T17:00:00Z")];
-  const svg = readsChart({ ends, counts: [100, 129], total: 229, ai: 200 }, { width: 260, height: 78, axes: true, label: "x" }).value;
+  const svg = readsChart({ ends, counts: [100, 129], first: 0, total: 229, ai: 200 }, { width: 260, height: 78, axes: true, label: "x" }).value;
   assert.match(svg, />200<\/text>/);
   assert.match(svg, />0<\/text>/);
   assert.match(svg, />Dec 3<\/text>.*>Dec 4<\/text>/);
   assert.match(svg, /<title>24 h to Dec 4, 17:00 UTC: 129 reads<\/title>/);
   // a window ending at midnight is the day before's
-  const midnight = readsChart({ ends: [Date.parse("2026-12-05T00:00:00Z")], counts: [1], total: 1, ai: 1 }, { width: 260, height: 78, axes: true, label: "x" }).value;
+  const midnight = readsChart({ ends: [Date.parse("2026-12-05T00:00:00Z")], counts: [1], first: 0, total: 1, ai: 1 }, { width: 260, height: 78, axes: true, label: "x" }).value;
   assert.match(midnight, />Dec 4<\/text>/);
-  const spark = readsChart({ ends: [ends[0]], counts: [1], total: 1, ai: 1 }, { width: 96, height: 24, label: "x" }).value;
+  const spark = readsChart({ ends: [ends[0]], counts: [1], first: 0, total: 1, ai: 1 }, { width: 96, height: 24, label: "x" }).value;
   assert.doesNotMatch(spark, /<text/);
   assert.match(spark, /<title>24 h to Dec 3, 17:00 UTC: 1 read<\/title>/);
 });
@@ -124,22 +124,39 @@ test("paper pages, the paper JSON and /popular show reads in 24-hour windows up 
   assert.equal([...day.matchAll(/<g class="rc-day">/g)].length, windows(7).length);
 });
 
-test("a new paper's chart starts on the day it was submitted", async () => {
+test("a new paper's chart covers the week, greyed out until the paper arrived", async () => {
   const t = await testWorker();
-  t.paper("2026/900", ["Ada Lovelace"]);
-  t.paper("2026/901", ["Alan Turing"]);
   const end = windowsEnd();
-  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-  t.d1.run("UPDATE papers SET submitted = ?1 WHERE id = '2026/900'", day(end - 3 * DAY_MS));
-  t.d1.run("UPDATE papers SET submitted = ?1 WHERE id = '2026/901'", day(end - 1));
-  t.d1.run("INSERT INTO paper_hourly_reads (paper_id, hour, people, ai) VALUES ('2026/900', ?1, 0, 5), ('2026/901', ?1, 1, 0)", hourOf(end - 3600e3));
-  // from the first window that ends after its day began
-  const start = Date.parse(`${day(end - 3 * DAY_MS)}T00:00:00Z`);
-  const shown = windows(90).filter((e) => e > start);
-  assert.ok(shown.length >= 3 && shown.length < windows(90).length);
-  assert.equal([...(await t.text("/2026/900")).matchAll(/<g class="rc-day">/g)].length, shown.length);
-  // submitted today: the last two windows, a line rather than a dot
-  const json = (await (await t.get("/api/papers/2026/901")).json()) as { reads: { from: string; per_24h: number[] } };
-  assert.deepEqual(json.reads.per_24h, [0, 1]);
-  assert.equal(json.reads.from, new Date(end - 2 * DAY_MS).toISOString());
+  const iso = (ms: number) => new Date(ms).toISOString();
+  // submitted, then (days later) our first copy
+  const add = (id: string, submitted: number, arrived: number) => {
+    t.paper(id, ["Ada Lovelace"]);
+    t.d1.run("UPDATE papers SET submitted = ?2 WHERE id = ?1", id, iso(submitted));
+    t.d1.run("INSERT INTO versions (paper_id, stamp, r2_key, source, captured_at, added_at) VALUES (?1, ?2, ?1 || ?2, 'upload', ?2, ?2)", id, iso(arrived));
+    t.d1.run("INSERT INTO paper_hourly_reads (paper_id, hour, people, ai) VALUES (?1, ?2, 0, 5)", id, hourOf(end - 3600e3));
+  };
+  const chart = async (id: string) => (await t.text(`/${id}`)).match(/<svg class="reads-chart"[\s\S]*?<\/svg>/)![0];
+  const days = (svg: string) => [...svg.matchAll(/<g class="rc-day">/g)].length;
+  const reads = async (id: string) => ((await (await t.get(`/api/papers/${id}`)).json()) as { reads: { from: string; per_24h: number[] } }).reads;
+
+  // arrived in the last window: the week's other six are grey, and the API leaves them out
+  add("2026/901", end - 6 * DAY_MS, end - 2 * 3600e3);
+  const today = await chart("2026/901");
+  assert.match(today, /<rect class="rc-before"/);
+  assert.equal(days(today), 1);
+  assert.ok(today.includes(`>${shortDay(iso(end - 6 * DAY_MS - 1))}</text>`), "the axis starts a week back");
+  assert.deepEqual(await reads("2026/901"), { total: 5, ai: 5, from: iso(end - DAY_MS), to: iso(end), per_24h: [5] });
+
+  // arrived three windows back
+  add("2026/902", end - 6 * DAY_MS, end - 2.5 * DAY_MS);
+  const recent = await chart("2026/902");
+  assert.match(recent, /<rect class="rc-before"/);
+  assert.equal(days(recent), 3);
+  assert.deepEqual((await reads("2026/902")).per_24h, [0, 0, 5]);
+
+  // arrived over a week ago: from then on, nothing grey
+  add("2026/903", end - 15 * DAY_MS, end - 9.5 * DAY_MS);
+  const older = await chart("2026/903");
+  assert.doesNotMatch(older, /rc-before/);
+  assert.equal(days(older), Math.min(10, windows(90).length));
 });

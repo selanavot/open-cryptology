@@ -18,6 +18,7 @@ import { pageTitle, pager, paperCounts, pills, row, rows, shortAuthors, type Pap
 export const SINCE = "2026-11-27";
 /** 24-hour windows a chart covers at most. */
 export const CHART_WINDOWS = 90;
+const WEEK = 7;
 /** The cron that counts reads, as in wrangler.jsonc: every hour, just after it ends. */
 export const READS_CRON = "2 * * * *";
 /** More papers than this from one assistant address in a day is bulk downloading. */
@@ -90,32 +91,34 @@ export interface Reads {
   /** Each 24-hour window by its end (ms), oldest first, and its count. */
   ends: number[];
   counts: number[];
+  /** The window the paper arrived in: those before it couldn't hold reads. 0 when it was here already. */
+  first: number;
   total: number;
   /** Of the total, by AI assistants. */
   ai: number;
 }
 
-/** Reads of each paper in `ids` in the last `n` 24-hour windows (see windows), from the one its
- *  submission day ends in: a new paper's chart doesn't start with a long flat line. */
+/** Reads of each paper in `ids` in the last `n` 24-hour windows (see windows), from the one it
+ *  arrived in (our first copy of its PDF, often days after it was submitted), but at least a week. */
 export async function readsOf(env: Env, ids: string[], n = CHART_WINDOWS, now = Date.now()): Promise<Map<string, Reads>> {
   const out = new Map<string, Reads>();
   if (!ids.length) return out;
   const ends = windows(n, now);
-  for (const id of ids) out.set(id, { ends, counts: ends.map(() => 0), total: 0, ai: 0 });
+  for (const id of ids) out.set(id, { ends, counts: ends.map(() => 0), first: 0, total: 0, ai: 0 });
   if (!ends.length) return out;
   const end = ends[ends.length - 1];
-  const [{ results }, submitted] = await Promise.all([
+  const [{ results }, arrived] = await Promise.all([
     env.DB.prepare(
       `SELECT paper_id, hour, people, ai FROM paper_hourly_reads WHERE paper_id IN (${ids.map((_, i) => `?${i + 3}`).join(",")}) AND hour >= ?1 AND hour < ?2`,
     )
       .bind(hourOf(ends[0] - DAY_MS), hourOf(end), ...ids)
       .all<{ paper_id: string; hour: string; people: number; ai: number }>(),
     env.DB.prepare(
-      `SELECT id, substr(submitted, 1, 10) AS day FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")}) AND submitted IS NOT NULL
-       UNION ALL SELECT id, day FROM manuscripts WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")})`,
+      `SELECT id, COALESCE((SELECT min(added_at) FROM versions WHERE paper_id = papers.id), submitted) AS at FROM papers WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")})
+       UNION ALL SELECT id, created_at FROM manuscripts WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(",")})`,
     )
       .bind(...ids)
-      .all<{ id: string; day: string }>(),
+      .all<{ id: string; at: string | null }>(),
   ]);
   for (const r of results) {
     const o = out.get(r.paper_id);
@@ -127,21 +130,23 @@ export async function readsOf(env: Env, ids: string[], n = CHART_WINDOWS, now = 
     o.total += r.people + r.ai;
     o.ai += r.ai;
   }
-  for (const { id, day } of submitted.results) {
-    const o = out.get(id), start = Date.parse(`${day}T00:00:00Z`);
+  for (const { id, at } of arrived.results) {
+    const o = out.get(id), start = Date.parse(at ?? "");
     if (!o || !(start > ends[0] - DAY_MS)) continue;
-    // from the first window that ends after the paper's day began (the last two at least: a line, not a dot)
-    const first = ends.findIndex((e) => e > start);
-    const k = Math.max(0, Math.min(first < 0 ? ends.length : first, ends.length - 2));
+    const i = ends.findIndex((e) => e > start);
+    const first = i < 0 ? ends.length - 1 : i;
+    const k = Math.max(0, Math.min(first, ends.length - WEEK));
     o.ends = ends.slice(k);
     o.counts = o.counts.slice(k);
+    o.first = first - k;
   }
   return out;
 }
 
-/** Reads as the API gives them: oldest first, per 24 hours; null when there are none. */
+/** Reads as the API gives them: oldest first, per 24 hours, from the window the paper arrived in;
+ *  null when there are none. */
 export const readsJson = (r: Reads | null) =>
-  r && { total: r.total, ai: r.ai, from: new Date(r.ends[0] - DAY_MS).toISOString(), to: new Date(r.ends[r.ends.length - 1]).toISOString(), per_24h: r.counts };
+  r && { total: r.total, ai: r.ai, from: new Date(r.ends[r.first] - DAY_MS).toISOString(), to: new Date(r.ends[r.ends.length - 1]).toISOString(), per_24h: r.counts.slice(r.first) };
 
 /** One paper's reads, or null when there are none (or the table isn't there yet). */
 export async function paperReads(env: Env, id: string): Promise<Reads | null> {
@@ -240,7 +245,8 @@ export interface ChartOpts {
   label: string;
 }
 
-/** Reads per 24 hours as a wave, each window's count in its tooltip. Static SVG; hover is CSS. */
+/** Reads per 24 hours as a wave, each window's count in its tooltip; the windows before the paper
+ *  arrived are greyed out, with no line. Static SVG; hover is CSS. */
 export function readsChart(r: Reads, o: ChartOpts): Html {
   const top = niceMax(o.max ?? Math.max(1, ...r.counts));
   const left = o.axes ? 4 + 6.2 * String(fmtInt(top)).length : 2;
@@ -253,10 +259,16 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
   const x = (i: number) => left + (n > 1 ? i * step : w / 2);
   const y = (v: number) => topPad + h - (v / top) * h;
   const pts = r.counts.map((v, i) => [x(i), y(v)] as [number, number]);
-  const line = wave(pts);
+  // the wave rises from the end of the last window before the paper arrived
+  const from = Math.max(0, r.first - 1);
+  const line = wave(pts.slice(from));
   const base = topPad + h;
-  const area = `${line}L${x(n - 1).toFixed(1)},${base}L${x(0).toFixed(1)},${base}Z`;
+  const area = `${line}L${x(n - 1).toFixed(1)},${base}L${x(from).toFixed(1)},${base}Z`;
+  const before = r.first > 0
+    ? `<rect class="rc-before" x="${left}" y="${topPad}" width="${(x(from) - left).toFixed(1)}" height="${h}"/>`
+    : "";
   const days = r.ends.map((end, i) => {
+    if (i < r.first) return "";
     const x0 = Math.max(left, x(i) - step / 2), x1 = Math.min(left + w, x(i) + step / 2);
     const v = r.counts[i];
     return `<g class="rc-day"><title>${windowName(end)}: ${fmtInt(v)} read${v === 1 ? "" : "s"}</title><rect x="${x0.toFixed(1)}" y="0" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${base}" fill="transparent"/><line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${topPad}" y2="${base}"/><circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${o.axes ? 2.8 : 2}"/></g>`;
@@ -272,12 +284,9 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
       (n > 1 ? `<text x="${left + w}" y="${o.height - 2}" text-anchor="end">${endDay(r.ends[n - 1])}</text>` : "")
     : "";
   return html`<svg class="reads-chart${o.axes ? "" : " spark"}" viewBox="0 0 ${o.width} ${o.height}" width="${o.width}" height="${o.height}" role="img" aria-label="${o.label}">${raw(
-    `${axes}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>${days.join("")}`,
+    `${before}${axes}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>${days.join("")}`,
   )}</svg>`;
 }
-
-
-const WEEK = 7;
 
 /** The paper page's block: all its reads and the last 7 × 24 hours', keyed to the chart's light and
  *  dark fill (the AI/people split on hover), then the chart. */
@@ -287,7 +296,7 @@ export function readsBlock(r: Reads): Html {
     html`<span class="rs"><strong>${fmtInt(n)}</strong><span class="rs-label"><i class="rs-key ${key}"></i>${label}</span></span>`;
   return html`<div class="paper-reads">
       <a class="paper-reads-head" href="/popular" title="${split(r)} · best effort">${stat(r.total, `full-paper read${r.total === 1 ? "" : "s"}`, "all")}${week !== null && stat(week, "this week", "week")}</a>
-      ${readsChart(r, { width: 260, height: 78, axes: true, recent: week !== null ? WEEK : undefined, label: `Full-paper reads per 24 hours: ${fmtInt(r.total)} since ${endDay(r.ends[0] - DAY_MS)}${week !== null ? `, ${fmtInt(week)} in the last ${WEEK} days` : ""}` })}
+      ${readsChart(r, { width: 260, height: 78, axes: true, recent: week !== null ? WEEK : undefined, label: `Full-paper reads per 24 hours: ${fmtInt(r.total)} since ${endDay(r.ends[r.first] - DAY_MS)}${week !== null ? `, ${fmtInt(week)} in the last ${WEEK} days` : ""}` })}
     </div>`;
 }
 

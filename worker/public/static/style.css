@@ -1388,6 +1388,7 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 .reads-chart { display: block; max-width: 100%; height: auto; margin-top: .4rem; overflow: visible; }
 .reads-chart text { font-family: var(--font); font-size: 9.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 .rc-grid { stroke: var(--line); stroke-dasharray: 2 3; }
+.rc-before { fill: var(--line); opacity: .6; }
 .rc-base { stroke: var(--border); }
 .rc-area { fill: var(--nav); opacity: .35; }
 .rc-area.rc-recent { opacity: .8; }
