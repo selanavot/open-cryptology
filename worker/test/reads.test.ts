@@ -124,7 +124,7 @@ test("paper pages, the paper JSON and /popular show reads in 24-hour windows up 
   assert.equal([...day.matchAll(/<g class="rc-day">/g)].length, windows(7).length);
 });
 
-test("a new paper's chart covers the week, greyed out until the paper arrived", async () => {
+test("a new paper's chart covers the week, grey until the paper arrived", async () => {
   const t = await testWorker();
   const end = windowsEnd();
   const iso = (ms: number) => new Date(ms).toISOString();
@@ -139,10 +139,10 @@ test("a new paper's chart covers the week, greyed out until the paper arrived", 
   const days = (svg: string) => [...svg.matchAll(/<g class="rc-day">/g)].length;
   const reads = async (id: string) => ((await (await t.get(`/api/papers/${id}`)).json()) as { reads: { from: string; per_24h: number[] } }).reads;
 
-  // arrived in the last window: the week's other six are grey, and the API leaves them out
+  // arrived in the last window: the week's other six are a grey line, and the API leaves them out
   add("2026/901", end - 6 * DAY_MS, end - 2 * 3600e3);
   const today = await chart("2026/901");
-  assert.match(today, /<rect class="rc-before"/);
+  assert.match(today, /<path class="rc-line rc-before"/);
   assert.equal(days(today), 1);
   assert.ok(today.includes(`>${shortDay(iso(end - 6 * DAY_MS - 1))}</text>`), "the axis starts a week back");
   assert.deepEqual(await reads("2026/901"), { total: 5, ai: 5, from: iso(end - DAY_MS), to: iso(end), per_24h: [5] });
@@ -150,7 +150,7 @@ test("a new paper's chart covers the week, greyed out until the paper arrived", 
   // arrived three windows back
   add("2026/902", end - 6 * DAY_MS, end - 2.5 * DAY_MS);
   const recent = await chart("2026/902");
-  assert.match(recent, /<rect class="rc-before"/);
+  assert.match(recent, /<path class="rc-line rc-before"/);
   assert.equal(days(recent), 3);
   assert.deepEqual((await reads("2026/902")).per_24h, [0, 0, 5]);
 

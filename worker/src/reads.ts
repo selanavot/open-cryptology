@@ -245,8 +245,8 @@ export interface ChartOpts {
   label: string;
 }
 
-/** Reads per 24 hours as a wave, each window's count in its tooltip; the windows before the paper
- *  arrived are greyed out, with no line. Static SVG; hover is CSS. */
+/** Reads per 24 hours as a wave, each window's count in its tooltip; before the paper arrived
+ *  the line is grey, at zero. Static SVG; hover is CSS. */
 export function readsChart(r: Reads, o: ChartOpts): Html {
   const top = niceMax(o.max ?? Math.max(1, ...r.counts));
   const left = o.axes ? 4 + 6.2 * String(fmtInt(top)).length : 2;
@@ -265,7 +265,7 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
   const base = topPad + h;
   const area = `${line}L${x(n - 1).toFixed(1)},${base}L${x(from).toFixed(1)},${base}Z`;
   const before = r.first > 0
-    ? `<rect class="rc-before" x="${left}" y="${topPad}" width="${(x(from) - left).toFixed(1)}" height="${h}"/>`
+    ? `<path class="rc-line rc-before" d="M${x(0).toFixed(1)},${base}H${x(from).toFixed(1)}"/>`
     : "";
   const days = r.ends.map((end, i) => {
     if (i < r.first) return "";
@@ -284,7 +284,7 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
       (n > 1 ? `<text x="${left + w}" y="${o.height - 2}" text-anchor="end">${endDay(r.ends[n - 1])}</text>` : "")
     : "";
   return html`<svg class="reads-chart${o.axes ? "" : " spark"}" viewBox="0 0 ${o.width} ${o.height}" width="${o.width}" height="${o.height}" role="img" aria-label="${o.label}">${raw(
-    `${before}${axes}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>${days.join("")}`,
+    `${axes}${before}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>${days.join("")}`,
   )}</svg>`;
 }
 
