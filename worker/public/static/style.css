@@ -1392,6 +1392,7 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 .rc-area { fill: var(--nav); opacity: .35; }
 .rc-area.rc-recent { opacity: .8; }
 .rc-line { fill: none; stroke: #b07d00; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.rc-line.rc-before { stroke: var(--border); }
 .rc-day line { stroke: var(--muted); stroke-width: .6; opacity: 0; }
 .rc-day circle { fill: #8a4b00; opacity: 0; }
 .rc-day:hover line, .rc-day:hover circle { opacity: 1; }
