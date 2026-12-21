@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.parse
 from collections import defaultdict
 from datetime import date, timedelta
@@ -28,6 +29,7 @@ BATCH = "https://api.semanticscholar.org/graph/v1/paper/batch"
 FIELDS = "title,authors,externalIds,citationCount,year"
 MAX_URL = 3900  # the API refuses request lines over 4094 bytes
 ROTATION = 8  # weeks to search for every title once
+SEARCH_MINUTES = 75  # then save what was found; the job has 120
 
 
 def ask(url, data=None):
@@ -36,7 +38,8 @@ def ask(url, data=None):
         headers["x-api-key"] = key
     if data is not None:
         headers["Content-Type"] = "application/json"
-    return json.loads(polite_get(url, headers=headers, min_interval=1.5, timeout=60, data=data))
+    return json.loads(polite_get(url, headers=headers, min_interval=1.5, timeout=60, data=data,
+                                  max_tries=30, max_backoff=30))
 
 
 def checked(record):
@@ -125,8 +128,18 @@ def title_records(titles):
         else:
             searches.append([quoted])
     records = []
+    stop = time.monotonic() + SEARCH_MINUTES * 60
     for i, phrases in enumerate(searches, 1):
-        records += any_phrase(phrases)
+        try:
+            if time.monotonic() > stop:
+                raise FetchError(f"giving up after {SEARCH_MINUTES} minutes")
+            records += any_phrase(phrases)
+        except FetchError as e:
+            if not str(e).startswith("giving up"):
+                raise
+            # Busy: keep what was found. Papers still missing are searched for again next time.
+            log(f"::warning::Title searches stopped at {i} of {len(searches)}: {str(e)[-120:]}")
+            break
         if i % 25 == 0:
             log(f"Title searches: {i} of {len(searches)}")
     log(f"Titles: {len(titles)} papers, {len(searches)} searches, {len(records)} records")
@@ -205,8 +218,10 @@ def gather(papers, venues, known, week, every_title=False):
     # Search for the papers still missing, and for some of the others: their published version may
     # have a record of its own, with more citations.
     turn = week.toordinal() // 7 % ROTATION
-    records += title_records([p["title"] for p in papers
-                              if every_title or p["id"] not in found or int(p["id"][5:]) % ROTATION == turn])
+    missing = [p["title"] for p in papers if p["id"] not in found]
+    others = [p["title"] for p in papers
+              if p["id"] in found and (every_title or int(p["id"][5:]) % ROTATION == turn)]
+    records += title_records(missing + others)
     rows = match(papers, venues, records)
 
     found = {row[0] for row in rows}

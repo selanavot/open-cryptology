@@ -173,6 +173,17 @@ class CitationTests(unittest.TestCase):
                 citations.title_records(titles)
             self.assertEqual(denied.call_count, 1)
 
+    def test_searches_that_stop_early_keep_what_was_found(self):
+        titles = [f"Some title number {n} with several more words" for n in range(300)]
+        busy = citations.FetchError("giving up on x after 30 tries (HTTP 429)")
+        with patch.object(citations, "polite_get", side_effect=[page(paper("a")), busy]) as get:
+            self.assertEqual(citations.title_records(titles), [paper("a")])
+            self.assertEqual(get.call_count, 2)
+        with patch.object(citations, "polite_get", return_value=page(paper("a"))) as get, \
+                patch.object(citations.time, "monotonic", side_effect=[0, 1, citations.SEARCH_MINUTES * 60 + 1]):
+            self.assertEqual(citations.title_records(titles), [paper("a")])
+            self.assertEqual(get.call_count, 1)
+
     def test_nearly_identical_titles_on_the_eprint_list(self):
         for n, title in enumerate(["Sonic: Snarks from Updateable Reference Strings", "Attacks on a Cipher Part II",
                                    "Fast Hashing on Big Primes v2", "Fresh Results on Old Lattice Problems"], 2):
