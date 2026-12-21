@@ -624,6 +624,15 @@ test("a review's row: what it posted, each Issue on a line, the rest counted in 
   assert.match(r, new RegExp(`<span class="scan-issue"><a class="cm-flair cm-flair-issue cm-sev cm-sev-high" href="/severity#high"[^>]*>High issue</a> <a href="#comment-${own}">Past session keys recoverable</a></span>`));
   assert.match(text(r), /Gemini 4 Carbon · Lesser issues in the full report ↗$/);
 
+  // closed: the headline still says what the run posted, and the Issue's tag is gray and says so; reopened, it is as before
+  const setState = async (state: string) => assert.equal((await t.postJson(`/api/comments/${own}`, { state }, bot, "PATCH")).status, 200);
+  await setState("closed");
+  r = await row();
+  assert.equal(line(r), "Posted 1 high issue");
+  assert.match(r, new RegExp(`<span class="scan-issue"><a class="cm-flair cm-flair-issue cm-sev cm-sev-closed" href="/severity#high"[^>]*>High issue \\(closed\\)</a> <a href="#comment-${own}">Past session keys recoverable</a></span>`));
+  await setState("open");
+  assert.match(await row(), /cm-sev-high"[^>]*>High issue<\/a>/);
+
   // an issue someone else reported first (on another paper): it answered in their thread, and the line goes to their Issue
   paper(t, (on = "2025/543"));
   const theirs = await post(fw, { kind: "issue", severity: "high", title: "First-order leak in the refresh gadget", body: "x" });

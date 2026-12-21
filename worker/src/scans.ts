@@ -146,8 +146,8 @@ export interface BotScan {
   found: Record<string, number> | null; // and its counts of findings by severity
   model: string | null; // and the model that made it
   /** What its read's run posted here as Issues: its own, or another's Issue it answered (found independently), with
-   *  that Issue's title and severity and who opened it. A review's row lists them. */
-  issues: { id: number; title: string; severity: string | null; by: string | null }[];
+   *  that Issue's title and severity, who opened it and whether it is closed. A review's row lists them. */
+  issues: { id: number; title: string; severity: string | null; by: string | null; closed: boolean }[];
 }
 export interface Scans {
   target: string;
@@ -278,7 +278,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
       if (!issue || issue.kind !== "issue" || issue.state !== "visible" || seen.has(issue.id)) continue;
       seen.add(issue.id);
       const by = issue.user_id === row.bot.id ? null : ((t.people.get(issue.user_id) ?? others.get(issue.user_id))?.displayName ?? null);
-      row.issues.push({ id: issue.id, title: issue.title ?? "", severity: issue.severity, by });
+      row.issues.push({ id: issue.id, title: issue.title ?? "", severity: issue.severity, by, closed: issue.issue_state === "closed" });
     }
   }
   const order = ["current", "older", "none"];
@@ -382,7 +382,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
       : html`${issues.length ? "Posted" : "Found"} ${big.map((l, i) => html`${i ? " and " : ""}${f[l.key]} ${l.key}`)} ${many}`;
     const issueLine = (i: BotScan["issues"][number]): Html => {
       const l = SEVERITY.find((x) => x.key === i.severity);
-      return html`<span class="scan-issue">${l && html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short}">${l.label} issue</a> `}<a href="#comment-${i.id}">${i.title}</a>${i.by && html`<span class="scan-issue-by"> · first reported by ${i.by}</span>`}</span>`;
+      return html`<span class="scan-issue">${l && html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${i.closed ? "closed" : l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short}">${l.label} issue${i.closed && " (closed)"}</a> `}<a href="#comment-${i.id}">${i.title}</a>${i.by && html`<span class="scan-issue-by"> · first reported by ${i.by}</span>`}</span>`;
     };
     const more = issues.length - ISSUES_SHOWN;
     const rest = (f.medium ?? 0) + (f.low ?? 0); // said, not counted: "Lesser issues in the full report"
