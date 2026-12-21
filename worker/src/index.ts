@@ -15,6 +15,7 @@ import { privacyPage } from "./privacy";
 import { severityPage } from "./severity";
 import { llmsTxt, robotsTxt } from "./text";
 import { handleFeedback, isFeedbackPath } from "./feedback";
+import { emailBrowserReports, handleBrowserReport, pruneBrowserReports, REPORT_PATH } from "./browserreports";
 import { apiFulltext, serveText, serveTextPage } from "./fulltext";
 import { indexNowKeyFile, pingIndexNow } from "./indexnow";
 import { siteOrigin, sitemap, textSitemap } from "./seo";
@@ -247,6 +248,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext, reach: Reach
   if (isPeoplePath(path)) return handlePeople(req, env, url);
   if (isAgentApiPath(path, req)) return handleAgentApi(req, env, url);
   if (isFeedbackPath(path)) return handleFeedback(req, env, url);
+  if (path === REPORT_PATH) return handleBrowserReport(req, env, url);
   if (isAuthPath(path)) return handleAuth(req, env, url, ctx);
   if (path === "/account/bots") return handleBots(req, env, url);
   if (path === "/api/bots/token") return botToken(req, env, url);
@@ -434,7 +436,7 @@ export default {
             console.error("paper read", e instanceof Error ? e.message : String(e));
           }),
         );
-      if (!isGet && res.status < 400) {
+      if (!isGet && res.status < 400 && u.pathname !== REPORT_PATH) {
         // Something may have changed: tell the people who follow it (notify.ts), and make the
         // pre-built pages it touched again (prebuilt.ts).
         ctx.waitUntil(notifyPeople(reqEnv));
@@ -489,6 +491,13 @@ export default {
         sweep(env, origin).then(
           (r) => console.log("pre-built sweep", JSON.stringify(r)),
           (e) => console.error("pre-built sweep failed", e instanceof Error ? e.message : String(e)),
+        ),
+      );
+      // What breaks in visitors' browsers: tell the maintainer (browserreports.ts).
+      ctx.waitUntil(
+        emailBrowserReports(env).then(
+          (n) => n && console.log("browser reports emailed", n),
+          (e) => console.error("browser reports email failed", e instanceof Error ? e.message : String(e)),
         ),
       );
       ctx.waitUntil(
@@ -557,6 +566,7 @@ export default {
     );
     // Review emails are throttled per upload; this sends one for uploads queued since the last.
     if (env.SITE_URL) ctx.waitUntil(notifyReview(env, env.SITE_URL));
+    ctx.waitUntil(pruneBrowserReports(env).then(() => {}, (e) => console.error("browser reports prune failed", e instanceof Error ? e.message : String(e))));
     // Old read events (the hourly counts are kept for good).
     ctx.waitUntil(
       prunePaperReads(env)

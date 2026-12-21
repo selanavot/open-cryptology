@@ -733,3 +733,19 @@ CREATE TABLE IF NOT EXISTS venue_papers (
   PRIMARY KEY (venue, doi)
 );
 CREATE INDEX IF NOT EXISTS venue_papers_paper ON venue_papers(paper_id);
+
+-- browser reports (2026-12): what breaks in visitors' browsers (worker/src/browserreports.ts). Run on
+-- an existing database, before the code that needs it, with:
+--   sed -n '/^-- browser reports (2026-12)/,$p' db/schema.sql
+-- (idempotent). A visitor's latest report of a problem; deleted after 30 days.
+CREATE TABLE IF NOT EXISTS browser_reports (
+  problem    TEXT NOT NULL,                  -- 'blocked form-action /auth/github' | 'script /static/app.js:7'
+  visitor    TEXT NOT NULL,                  -- salted hash of the IP
+  at         TEXT NOT NULL,
+  page       TEXT NOT NULL,                  -- path only
+  browser    TEXT NOT NULL,                  -- user-agent
+  detail     TEXT NOT NULL,                  -- a script error's message, in this browser's words; else ''
+  emailed_at TEXT,                           -- when the maintainer was told about the problem
+  PRIMARY KEY (problem, visitor)
+);
+CREATE INDEX IF NOT EXISTS browser_reports_at ON browser_reports(at);
