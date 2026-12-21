@@ -109,10 +109,16 @@ The **Semantic Scholar citations** workflow (`.github/workflows/citations.yml`) 
 `CLOUDFLARE_API_TOKEN` and main D1 database as the metadata harvest. Set the repository
 secret `S2_API_KEY` to a [Semantic Scholar API key](https://www.semanticscholar.org/product/api)
 for a dedicated quota. Without a key, the job shares the public quota and may get throttled.
-One client follows the [bulk search](https://api.semanticscholar.org/api-docs/graph) continuation
-tokens for the IACR ePrint venue, then for each conference and journal in `PUBLISHED` (a paper
-known there as published is filed under its venue), spacing calls by at least two seconds. It backs off on 429
-and server errors, and stops on 403. No PDF downloads or per-paper lookups.
+Each run makes three kinds of requests to the [Semantic Scholar API](https://api.semanticscholar.org/api-docs/graph),
+at least 1.5 seconds apart:
+
+1. Its whole IACR ePrint list.
+2. The records matched in earlier weeks that aren't on that list, by ID, 500 per request.
+3. Title searches, about 50 titles per request, for the papers still without a match, wherever
+   they were published. An eighth of the matched papers are searched for too, in turn, since a
+   published version can have a record of its own. Tick **every_title** to search for all of them.
+
+It backs off on 429 and server errors, and stops on 403. No PDF downloads.
 
 Before merging, confirm the production account and the main `DB` binding
 (`open-cryptology`). Apply only the table and index below. Use `--command` for
@@ -146,9 +152,11 @@ tests with `python3 -I pipeline/test_citations.py`.
 
 The sync considers live ePrint papers only. It prefers a known DOI from `venue_papers`,
 then an exact normalized title and an author in common (family name and first initial, since
-Semantic Scholar often has only initials). Records that fit several papers are skipped. When it
-holds both the preprint and the published version, the one with more citations is used; they are
-never added up. Counts belong to the Semantic Scholar record, which may include a published
+Semantic Scholar often has only initials). A paper with neither may take a record on the ePrint
+list with a nearly identical title, all the same authors, the same year (within one) and the same
+numbers in the title. Records that fit several papers are skipped. When Semantic Scholar holds
+both the preprint and the published version, the one with more citations is used; they are never
+added up. Counts belong to the Semantic Scholar record, which may include a published
 version. Credit [Semantic Scholar](https://www.semanticscholar.org/) when displaying them.
 
 The paper page and `/api/papers/YYYY/NNN` read the latest count from D1. Both link to
