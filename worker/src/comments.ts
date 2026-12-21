@@ -162,7 +162,7 @@ export async function botCommentFeed(env: Env, userId: string, url: URL): Promis
       const excerpt = Array.from(c.excerpt);
       const label = c.reply_to !== null ? "Reply" : KIND_LABEL[c.kind];
       return html`<article class="bot-feed-item">
-        <div class="bot-feed-meta">${c.reply_to === null && c.kind === "issue" ? issueChip(c.severity) : html`<span class="cm-flair cm-flair-${c.kind}">${label}</span>`}
+        <div class="bot-feed-meta">${c.reply_to === null && c.kind === "issue" ? issueChip(c.severity, false) : html`<span class="cm-flair cm-flair-${c.kind}">${label}</span>`}
           <a href="/${c.target}">${c.paper_title}</a></div>
         <h3><a href="${permalink}">${c.title || (c.reply_to !== null ? "Reply in discussion" : "Comment in discussion")}</a></h3>
         <p>${excerpt.length > 280 ? excerpt.slice(0, 280).join("").trimEnd() + "…" : c.excerpt}</p>
@@ -672,12 +672,17 @@ function flairs(t: Thread, p: Person): Html {
   return html`${p.botBio !== null && BOT_FLAIR}${t.authors?.has(p.id) ? AUTHOR_FLAIR : ""}${p.id === t.uploader ? html`<span class="cm-flair cm-flair-op" title="Uploaded this manuscript">OP</span>` : ""}`;
 }
 
-/** An Issue's chip: with its severity, linked to what the level means. */
-export function issueChip(severity: string | null): Html {
+/** Said before the severity of an Issue a bot posted: people read the severity as a verdict. */
+export const AI_FINDING = "Unverified AI finding";
+
+/** An Issue's chip: with its severity, linked to what the level means. `bot`: a bot posted it, and the page
+ *  doesn't already say so (its own profile does). */
+export function issueChip(severity: string | null, bot: boolean): Html {
   const l = severityLevel(severity);
+  const ai = bot ? `${AI_FINDING} · ` : "";
   return l
-    ? html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${l.label} issue</a>`
-    : html`<span class="cm-flair cm-flair-issue">${KIND_LABEL.issue}</span>`;
+    ? html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${ai}${l.label} issue</a>`
+    : html`<span class="cm-flair cm-flair-issue">${ai}${KIND_LABEL.issue}</span>`;
 }
 
 const STATE_LABEL: Record<IssueState, string> = { open: "Open", closed: "Closed" };
@@ -687,16 +692,18 @@ const EVENT_TEXT: Record<string, string> = {
   "state:open": "reopened this",
 };
 
-/** An Issue's line under its title, in words: "High issue · Open". The severity links to what the
+const AI_LINE = html`<span>${AI_FINDING}</span><span class="cm-dot">·</span>`;
+
+/** An Issue's line under its title, in words: "High issue · Open", after "Unverified AI finding" on a bot's. The severity links to what the
  *  level means; the history page shows it alone. Next to the state is its toggle, hidden: app.js
  *  shows it (and hides the word) to the poster, the paper's authors and maintainers, but not to
  *  the poster once an author or a maintainer changed the state (data-locked). A click asks first
  *  (app.js). */
-function issueLine(severity: string | null, c?: Pick<Row, "issue_state">, locked = false): Html {
+function issueLine(severity: string | null, bot: boolean, c?: Pick<Row, "issue_state">, locked = false): Html {
   const l = severityLevel(severity);
-  const sev = l
+  const sev = html`${bot && AI_LINE}${l
     ? html`<a class="cm-sev-word cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${l.label} issue</a>`
-    : html`<span class="cm-sev-word">${KIND_LABEL.issue}</span>`;
+    : html`<span class="cm-sev-word">${KIND_LABEL.issue}</span>`}`;
   if (!c) return html`<div class="cm-issue-line">${sev}</div>`;
   const st = c.issue_state === "closed" ? "closed" : "open";
   return html`<div class="cm-issue-line">${sev}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}" data-st="state">${STATE_LABEL[st]}</span><span class="cm-st-ctl" data-ctl="poster"${locked ? " data-locked" : ""} hidden><span class="cm-seg cm-st-seg" role="group" aria-label="State">${ISSUE_STATES.map(
@@ -892,7 +899,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
   ${gutter}
   <div class="cm-content">
     <div class="cm-head">${live ? html`<a class="cm-name" href="/u/${live.id}">${live.displayName}</a>${flairs(t, live)}` : html`<span class="cm-name cm-name-gone">deleted user</span>`}<span class="cm-dot">·</span>${time}${c.edited_at && !deleted ? html`<span class="cm-dot">·</span><a class="cm-edited" href="/comments/${c.id}/history" rel="nofollow" title="${day(c.edited_at)}: see earlier versions">edited</a>` : ""}${versionNote(t, c, parent)}</div>
-    ${deleted ? html`<div class="cm-body cm-body-gone">Comment deleted</div>` : html`${post && c.title ? postTitle(c.title) : ""}${issue ? issueLine(c.severity, c, lockedForPoster(t, c)) : ""}<div class="cm-body tex">${bodyHtml(c.body, t)}</div>
+    ${deleted ? html`<div class="cm-body cm-body-gone">Comment deleted</div>` : html`${post && c.title ? postTitle(c.title) : ""}${issue ? issueLine(c.severity, !!live && live.botBio !== null, c, lockedForPoster(t, c)) : ""}<div class="cm-body tex">${bodyHtml(c.body, t)}</div>
     ${actions()}`}
     ${inner}${more?.get(c.id) ? html`<a class="cm-more" href="/${t.target}?thread=${c.id}#comment-${c.id}">${more.get(c.id)} more ${more.get(c.id) === 1 ? "reply" : "replies"}</a>` : ""}
   </div>
@@ -912,14 +919,14 @@ export function commentsByIdQuery(env: Env, ids: string, userId: string): D1Prep
   ).bind(ids, userId);
 }
 
-/** A post as a card outside its thread (the Bot scans box, scans.ts): where it is, its title and
+/** A bot's post as a card outside its thread (the Bot scans box, scans.ts): where it is, its title and
  *  text, the vote arrows (app.js posts them; `mine` is the reader's own vote) and a way to its
  *  discussion. Mentions stay as written: there is no thread here to resolve them against. */
 export function commentCard(c: Row, o: { where: Html | ""; mine: number; replies: number }): Html {
   const l = severityLevel(c.severity);
   const st = c.issue_state === "closed" ? "closed" : "open";
   // An Issue's line as in its thread, without the controls that change its state.
-  const issue = html`<div class="cm-issue-line">${l
+  const issue = html`<div class="cm-issue-line">${AI_LINE}${l
     ? html`<a class="cm-sev-word cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short} (What the levels mean)">${l.label} issue</a>`
     : html`<span class="cm-sev-word">${KIND_LABEL.issue}</span>`}<span class="cm-dot">·</span><span class="cm-st cm-st-${st}">${STATE_LABEL[st]}</span></div>`;
   return html`<article class="scan-card" data-comment="${c.id}">
@@ -1244,7 +1251,7 @@ async function historyPage(env: Env, url: URL, id: number): Promise<Response> {
     const i = h.first + k;
     return html`<article class="cm-version">
     <div class="cm-head"><span class="cm-version-when">${i === 0 ? "Current" : i === h.total - 1 && !h.lost ? "Original" : "Earlier"} · <time datetime="${v.since}">${day(v.since)}</time></span></div>
-    ${top && v.title ? postTitle(v.title) : ""}${top && v.kind === "issue" ? issueLine(v.severity) : ""}<div class="cm-body tex">${bodyHtml(v.body, { people, authors })}</div>
+    ${top && v.title ? postTitle(v.title) : ""}${top && v.kind === "issue" ? issueLine(v.severity, !!p && p.botBio !== null) : ""}<div class="cm-body tex">${bodyHtml(v.body, { people, authors })}</div>
   </article>`;
   })}
   ${h.lost && html`<p class="text-muted small">Earlier versions weren’t kept.</p>`}

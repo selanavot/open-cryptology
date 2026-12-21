@@ -485,10 +485,10 @@ a.year-tile.sel { outline: 3px solid var(--link); outline-offset: 1px; }
 .paper-grid .m { background: #ddd4bf; }
 .paper-grid .o { background: #ffc72c; }
 .paper-grid .p { background: #79b8ff; }
-/* a bot's profile grid (scans.ts): the worst a read found. Only critical and high are warm; medium and low are one,
+/* a bot's profile grid (scans.ts): the worst a read found. Only critical is red, high is ochre; medium and low are one,
    "lesser", a quiet green beside the green of a read that found nothing */
 .paper-grid .sev-critical, .grid-legend i.sev-critical { background: #bd6452; }
-.paper-grid .sev-high, .grid-legend i.sev-high { background: #dd9a86; }
+.paper-grid .sev-high, .grid-legend i.sev-high { background: #b98a2f; }
 .paper-grid .sev-lesser, .grid-legend i.sev-lesser { background: #9ccfa8; }
 .paper-grid a:hover, .paper-grid a:focus-visible { background: var(--link-hover); outline: none; }
 .grid-head { display: flex; align-items: center; justify-content: center; gap: .25rem; }
@@ -901,7 +901,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .scan-line .cm-flair { margin-left: .25rem; vertical-align: .08em; }
 /* what a finished run says about the paper (a review's line), under the row; its severity words link to /severity */
 .scan-summary { grid-column: 1 / -1; font-size: .875rem; }
-.scan-summary .scan-sev, .scan-summary .scan-sev:visited { color: #7a1f12; text-decoration: underline dotted; }
+.scan-summary .scan-sev, .scan-summary .scan-sev:visited { color: inherit; text-decoration: underline dotted; }
 /* its second line: the comments scans of other papers left on this page */
 .scan-issue { grid-column: 1 / -1; font-size: .9rem; }
 .scan-issue .cm-flair { margin-right: .15rem; vertical-align: .08em; }
@@ -1118,9 +1118,9 @@ a.cm-menu-item { text-decoration: none; }
   border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); font-size: .72rem; font-weight: 700;
   letter-spacing: .02em; line-height: 1.2; color: var(--muted); cursor: pointer;
 }
-.cm-issue-switch input { margin: 0; width: .8rem; height: .8rem; accent-color: #8f2a1c; cursor: pointer; }
+.cm-issue-switch input { margin: 0; width: .8rem; height: .8rem; accent-color: #6b4a00; cursor: pointer; }
 .cm-issue-switch:hover { background: #f2f1ec; color: var(--text); }
-.cm-issue-switch.is-on { color: #8f2a1c; background: #fbe9e4; box-shadow: none; }
+.cm-issue-switch.is-on { color: #6b4a00; background: #f8ebc6; box-shadow: none; }
 .cm-issue-switch:has(input:focus-visible) { box-shadow: 0 0 0 .2rem var(--focus); }
 .cm-filter {
   display: inline-block; padding: .32rem .7rem; border: 0; border-radius: 999px; background: none;
@@ -1160,7 +1160,7 @@ a.cm-menu-item { text-decoration: none; }
   width: max-content; max-width: min(17rem, 80vw); padding: .45rem .6rem; border-radius: .35rem; background: var(--text); color: #fff;
   font-size: .8rem; font-weight: 400; line-height: 1.35; text-align: left; white-space: normal;
 }
-.cm-flair-issue { color: #8f2a1c; background: #fbe9e4; }
+.cm-flair-issue { color: #6b4a00; background: #f8ebc6; }
 .cm-post-title { font-size: 1.02rem; font-weight: 650; line-height: 1.35; margin: .15rem 0 .2rem; overflow-wrap: break-word; }
 .cm-post-title > .cm-flair { display: inline-block; margin-right: .45rem; vertical-align: .12em; }
 .cm-filters { display: flex; flex-wrap: wrap; gap: .2rem; margin: -.5rem 0 .2rem -.3rem; }
@@ -1182,15 +1182,15 @@ a.cm-filter, a.cm-filter:hover { text-decoration: none; }
 .cm-thread[data-show="issue"] > [data-state="closed"][data-severity="medium"] { order: 3; }
 .cm-thread[data-show="issue"] > [data-state="closed"][data-severity="low"] { order: 4; }
 
-/* an Issue's line under its title (comments.ts), in words: its severity in its red, then open
+/* an Issue's line under its title (comments.ts), in words: its severity in its colour, then open
    (green) or closed */
 .cm-issue-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .3rem; margin: -.1rem 0 .3rem; font-size: .82rem; color: var(--muted); }
 .cm-sev-word { font-weight: 650; }
 a.cm-sev-word, a.cm-sev-word:visited { text-decoration: none; }
 a.cm-sev-word:hover { text-decoration: underline; }
 .cm-sev-word.cm-sev-critical { color: #74190d; }
-.cm-sev-word.cm-sev-high { color: #7a1f12; }
-.cm-sev-word.cm-sev-medium { color: #8f2a1c; }
+.cm-sev-word.cm-sev-high { color: #6b4a00; }
+.cm-sev-word.cm-sev-medium { color: #665423; }
 .cm-sev-word.cm-sev-low { color: #4d4538; }
 .cm-st { white-space: nowrap; }
 .cm-st.cm-st-open { color: #2f5d3a; font-weight: 600; }
@@ -1256,18 +1256,18 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .bot-feed-meta, .bot-feed-stats { color: var(--muted); font-size: .82rem; }
 .bot-feed-meta { display: flex; align-items: baseline; gap: .5rem; }
 .bot-feed-meta .cm-flair { flex: none; background-color: var(--sand-2); }
-.bot-feed-meta .cm-flair-issue { background-color: #fbe9e4; }
+.bot-feed-meta .cm-flair-issue { background-color: #f8ebc6; }
 .bot-feed-item h3 { font-size: 1.05rem; margin: .4rem 0 .25rem; }
 .bot-feed-item h3 a { color: var(--text); }
 .bot-feed-item p { margin: 0 0 .4rem; }
 
 /* severity of an Issue (severity.ts): the chip on a post, the picker's checked chip, /severity.
-   One family of warm reds, stronger for more severe; after .bot-feed-meta so these win there. */
+   Red is for critical only; the rest are ochre to sand, stronger for more severe; after .bot-feed-meta so these win there. */
 a.cm-sev, a.cm-sev:visited { text-decoration: none; }
 a.cm-sev:hover { text-decoration: underline; }
 .cm-flair.cm-sev-critical, .cm-seg .cm-sev-critical input:checked + span { color: #74190d; background: #f2c6ba; box-shadow: inset 0 0 0 1px #c0503c; }
-.cm-flair.cm-sev-high, .cm-seg .cm-sev-high input:checked + span { color: #7a1f12; background: #f6d5cc; }
-.cm-flair.cm-sev-medium, .cm-seg .cm-sev-medium input:checked + span { color: #8f2a1c; background: #fbe9e4; }
+.cm-flair.cm-sev-high, .cm-seg .cm-sev-high input:checked + span { color: #6b4a00; background: #f3d995; }
+.cm-flair.cm-sev-medium, .cm-seg .cm-sev-medium input:checked + span { color: #665423; background: #f8ebc6; }
 .cm-flair.cm-sev-low, .cm-seg .cm-sev-low input:checked + span { color: #4d4538; background: var(--sand-3); }
 .severity-draft { background: var(--sand); border-left: 4px solid var(--nav); padding: .6rem .85rem; }
 .severity-level { margin: 1.25rem 0; scroll-margin-top: calc(var(--nav-h) + 1rem); }
