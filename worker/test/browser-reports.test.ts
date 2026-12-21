@@ -19,12 +19,15 @@ const post = (t: TestWorker, body: unknown, ip = "192.0.2.1", ua = IPHONE) =>
   );
 const rows = (t: TestWorker) => t.d1.rows<{ problem: string; page: string }>("SELECT problem, page FROM browser_reports ORDER BY problem");
 
-test("the policy blocking our own address is emailed after one visitor, then not again for a week", async () => {
+test("the policy blocking our own address is emailed after one visitor, then not again for a week", async (c) => {
   const t = await testWorker();
   assert.equal((await post(t, csp({}))).status, 204);
   assert.deepEqual(rows(t), [{ problem: "blocked form-action /auth/github", page: "/2026/1229" }]);
   const now = Date.now();
+  const logged = c.mock.method(console, "error", () => {});
   assert.equal(await emailBrowserReports(t.env, now), 1);
+  assert.deepEqual(logged.mock.calls.map((x) => x.arguments), [["browser report: blocked form-action /auth/github"]]);
+  logged.mock.restore();
   assert.equal(t.mail.length, 1);
   assert.equal(t.mail[0]!.to, "maintainer@example.test");
   assert.match(t.mail[0]!.subject, /form-action.*\/auth\/github/);

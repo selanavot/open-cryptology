@@ -23,7 +23,8 @@ export function privacyPage(env: Env): Response {
   asked for (including search terms), your IP address, network and approximate location, your
   browser's user-agent and language, the page that linked you here, and, if you are signed in, the
   name shown on your account. We use it to understand how the site is used, by people and by the AI
-  assistants they send, and to tell readers from crawlers. Counts of each paper's reads are
+  assistants they send, and to tell readers from crawlers. An AI agent (Claude, by Anthropic) also
+  reads these records to find problems with the site. Counts of each paper's reads are
   public; the addresses behind them are not.</p>
   <p>If part of a page fails in your browser, it may tell us: the page, the error, your browser's user-agent and a
   salted hash of your IP address, kept for about a month.</p>

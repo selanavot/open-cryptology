@@ -158,6 +158,12 @@ export async function emailBrowserReports(env: Env, now = Date.now()): Promise<n
   await env.DB.prepare("UPDATE browser_reports SET emailed_at = ?1 WHERE problem IN (SELECT value FROM json_each(?2))")
     .bind(iso(now), JSON.stringify(due.map((r) => r.problem)))
     .run();
+  // An error in the log too, so Cloudflare's Issues hands it to the agent that looks into errors.
+  // The error itself is the same every time (Issues groups by it); what varies goes on its own line.
+  for (const r of due) {
+    console.log("browser report", { detail: r.detail, page: r.page, visitors: r.visitors, browser: r.browser });
+    console.error(`browser report: ${r.problem}`);
+  }
   return due.length;
 }
 

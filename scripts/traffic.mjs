@@ -35,6 +35,7 @@
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cf, accountId, sql } from "./cloudflare.mjs";
 
 const DATASET = "open_cryptology_requests";
 const DATACENTER =
@@ -57,38 +58,7 @@ if (!me) {
   }
 }
 
-// ---- Cloudflare access through the Wrangler login
-
-const token = execFileSync("npx", ["--prefix", join(root, "worker"), "wrangler", "auth", "token"], {
-  cwd: join(root, "worker"),
-  encoding: "utf8",
-  stdio: ["ignore", "pipe", "ignore"],
-})
-  .trim()
-  .split("\n")
-  .pop()
-  .trim();
-async function cf(path, init = {}) {
-  const res = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
-    ...init,
-    headers: { authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`${path}: HTTP ${res.status} ${text.slice(0, 300)}`);
-  return text;
-}
-let account = process.env.CLOUDFLARE_ACCOUNT_ID;
-if (!account) {
-  const list = JSON.parse(await cf("/accounts")).result;
-  if (list.length !== 1) throw new Error("several Cloudflare accounts: set CLOUDFLARE_ACCOUNT_ID");
-  account = list[0].id;
-}
-async function sqlRaw(query) {
-  return JSON.parse(await cf(`/accounts/${account}/analytics_engine/sql`, { method: "POST", body: `${query} FORMAT JSON` }));
-}
-async function sql(query) {
-  return (await sqlRaw(query)).data;
-}
+// ---- queries
 
 /** Run a query over [from, to) in time slices. For heavy grouped queries Analytics Engine may
  *  answer from a sample (each row standing for several), which loses addresses; so each slice's
