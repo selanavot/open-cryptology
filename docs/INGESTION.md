@@ -101,3 +101,68 @@ Bot profiles say how much of each conference a bot has scanned (`worker/src/venu
 each paper matched to ePrint by title and authors, then by the script's `MATCHES` (checked by hand;
 `data/venues-unmatched.txt` lists what is left). Run it by hand when proceedings appear, and now and
 then to pick up papers posted to ePrint later (`--local` for the dev database).
+
+## Weekly citation counts
+
+The **Semantic Scholar citations** workflow (`.github/workflows/citations.yml`) runs
+`python3 -I pipeline/citations.py --remote` on Mondays at 05:13 UTC. It uses the same
+`CLOUDFLARE_API_TOKEN` and main D1 database as the metadata harvest. Set the repository
+secret `S2_API_KEY` to a [Semantic Scholar API key](https://www.semanticscholar.org/product/api)
+for a dedicated quota. Without a key, the job shares the public quota and may get throttled.
+One client follows the [bulk search](https://api.semanticscholar.org/api-docs/graph) continuation
+tokens for the IACR ePrint venue, spacing calls by at least two seconds. It backs off on 429
+and server errors, and stops on 403. No PDF downloads or per-paper lookups.
+
+Before merging, confirm the production account and the main `DB` binding
+(`open-cryptology`). Apply only the table and index below. Use `--command` for
+these two statements. Wrangler warns that a remote `--file` import can make
+the database unavailable to other queries.
+
+```sh
+sql=$(sed -n '/^CREATE TABLE IF NOT EXISTS citation_snapshots (/,/^CREATE INDEX IF NOT EXISTS citation_snapshots_week /p' db/schema.sql)
+printf '%s\n' "$sql"
+(cd worker && npx --no-install wrangler d1 execute DB --remote --command "$sql")
+(cd worker && npx --no-install wrangler d1 execute DB --remote --command "SELECT type, name, sql FROM sqlite_schema WHERE tbl_name='citation_snapshots'")
+```
+
+Verify both definitions against the printed SQL. After merging and passing Checks
+on `main`, run **Deploy** with **schema applied** checked. Verify the paper page
+and API with the empty table. Run **Semantic Scholar citations** with **dry_run**
+checked and review the match counts before the first write. The Monday schedule
+also writes automatically once the workflow is on `main`.
+
+After the first write, compare the week's row count with the summary in
+`SELECT value FROM meta WHERE key='citations_last_run'`. Check a DOI match,
+a title and author match, a zero count and an unmatched paper on the site and
+in the API. If the data is wrong, pause the workflow and investigate. Stopping
+the sync leaves the last counts visible. Rolling back the site can leave the
+new table in place.
+
+For local development use `--local` in the Wrangler command and run
+`python3 -I pipeline/citations.py --dry-run` with a populated local DB. Omit `--dry-run` to
+save locally. The workflow also accepts manual runs with a dry-run checkbox. Run the offline
+tests with `python3 -I pipeline/test_citations.py`.
+
+The sync considers live ePrint papers only. It prefers a known DOI from `venue_papers`,
+then an exact normalized title and at least one matching full author name. Ambiguous matches
+are skipped. Counts belong to the Semantic Scholar record, which may include a published
+version. Credit [Semantic Scholar](https://www.semanticscholar.org/) when displaying them.
+
+The paper page and `/api/papers/YYYY/NNN` read the latest count from D1. Both link to
+Semantic Scholar and to published versions with a known DOI. The chart and the API's
+`citations.weekly` cover up to 13 consecutive observations of the same Semantic Scholar
+record. Missing weeks and changes of record break the series. The date next to the
+source is the last successful observation for that paper. A change measures the net
+difference between counts, including any corrections to the index.
+
+After fetching all pages, one D1 batch writes `citation_snapshots` and the
+`meta.citations_last_run` summary. A snapshot records the latest observation for a paper
+in a UTC week starting Monday. Reruns update that week only. Zero and unchanged counts
+are recorded, missing matches leave gaps, and previous observations are never carried
+forward. When comparing weeks, check that the Semantic Scholar ID stayed the same.
+For a paper's history, the first row of this query is its last known count.
+
+```sql
+SELECT week, citation_count, s2_id, matched_by, fetched_at
+FROM citation_snapshots WHERE paper_id = '2024/120' ORDER BY week DESC;
+```

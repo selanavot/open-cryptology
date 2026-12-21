@@ -198,6 +198,9 @@ Errors are JSON {"error": code, "message": sentence}. A token from before commen
 
 - Paper page (HTML): ${origin}/YYYY/NNN   e.g. ${origin}/2024/123 (IDs have at least 3 digits: 2024/007)
 - Paper metadata (JSON): ${origin}/api/papers/YYYY/NNN
+  publications lists matched venues, DOIs and links. citations is null without a match or for a withdrawn
+  paper, otherwise it has the latest Semantic Scholar total, fetched_at (UTC), url, citing_papers_url and
+  up to 13 consecutive weekly observations (oldest first). Zero is a recorded count.
 - PDF (when mirrored): ${origin}/YYYY/NNN.pdf   (check "pdf" in the JSON first; if we don't have it,
   you get a 404 with a plain-text explanation, or JSON if you send Accept: application/json)
   This is the latest copy we hold. Other stored copies: ${origin}/YYYY/NNN/versions/YYYYMMDDThhmmssZ.pdf

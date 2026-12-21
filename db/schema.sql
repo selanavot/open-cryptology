@@ -749,3 +749,18 @@ CREATE TABLE IF NOT EXISTS browser_reports (
   PRIMARY KEY (problem, visitor)
 );
 CREATE INDEX IF NOT EXISTS browser_reports_at ON browser_reports(at);
+
+-- Semantic Scholar citation snapshots (pipeline/citations.py). On an existing database run:
+--   sed -n '/^-- Semantic Scholar citation snapshots/,/^-- End citation snapshots/p' db/schema.sql
+-- One observation per matched ePrint paper and UTC week, including unchanged counts and zeroes.
+CREATE TABLE IF NOT EXISTS citation_snapshots (
+  paper_id        TEXT NOT NULL,              -- papers.id
+  week            TEXT NOT NULL,              -- Monday, YYYY-MM-DD
+  s2_id           TEXT NOT NULL,              -- Semantic Scholar paperId at the time
+  citation_count  INTEGER NOT NULL CHECK (citation_count >= 0),
+  matched_by      TEXT NOT NULL CHECK (matched_by IN ('doi', 'title_author')),
+  fetched_at      TEXT NOT NULL,              -- UTC, ISO 8601
+  PRIMARY KEY (paper_id, week)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS citation_snapshots_week ON citation_snapshots(week);
+-- End citation snapshots

@@ -1405,7 +1405,28 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
   .read-row .spark { flex: 0 1 96px; min-width: 0; margin: 0; }
   .read-row .reads-n { min-width: 0; }
 }
-@media (max-width: 767.98px) { .paper-reads { order: 2; } }
+@media (max-width: 767.98px) { .paper-reads, .paper-metrics { order: 2; } }
+
+/* Matched ePrint papers share one chart space for reads and citations. */
+.paper-metrics { margin-top: 1.25rem; max-width: 260px; }
+.paper-metrics .paper-reads { margin: 0; }
+.metric-switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; border-bottom: 1px solid var(--border); }
+.metric-switch input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.metric-switch label { cursor: pointer; padding-bottom: .55rem; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.metric-switch label:hover .rs-label { color: var(--link); }
+.metric-switch input:focus-visible + label { outline: 2px solid var(--link); outline-offset: 2px; }
+.metric-switch input:checked + label { border-color: var(--nav); }
+.metric-switch:has(#metric-reads:checked) ~ #chart-citations,
+.metric-switch:has(#metric-citations:checked) ~ #chart-reads { display: none; }
+.metric-key, .metric-source { margin: .7rem 0 0; font-size: .8rem; color: var(--muted); }
+.metric-key, .metric-source { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .2rem; }
+.metric-key strong { color: var(--text); font-weight: 600; }
+#chart-citations .rc-day circle { opacity: 1; r: 1.8px; }
+#chart-citations .rc-day:hover circle { r: 3px; }
+@media (max-width: 767.98px) {
+  .paper-metrics { max-width: 360px; }
+  .paper-metrics .reads-chart { width: 100%; }
+}
 
 /* A paper's text as a page (/YYYY/NNN/text) */
 .ft-by { margin: 0 0 .35rem; }

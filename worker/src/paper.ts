@@ -1,4 +1,6 @@
 import { paperReads, readsJson } from "./reads";
+import { paperCitations } from "./citations";
+import { publications } from "./venues";
 import { pendingDuplicate, queueForReview } from "./quarantine";
 import { publishUpload } from "./publish";
 import { activeContentScan, ipHash, overLimit, scanPdf } from "./uploadguard";
@@ -39,7 +41,10 @@ export async function paperPage(
   const orig = originalUrl(env.ORIGIN_BASE, id);
   // Everything that needs only the id starts at once: with a coalesced DB (burst.ts) these
   // queries go to D1 as one batch.
-  const parts = Promise.all([getVersions(env, id), loadThread(env, id), paperReads(env, id), linkedPositions(env, id), commentStats(env, [id])]);
+  const parts = Promise.all([
+    getVersions(env, id), loadThread(env, id), paperReads(env, id), linkedPositions(env, id),
+    commentStats(env, [id]), paperCitations(env, id), publications(env, id),
+  ]);
   parts.catch(() => {}); // awaited below; not left unhandled if getPaper fails first
   const p = await getPaper(env, id);
   if (!p) {
@@ -53,7 +58,7 @@ export async function paperPage(
   const authors = parseAuthors(p.authors);
   const affs = parseAffiliations(p.affiliations);
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
-  const [[versions, thread, reads, linked, counts], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
+  const [[versions, thread, reads, linked, counts, citations, published], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
   const scans = await loadScans(env, thread, !withdrawn);
   const title = p.title || `Withdrawn paper ${id}`;
 
@@ -85,7 +90,12 @@ export async function paperPage(
     note: outdated && html`<p class="meta-note"><a href="#upload">PDF may be outdated</a></p>`,
     versions: versionsList(id, versions),
     reads,
-    links: citeControl(bibtex(p, env.ORIGIN_BASE), html`${doc && html`<a href="/${id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}<a href="${orig}" rel="noopener">ePrint ↗</a>${licenseLink(lic)}`),
+    citations: withdrawn ? null : citations,
+    links: citeControl(bibtex(p, env.ORIGIN_BASE), html`
+      ${doc && html`<a href="/${id}/text" title="Machine-generated text of the PDF, for search. The PDF is the source of truth.">Text</a>`}
+      <a href="${orig}" rel="noopener">ePrint ↗</a>
+      ${published.map((v) => html`<a href="${v.url}" title="Published version · ${v.doi}" rel="noopener">${v.venue} ↗</a>`)}
+      ${licenseLink(lic)}`),
     scans,
     thread,
   });
@@ -640,8 +650,9 @@ export async function apiPaper(
     );
   }
   const lic = licenseInfo(p, env.ORIGIN_BASE);
-  const [sources, versions, doc, reads, comments] = await Promise.all([
+  const [sources, versions, doc, reads, comments, citations, published] = await Promise.all([
     getSources(env, id), getVersions(env, id), textDoc(env, id), paperReads(env, id), commentInfo(env, id),
+    p.withdrawn ? null : paperCitations(env, id), publications(env, id),
   ]);
   const affs = p.affiliations ? parseAffiliations(p.affiliations) : null;
   return json({
@@ -697,6 +708,8 @@ export async function apiPaper(
     versions: versions.map((v) => versionJson(origin, id, v, p.pdf_key)),
     other_sources: sources.map((s) => ({ kind: s.kind, url: s.url, captured_at: s.captured_at, size: s.size })),
     bibtex: bibtex(p, env.ORIGIN_BASE),
+    publications: published,
+    citations,
     // Best effort: reads of the PDF or text by people and AI assistants per 24 hours, oldest first,
     // up to the top of the hour (each address once a day; crawlers and bulk downloads left out).
     reads: readsJson(reads),
