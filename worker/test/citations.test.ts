@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { paperCitations, type Citations } from "../src/citations";
+import { citationBlock, paperCitations, type Citations } from "../src/citations";
 import { DAY_MS, hourOf, windowsEnd } from "../src/reads";
 import { testWorker, type TestWorker } from "./harness";
 
 const id = "2024/120";
 const sid = "a".repeat(40);
 const url = `https://www.semanticscholar.org/paper/${sid}`;
+const citationChart = (page: string) => page.split('id="chart-citations">')[1].split("</svg>")[0];
+const readChart = (page: string) => page.split('id="chart-reads">')[1].split("</svg>")[0];
+const ticks = (chart: string) => chart.match(/<text [^>]+>[A-Z][a-z]+ \d+<\/text>/g);
+const points = (chart: string) => [...chart.matchAll(/<circle cx="([\d.]+)"/g)].map((m) => Number(m[1]));
 
 function add(t: TestWorker, week: string, count: number, source = sid) {
   t.d1.run(
@@ -28,11 +32,67 @@ test("paper and API distinguish zero citations from unknown, even with no reads"
   const page = await t.text(`/${id}`);
   assert.match(page, /<strong>0<\/strong><span class="rs-label">Citations/);
   assert.ok(page.includes(`href="${url}"`));
-  assert.doesNotMatch(page, /metric-switch|reads-chart/);
+  assert.doesNotMatch(page, /metric-switch/);
+  assert.match(page, /aria-label="0 citations on 2026-12-21"/);
+  const chart = citationChart(page);
+  const baseline = chart.match(/<line class="rc-base" [^>]*y1="([\d.]+)"/)?.[1];
+  const zero = chart.match(/<circle [^>]*cy="([\d.]+)"/)?.[1];
+  assert.ok(baseline && zero && Number(zero) === Number(baseline));
+  const dateX = chart.match(/<text x="([\d.]+)" [^>]*text-anchor="middle">Dec 21<\/text>/)?.[1];
+  assert.ok(dateX && chart.includes(`<circle cx="${dateX}"`));
   assert.equal((await metadata(t)).citations?.total, 0);
   t.d1.run("UPDATE papers SET withdrawn = 1");
   assert.equal((await metadata(t)).citations, null);
   assert.doesNotMatch(await t.text(`/${id}`), /Semantic Scholar/);
+});
+
+test("one citation snapshot shows a dated point without a change or trend", async () => {
+  const t = await testWorker();
+  t.paper(id, ["Ada"]);
+  t.d1.run("UPDATE papers SET submitted = '2024-01-27'");
+  t.d1.run("INSERT INTO paper_hourly_reads VALUES (?1, ?2, 5, 2)", id, hourOf(windowsEnd() - DAY_MS));
+  add(t, "2026-12-21", 18);
+  const page = await t.text(`/${id}`);
+  const chart = citationChart(page);
+  assert.match(chart, /aria-label="18 citations on 2026-12-21"/);
+  assert.match(chart, /<title>2026-12-21: 18 citations<\/title>/);
+  assert.equal(chart.match(/<circle /g)?.length, 1);
+  assert.deepEqual(ticks(chart), ticks(readChart(page)));
+  assert.doesNotMatch(chart, /<path|since |No weekly comparison/);
+  add(t, "2026-12-28", 18);
+  const second = await t.text(`/${id}`);
+  assert.match(second, /<strong>0<\/strong> since Dec 21/);
+  assert.match(second, /class="rc-line" d="M[\d.,]+H[\d.]+V[\d.]+"/);
+});
+
+test("tabs share UTC dates and plot width without extending either series into unobserved days", () => {
+  const weekly = Array.from({ length: 13 }, (_, i) => ({
+    week: new Date(Date.parse("2026-09-28") + 7 * i * DAY_MS).toISOString().slice(0, 10),
+    fetched_at: new Date(Date.parse("2026-09-29") + (7 * i - Number(i === 12)) * DAY_MS).toISOString(),
+    total: 990 + i,
+  }));
+  const latest = weekly[12];
+  const citations = { ...latest, source: "Semantic Scholar", url, citing_papers_url: url, weekly };
+  const ends = Array.from({ length: 26 }, (_, i) => Date.parse("2026-11-29") + i * DAY_MS);
+  const reads = { ends, counts: ends.map(() => 1), total: ends.length, ai: 0, first: 0 };
+  const page = citationBlock(citations, reads).value;
+  const r = readChart(page), c = citationChart(page);
+  assert.deepEqual(ticks(r), ticks(c));
+  assert.equal(ticks(c)?.length, 4);
+  assert.match(c, />Sep 29<\/text>.*>Dec 23<\/text>/);
+  assert.match(r, />1<\/text>.*>0<\/text>/);
+  assert.match(c, />1,002<\/text>.*>990<\/text>/);
+  const daily = points(r), totals = points(c);
+  assert.equal(totals.length, 13);
+  assert.equal(daily.length, 26);
+  assert.ok(totals[8] < daily[0]);
+  assert.equal(totals[9], daily[3]); // Dec 1 release and the window ending Dec 2 at midnight
+  assert.equal(totals[12], daily[23]); // Monday's sync was six days after Tuesday's release
+  assert.ok(totals[12] < daily[25]);
+  assert.ok(r.includes(`class="rc-line" d="M${daily[0]},`));
+  const single = citationBlock({ ...citations, weekly: [latest] }, reads).value;
+  assert.deepEqual(points(citationChart(single)), [points(readChart(single))[23]]);
+  assert.doesNotMatch(citationChart(single), /<path|since /);
 });
 
 test("reads and weekly totals share the chart controls with distinct SVG clips and source links", async () => {
@@ -69,7 +129,9 @@ test("citation history is bounded and does not bridge missing weeks or different
   assert.equal((await series()).length, 2);
   add(t, "2026-12-28", 500, "b".repeat(40));
   assert.equal((await series()).length, 1);
-  assert.doesNotMatch(await t.text(`/${id}`), /\+490|reads-chart/);
+  const page = await t.text(`/${id}`);
+  assert.match(page, /aria-label="500 citations on 2026-12-28"/);
+  assert.doesNotMatch(page, /\+490|class="rc-line"/);
 });
 
 test("linked published versions have DOI links independently of Semantic Scholar coverage", async () => {
