@@ -10,6 +10,7 @@ Set S2_API_KEY to use an individual quota. No paper-by-paper API requests.
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.parse
 from collections import defaultdict
@@ -19,19 +20,56 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import FetchError, log, polite_get  # noqa: E402
 from extract_text import LocalD1  # noqa: E402
 from harvest_remote import DEFAULT_ACCOUNT, DEFAULT_DB, D1, HarvestError, meta_stmt, now_iso  # noqa: E402
-from venues import letters  # noqa: E402
+from venues import letters, words  # noqa: E402
 
 BULK = "https://api.semanticscholar.org/graph/v1/paper/search/bulk"
 VENUE = "IACR Cryptol. ePrint Arch."
+# A paper Semantic Scholar knows as published is filed under its conference or journal, not ePrint.
+PUBLISHED = (
+    "International Conference on the Theory and Application of Cryptographic Techniques",
+    "Annual International Cryptology Conference",
+    "International Conference on the Theory and Application of Cryptology and Information Security",
+    "Theory of Cryptography Conference",
+    "International Conference on Theory and Practice of Public Key Cryptography",
+    "Journal of Cryptology",
+    "IACR Trans. Cryptogr. Hardw. Embed. Syst.",
+    "IACR Transactions on Symmetric Cryptology",
+    "IACR Commun. Cryptol.",
+    "Workshop on Cryptographic Hardware and Embedded Systems",
+    "Fast Software Encryption Workshop",
+    "IEEE Symposium on Security and Privacy",
+    "Conference on Computer and Communications Security",
+    "USENIX Security Symposium",
+    "Network and Distributed System Security Symposium",
+    "IEEE European Symposium on Security and Privacy",
+    "European Symposium on Research in Computer Security",
+    "ACM Asia Conference on Computer and Communications Security",
+    "IEEE Computer Security Foundations Symposium",
+    "Proceedings on Privacy Enhancing Technologies",
+    "Financial Cryptography",
+    "International Conference on Applied Cryptography and Network Security",
+    "The Cryptographer's Track at RSA Conference",
+    "International Conference on Selected Areas in Cryptography",
+    "International Conference on Security and Cryptography for Networks",
+    "International Conference on Cryptology in India",
+    "Information Security and Cryptology",
+    "Des. Codes Cryptogr.",
+    "Cryptography and Communications",
+    "IEEE Transactions on Information Forensics and Security",
+    "IEEE Transactions on Information Theory",
+    "Symposium on the Theory of Computing",
+    "IEEE Annual Symposium on Foundations of Computer Science",
+    "Information Technology Convergence and Services",
+)
 FIELDS = "title,authors,externalIds,citationCount"
 
 
-def venue_records():
-    """Follow the opaque continuation token. Never publish a partial download."""
+def venue_records(venue=VENUE):
+    """One venue's records, following the opaque continuation token. Never publish a partial download."""
     headers = {"User-Agent": "open-cryptology-citations/1.0 (https://opencryptology.org)"}
     if key := os.environ.get("S2_API_KEY"):
         headers["x-api-key"] = key
-    params = {"venue": VENUE, "fields": FIELDS}
+    params = {"venue": venue, "fields": FIELDS}
     tokens = set()
     seen = set()
     received = 0
@@ -50,7 +88,6 @@ def venue_records():
             if record["paperId"] not in seen:
                 seen.add(record["paperId"])
                 yield record
-        log(f"Semantic Scholar: {received} records ({len(seen)} distinct, estimated total {estimate})")
         token = page.get("token")
         if not token:
             break
@@ -58,28 +95,48 @@ def venue_records():
             raise FetchError("Invalid Semantic Scholar pagination")
         tokens.add(token)
         params["token"] = token
+    log(f"{venue}: {len(seen)} records (estimated total {estimate})")
     # The API calls total an estimate. Allow small changes while paging.
-    if not seen or (estimate and received < 0.95 * estimate):
+    if estimate and received < 0.95 * estimate:
         raise FetchError(f"Incomplete Semantic Scholar download: {received} of about {estimate}")
+    # A conference may be renamed there; without the ePrint list there is nothing to publish.
+    if not seen and venue == VENUE:
+        raise FetchError("No ePrint records on Semantic Scholar")
+
+
+def all_records():
+    seen = set()
+    for venue in (VENUE, *PUBLISHED):
+        for record in venue_records(venue):
+            if record["paperId"] not in seen:
+                seen.add(record["paperId"])
+                yield record
+
+
+def same_person(name, author):
+    """Semantic Scholar often has initials ("C. Komlo"): compare the family name and first initial."""
+    parts = [p for p in map(letters, re.split(r"[\s\-]+", name)) if p]
+    known = words(author)
+    return bool(parts) and (letters(name) == letters(author)
+                            or (parts[-1] in known and parts[0][0] in {w[0] for w in known}))
 
 
 def match(papers, venues, records):
-    """Prefer known DOI links, then exact normalized title + at least one full author name.
+    """A known DOI, else the exact normalized title and an author in common.
 
-    Skip ambiguous links in either direction. Never sum counts from split S2 records.
+    Skip records that fit several papers. Semantic Scholar may hold a paper twice, as the preprint
+    and as published: use the record with the most citations. Never sum them, since the same
+    citing paper may be in both.
     """
     by_doi = defaultdict(set)
-    by_title_author = defaultdict(set)
+    by_title = defaultdict(list)
     for row in venues:
         by_doi[row["doi"].lower()].add(row["paper_id"])
     for row in papers:
-        title = letters(row["title"])
-        for name in json.loads(row["authors"]):
-            author = letters(name)
-            if title and author:
-                by_title_author[title, author].add(row["id"])
+        if title := letters(row["title"]):
+            by_title[title].append((row["id"], json.loads(row["authors"])))
 
-    candidates = defaultdict(list)
+    best = {}
     for record in records:
         count = record["citationCount"]
         if count is None:
@@ -91,20 +148,14 @@ def match(papers, venues, records):
         method = "doi"
         if not ids:
             method = "title_author"
-            title = letters(record.get("title") or "")
-            ids = set()
-            for author in record.get("authors") or []:
-                ids.update(by_title_author.get((title, letters(author.get("name") or "")), ()))
+            names = [author.get("name") or "" for author in record.get("authors") or []]
+            ids = {pid for pid, authors in by_title.get(letters(record.get("title") or ""), ())
+                   if any(same_person(name, author) for name in names for author in authors)}
         if len(ids) == 1:
             pid, = ids
-            candidates[pid].append((record["paperId"], count, method))
-
-    rows = []
-    for pid, options in candidates.items():
-        best = [o for o in options if o[2] == "doi"] or options
-        if len(best) == 1:
-            rows.append((pid, *best[0]))
-    return sorted(rows)
+            option = (count, method == "doi", record["paperId"], method)
+            best[pid] = max(best.get(pid, option), option)
+    return sorted((pid, s2_id, count, method) for pid, (count, _, s2_id, method) in best.items())
 
 
 # One bound JSON array per chunk keeps both the statement and parameter count small.
@@ -127,7 +178,7 @@ def sync(db, dry_run=False):
                       "WHERE p.withdrawn = 0")
     if not papers:
         raise HarvestError("No live ePrint papers in DB")
-    rows = match(papers, venues, venue_records())
+    rows = match(papers, venues, all_records())
     if not rows:
         raise HarvestError("No ePrint matches with citation counts")
     at = now_iso()
