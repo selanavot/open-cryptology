@@ -74,6 +74,8 @@ test("only what can be ours is kept", async () => {
   for (const b of ["inline", "eval", "data", "chrome-extension", "chrome-extension://abc/x.js", "https://fonts.gstatic.com/f.woff2", ""]) assert.equal(r({ "blocked-uri": b }), undefined, b);
   assert.equal(r({ "source-file": "moz-extension://abc/content.js" }), undefined);
   assert.equal(r({ "source-file": "safari-web-extension" }), undefined);
+  assert.equal(r({ "effective-directive": "base-uri", "blocked-uri": `${ORIGIN}/2025/1435/text` }), undefined);
+  assert.equal(r({ "effective-directive": "", "violated-directive": "base-uri 'none'", "blocked-uri": `${ORIGIN}/2025/1435/text` }), undefined);
   assert.equal(r({ "document-uri": "https://proxy.example/2026/1229" }), undefined);
 
   const js = (o: object) => readReport({ ...crash, ...o }, ORIGIN);
