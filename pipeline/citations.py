@@ -101,21 +101,35 @@ def phrase(title):
     return '"' + " ".join(longest) + '"' if len(longest) >= (3 if len(runs) == 1 else 5) else None
 
 
+def any_phrase(phrases):
+    """Records with any of these phrases. One phrase that is too broad fails the whole search with
+    HTTP 400, so split until it is alone, and leave it out."""
+    try:
+        return search({"query": " | ".join(phrases)})[0]
+    except FetchError as e:
+        if not str(e).startswith("HTTP 400 "):
+            raise
+    if len(phrases) == 1:
+        log(f"Too broad to search for: {phrases[0]}")
+        return []
+    half = len(phrases) // 2
+    return any_phrase(phrases[:half]) + any_phrase(phrases[half:])
+
+
 def title_records(titles):
     """Search for many titles per request. This finds a paper wherever it was published."""
-    queries = [""]
+    searches = []
     for quoted in filter(None, map(phrase, titles)):
-        longer = f"{queries[-1]} | {quoted}" if queries[-1] else quoted
-        if queries[-1] and len(search_url({"query": longer})) > MAX_URL:
-            queries.append(quoted)
+        if searches and len(search_url({"query": " | ".join([*searches[-1], quoted])})) <= MAX_URL:
+            searches[-1].append(quoted)
         else:
-            queries[-1] = longer
+            searches.append([quoted])
     records = []
-    for i, query in enumerate(filter(None, queries), 1):
-        records += search({"query": query})[0]
+    for i, phrases in enumerate(searches, 1):
+        records += any_phrase(phrases)
         if i % 25 == 0:
-            log(f"Title searches: {i} of {len(queries)}")
-    log(f"Titles: {len(titles)} papers, {len(queries)} searches, {len(records)} records")
+            log(f"Title searches: {i} of {len(searches)}")
+    log(f"Titles: {len(titles)} papers, {len(searches)} searches, {len(records)} records")
     return records
 
 

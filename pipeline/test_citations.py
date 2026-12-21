@@ -158,6 +158,21 @@ class CitationTests(unittest.TestCase):
         self.assertLessEqual(max(map(len, urls)), citations.MAX_URL)
         self.assertEqual(sum(urllib.parse.unquote_plus(u).count(" several ") for u in urls), 300)
 
+    def test_a_title_too_broad_to_search_for_is_left_out(self):
+        def get(url, **kwargs):
+            query = urllib.parse.unquote_plus(url)
+            if "of the and" in query:
+                raise citations.FetchError(f"HTTP 400 for {url}")
+            return page(*(paper(w, w) for w in ("alpha", "beta", "gamma") if w in query))
+
+        titles = ["one two alpha", "of the and", "one two beta", "one two gamma"]
+        with patch.object(citations, "polite_get", side_effect=get):
+            self.assertEqual([r["title"] for r in citations.title_records(titles)], ["alpha", "beta", "gamma"])
+        with patch.object(citations, "polite_get", side_effect=citations.FetchError("HTTP 403 for x")) as denied:
+            with self.assertRaises(citations.FetchError):
+                citations.title_records(titles)
+            self.assertEqual(denied.call_count, 1)
+
     def test_nearly_identical_titles_on_the_eprint_list(self):
         for n, title in enumerate(["Sonic: Snarks from Updateable Reference Strings", "Attacks on a Cipher Part II",
                                    "Fast Hashing on Big Primes v2", "Fresh Results on Old Lattice Problems"], 2):
