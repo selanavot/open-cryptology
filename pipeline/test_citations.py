@@ -51,8 +51,9 @@ class CitationTests(unittest.TestCase):
         self.addCleanup(self.db.conn.close)
         self.db.paper("2024/001", "One!")
 
-    def sync(self, *pages, at="2026-12-21T05:13:00Z", dry_run=False):
+    def sync(self, *pages, at="2026-12-21T05:13:00Z", dry_run=False, published=()):
         with patch.object(citations, "now_iso", return_value=at), \
+                patch.object(citations, "PUBLISHED", published), \
                 patch.object(citations, "polite_get", side_effect=pages) as get:
             citations.sync(self.db, dry_run=dry_run)
         return get.call_args_list
@@ -78,14 +79,42 @@ class CitationTests(unittest.TestCase):
         self.assertEqual(calls[1].kwargs["headers"]["x-api-key"], "test-key")
         self.assertEqual(self.snapshots(), [
             ("2024/001", "2026-12-21", "a", 0, "title_author"),
-            ("2024/002", "2026-12-21", "c", 8, "doi"),
+            ("2024/002", "2026-12-21", "b", 30, "title_author"),
         ])
 
-    def test_ambiguous_matches_skipped_in_both_directions(self):
+    def test_same_person_with_initials(self):
+        for name, author, same in [
+            ("C. Komlo", "Chelsea Komlo", True), ("D. Dachman-Soled", "Dana Dachman-Soled", True),
+            ("I. Damgård", "Ivan Damgard", True), ("Colm O'hEigeartaigh", "Colm O hEigeartaigh", True),
+            ("Z. Jones", "Zoë Smith", False), ("Other Smith", "Zoë Smith", False), ("", "Zoë Smith", False), ("王", "Zoë Smith", False),
+        ]:
+            with self.subTest(name=name):
+                self.assertEqual(citations.same_person(name, author), same)
+
+    def test_published_versions_come_from_their_venues(self):
+        self.db.paper("2024/002", "Two")
+        self.db.paper("2024/003", "Three")
+        self.db.batch([("INSERT INTO venue_papers VALUES ('test','10.123/test','Published','[]','2024/003')", [])])
+        eprint = page(paper("a", count=5), paper("c", "Three", 4))
+        conference = page(paper("a", count=5), paper("b", "Two", 9, author="Z. Smith"),
+                          paper("d", "Published", 0, doi="10.123/TEST"))
+        calls = self.sync(eprint, conference, page(), published=("Conf", "Renamed Conf"))
+        asked = [urllib.parse.parse_qs(urllib.parse.urlsplit(c.args[0]).query)["venue"][0] for c in calls]
+        self.assertEqual(asked, [citations.VENUE, "Conf", "Renamed Conf"])
+        self.assertEqual(self.snapshots(), [
+            ("2024/001", "2026-12-21", "a", 5, "title_author"),
+            ("2024/002", "2026-12-21", "b", 9, "title_author"),
+            ("2024/003", "2026-12-21", "c", 4, "title_author"),
+        ])
+        with self.assertRaises(citations.FetchError):  # one failed venue: write nothing
+            self.sync(eprint, citations.FetchError("HTTP 500"), at="2026-12-28T05:13:00Z", published=("Conf",))
+        self.assertEqual(len(self.snapshots()), 3)
+
+    def test_records_that_fit_several_papers_are_skipped(self):
         self.db.paper("2024/002", "Two")
         self.db.paper("2024/003", "Two")
         self.db.paper("2024/004", "Four")
-        self.sync(page(paper("a"), paper("b"), paper("c", "Two"), paper("d", "Four"), paper("d", "Four")))
+        self.sync(page(paper("c", "Two"), paper("d", "Four"), paper("d", "Four")))
         self.assertEqual(self.snapshots(), [("2024/004", "2026-12-21", "d", 0, "title_author")])
 
     def test_rate_limit_backs_off_but_forbidden_stops(self):

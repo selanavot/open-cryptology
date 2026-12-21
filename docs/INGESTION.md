@@ -110,7 +110,8 @@ The **Semantic Scholar citations** workflow (`.github/workflows/citations.yml`) 
 secret `S2_API_KEY` to a [Semantic Scholar API key](https://www.semanticscholar.org/product/api)
 for a dedicated quota. Without a key, the job shares the public quota and may get throttled.
 One client follows the [bulk search](https://api.semanticscholar.org/api-docs/graph) continuation
-tokens for the IACR ePrint venue, spacing calls by at least two seconds. It backs off on 429
+tokens for the IACR ePrint venue, then for each conference and journal in `PUBLISHED` (a paper
+known there as published is filed under its venue), spacing calls by at least two seconds. It backs off on 429
 and server errors, and stops on 403. No PDF downloads or per-paper lookups.
 
 Before merging, confirm the production account and the main `DB` binding
@@ -144,8 +145,10 @@ save locally. The workflow also accepts manual runs with a dry-run checkbox. Run
 tests with `python3 -I pipeline/test_citations.py`.
 
 The sync considers live ePrint papers only. It prefers a known DOI from `venue_papers`,
-then an exact normalized title and at least one matching full author name. Ambiguous matches
-are skipped. Counts belong to the Semantic Scholar record, which may include a published
+then an exact normalized title and an author in common (family name and first initial, since
+Semantic Scholar often has only initials). Records that fit several papers are skipped. When it
+holds both the preprint and the published version, the one with more citations is used; they are
+never added up. Counts belong to the Semantic Scholar record, which may include a published
 version. Credit [Semantic Scholar](https://www.semanticscholar.org/) when displaying them.
 
 The paper page and `/api/papers/YYYY/NNN` read the latest count from D1. Both link to
