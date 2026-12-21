@@ -50,7 +50,10 @@
   // Workers Logs: keeps console output for 7 days, including the one line per request that
   // logRequest (src/reqlog.ts) writes. Cloudflare's automatic invocation logs stay off: they would
   // double the number of log events and add little that the request line doesn't already hold.
-  "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "invocation_logs": false } },
+  // Issues: Cloudflare groups what fails (exceptions, 5xx, console.error) and starts the agent that
+  // looks into it (docs/ARCHITECTURE.md, Monitoring). Source maps give its stacks our files and lines.
+  "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "invocation_logs": false }, "issues": { "enabled": true } },
+  "upload_source_maps": true,
   // Analytics Engine: the same request line as one data point (src/reqlog.ts dataPoint), kept about
   // 3 months, for longer traffic questions (scripts/traffic.mjs). Field order is positional.
   "analytics_engine_datasets": [{ "binding": "TRAFFIC", "dataset": "open_cryptology_requests" }],

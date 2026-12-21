@@ -34,5 +34,6 @@
   "durable_objects": { "bindings": [{ "name": "EXTRACTOR", "class_name": "TextExtractor" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TextExtractor"] }],
   "triggers": { "crons": ["*/15 * * * *"] },
-  "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "invocation_logs": false } }
+  "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "invocation_logs": false }, "issues": { "enabled": true } },
+  "upload_source_maps": true
 }
