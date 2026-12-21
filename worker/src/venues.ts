@@ -21,6 +21,16 @@ export const isVenuePath = (path: string): boolean => PAGE_RE.test(path);
 
 const venueName = (series: string, year: number) => `${SERIES[series]} ${year}`;
 
+/** Published versions already matched to this ePrint by pipeline/venues.py. */
+export async function publications(env: Env, id: string) {
+  const { results } = await env.DB.prepare("SELECT venue, doi FROM venue_papers WHERE paper_id = ?1 ORDER BY venue, doi")
+    .bind(id).all<{ venue: string; doi: string }>();
+  return results.map(({ venue, doi }) => {
+    const [series, year] = venue.split("-");
+    return { venue: SERIES[series] ? venueName(series, Number(year)) : venue, doi, url: `https://doi.org/${encodeURI(doi)}` };
+  });
+}
+
 interface Venue {
   venue: string;
   /** papers in the proceedings */

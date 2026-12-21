@@ -131,6 +131,13 @@ then an exact normalized title and at least one matching full author name. Ambig
 are skipped. Counts belong to the Semantic Scholar record, which may include a published
 version. Credit [Semantic Scholar](https://www.semanticscholar.org/) when displaying them.
 
+The paper page and `/api/papers/YYYY/NNN` read the latest count from D1. Both link to
+Semantic Scholar and to published versions with a known DOI. The chart and the API's
+`citations.weekly` cover up to 13 consecutive observations of the same Semantic Scholar
+record. Missing weeks and changes of record break the series. The date next to the
+source is the last successful observation for that paper. A change measures the net
+difference between counts, including any corrections to the index.
+
 After fetching all pages, one D1 batch writes `citation_snapshots` and the
 `meta.citations_last_run` summary. A snapshot records the latest observation for a paper
 in a UTC week starting Monday. Reruns update that week only. Zero and unchanged counts

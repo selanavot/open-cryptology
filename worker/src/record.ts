@@ -1,6 +1,7 @@
 // The body of a paper's page and of an original manuscript's: one layout, so the two can't drift
 // apart. What names the record goes above the abstract (folded to its first lines, app.js), its
 // files and links in the side column, and the bot scans and discussion under both, full width.
+import { citationBlock, type Citations } from "./citations";
 import { commentsSection, type Thread } from "./comments";
 import { followButton } from "./follows";
 import { html, type Html, type Val } from "./html";
@@ -19,6 +20,7 @@ export interface RecordBody {
   note?: Val;
   versions: Val;
   reads: Parameters<typeof readsBlock>[0] | null | undefined;
+  citations?: Citations | null;
   links: Val;
   /** A second line of links (a manuscript's uploader's). */
   more?: Val;
@@ -40,7 +42,7 @@ export function recordBody(r: RecordBody): Html {
     </div>
     ${r.note}
     ${r.versions}
-    ${r.reads && readsBlock(r.reads)}
+    ${r.citations ? citationBlock(r.citations, r.reads) : r.reads && readsBlock(r.reads)}
     <div class="meta-links">
       ${r.links}
     </div>

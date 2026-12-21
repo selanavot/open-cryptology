@@ -247,9 +247,18 @@ export interface ChartOpts {
 /** Reads per 24 hours as a wave, each window's count in its tooltip; before the paper arrived
  *  the line is grey, at zero. Static SVG; hover is CSS. */
 export function readsChart(r: Reads, o: ChartOpts): Html {
+  return activityChart(r, o, "reads");
+}
+
+/** Daily reads and weekly citation totals share the axes, hover targets and recent-period fill.
+ *  A citation count changes at the observation, with no interpolation between snapshots. */
+export function activityChart(r: Pick<Reads, "ends" | "counts" | "first">, o: ChartOpts, kind: "reads" | "citations"): Html {
+  const citations = kind === "citations";
+  const day = (end: number) => citations ? shortDay(new Date(end).toISOString()) : endDay(end);
   const peak = Math.max(1, ...r.counts);
   // each chart has its own scale: on one shared by a list, a single busy paper flattens all the others
-  const top = o.axes ? niceMax(peak) : peak;
+  const top = o.axes && !citations ? niceMax(peak) : peak;
+  const low = citations ? Math.min(peak - 1, ...r.counts) : 0;
   const left = o.axes ? 4 + 6.2 * String(fmtInt(top)).length : 2;
   const right = o.axes ? 4 : 2;
   const bottom = o.axes ? 16 : 2;
@@ -258,11 +267,13 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
   const n = r.counts.length;
   const step = n > 1 ? w / (n - 1) : w;
   const x = (i: number) => left + (n > 1 ? i * step : w / 2);
-  const y = (v: number) => topPad + h - (v / top) * h;
+  const y = (v: number) => topPad + h - ((v - low) / (top - low)) * h;
   const pts = r.counts.map((v, i) => [x(i), y(v)] as [number, number]);
   // the wave rises from the end of the last window before the paper arrived
   const from = Math.max(0, r.first - 1);
-  const line = wave(pts.slice(from));
+  const line = citations
+    ? pts.map(([px, py], i) => i ? `H${px.toFixed(1)}V${py.toFixed(1)}` : `M${px.toFixed(1)},${py.toFixed(1)}`).join("")
+    : wave(pts.slice(from));
   const base = topPad + h;
   const area = `${line}L${x(n - 1).toFixed(1)},${base}L${x(from).toFixed(1)},${base}Z`;
   const before = r.first > 0
@@ -272,17 +283,20 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
     if (i < r.first) return "";
     const x0 = Math.max(left, x(i) - step / 2), x1 = Math.min(left + w, x(i) + step / 2);
     const v = r.counts[i];
-    return `<g class="rc-day"><title>${windowName(end)}: ${fmtInt(v)} read${v === 1 ? "" : "s"}</title><rect x="${x0.toFixed(1)}" y="0" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${base}" fill="transparent"/><line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${topPad}" y2="${base}"/><circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${o.axes ? 2.8 : 2}"/></g>`;
+    const when = citations ? new Date(end).toISOString().slice(0, 10) : windowName(end);
+    const unit = citations ? "citation" : "read";
+    return `<g class="rc-day"><title>${when}: ${fmtInt(v)} ${unit}${v === 1 ? "" : "s"}</title><rect x="${x0.toFixed(1)}" y="0" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${base}" fill="transparent"/><line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${topPad}" y2="${base}"/><circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${o.axes ? 2.8 : 2}"/></g>`;
   });
   // the recent days: the same area, darker, from the first of them on
+  const clipId = citations ? "rc-citations-recent" : "rc-recent";
   const recent = o.recent && n > o.recent
-    ? `<clipPath id="rc-recent"><rect x="${x(n - o.recent).toFixed(1)}" y="0" width="${(left + w - x(n - o.recent)).toFixed(1)}" height="${base}"/></clipPath><path class="rc-area rc-recent" d="${area}" clip-path="url(#rc-recent)"/>`
+    ? `<clipPath id="${clipId}"><rect x="${x(n - o.recent).toFixed(1)}" y="0" width="${(left + w - x(n - o.recent)).toFixed(1)}" height="${base}"/></clipPath><path class="rc-area rc-recent" d="${area}" clip-path="url(#${clipId})"/>`
     : "";
   const axes = o.axes
     ? `<line class="rc-grid" x1="${left}" x2="${left + w}" y1="${topPad}" y2="${topPad}"/><line class="rc-base" x1="${left}" x2="${left + w}" y1="${base}" y2="${base}"/>` +
-      `<text x="${left - 4}" y="${topPad + 3.5}" text-anchor="end">${fmtInt(top)}</text><text x="${left - 4}" y="${base + 3.5}" text-anchor="end">0</text>` +
-      `<text x="${left}" y="${o.height - 2}">${endDay(r.ends[0])}</text>` +
-      (n > 1 ? `<text x="${left + w}" y="${o.height - 2}" text-anchor="end">${endDay(r.ends[n - 1])}</text>` : "")
+      `<text x="${left - 4}" y="${topPad + 3.5}" text-anchor="end">${fmtInt(top)}</text><text x="${left - 4}" y="${base + 3.5}" text-anchor="end">${fmtInt(low)}</text>` +
+      `<text x="${left}" y="${o.height - 2}">${day(r.ends[0])}</text>` +
+      (n > 1 ? `<text x="${left + w}" y="${o.height - 2}" text-anchor="end">${day(r.ends[n - 1])}</text>` : "")
     : "";
   return html`<svg class="reads-chart${o.axes ? "" : " spark"}" viewBox="0 0 ${o.width} ${o.height}" width="${o.width}" height="${o.height}" role="img" aria-label="${o.label}">${raw(
     `${axes}${before}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>${days.join("")}`,
@@ -291,12 +305,14 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
 
 /** The paper page's block: all its reads and the last 7 × 24 hours', keyed to the chart's light and
  *  dark fill (the AI/people split on hover), then the chart. */
-export function readsBlock(r: Reads): Html {
+export function readsBlock(r: Reads, withCitations = false): Html {
   const week = r.ends.length > WEEK ? r.counts.slice(-WEEK).reduce((a, b) => a + b, 0) : null;
   const stat = (n: number, label: string, key: string) =>
     html`<span class="rs"><strong>${fmtInt(n)}</strong><span class="rs-label"><i class="rs-key ${key}"></i>${label}</span></span>`;
   return html`<div class="paper-reads">
-      <a class="paper-reads-head" href="/popular" title="${split(r)} · best effort">${stat(r.total, `full-paper read${r.total === 1 ? "" : "s"}`, "all")}${week !== null && stat(week, "this week", "week")}</a>
+      ${withCitations
+        ? html`<div class="metric-key"><a href="/popular" title="${split(r)} · best effort">Daily reads</a>${week !== null && html`<span><i class="rs-key week"></i><strong>${fmtInt(week)}</strong> this week</span>`}</div>`
+        : html`<a class="paper-reads-head" href="/popular" title="${split(r)} · best effort">${stat(r.total, `full-paper read${r.total === 1 ? "" : "s"}`, "all")}${week !== null && stat(week, "this week", "week")}</a>`}
       ${readsChart(r, { width: 260, height: 78, axes: true, recent: week !== null ? WEEK : undefined, label: `Full-paper reads per 24 hours: ${fmtInt(r.total)} since ${endDay(r.ends[r.first] - DAY_MS)}${week !== null ? `, ${fmtInt(week)} in the last ${WEEK} days` : ""}` })}
     </div>`;
 }
