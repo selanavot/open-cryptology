@@ -198,11 +198,12 @@ export function split(r: Reads): string {
   return ai === 100 ? "all AI" : ai === 0 ? "all people" : `AI ${ai}% · people ${100 - ai}%`;
 }
 
-/** The smallest of 1, 2, 5, 10, 20, 50... that is at least n. */
+/** The top of a labelled axis: the smallest round number that is at least n, close enough above it
+ *  that the tallest day fills at least two thirds of the chart. */
 export function niceMax(n: number): number {
   if (n <= 1) return 1;
   const p = 10 ** Math.floor(Math.log10(n));
-  return ([1, 2, 5, 10].find((m) => m * p >= n) ?? 10) * p;
+  return ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((m) => m * p >= n) ?? 10) * p;
 }
 
 /** A smooth path through the points that never overshoots them (monotone cubic). */
@@ -236,8 +237,6 @@ function wave(pts: Array<[number, number]>): string {
 export interface ChartOpts {
   width: number;
   height: number;
-  /** The top of the y scale (to share one scale between charts); default: from the counts. */
-  max?: number;
   /** Axes: a labelled top gridline, the baseline and the first and last windows' days. */
   axes?: boolean;
   /** Fill the last this many windows darker (the paper page's "this week"). */
@@ -248,7 +247,9 @@ export interface ChartOpts {
 /** Reads per 24 hours as a wave, each window's count in its tooltip; before the paper arrived
  *  the line is grey, at zero. Static SVG; hover is CSS. */
 export function readsChart(r: Reads, o: ChartOpts): Html {
-  const top = niceMax(o.max ?? Math.max(1, ...r.counts));
+  const peak = Math.max(1, ...r.counts);
+  // each chart has its own scale: on one shared by a list, a single busy paper flattens all the others
+  const top = o.axes ? niceMax(peak) : peak;
   const left = o.axes ? 4 + 6.2 * String(fmtInt(top)).length : 2;
   const right = o.axes ? 4 : 2;
   const bottom = o.axes ? 16 : 2;
@@ -313,17 +314,17 @@ export interface ReadPaper {
 
 /** The papers read most in the last `days` × 24 hours, `limit` from `offset`, each with its reads
  *  per 24 hours over at least a week (for the row's wave), and how many are ranked in all. */
-export async function mostRead(env: Env, days: number, offset: number, limit: number): Promise<{ count: number; papers: ReadPaper[]; max: number; period: number }> {
+export async function mostRead(env: Env, days: number, offset: number, limit: number): Promise<{ count: number; papers: ReadPaper[]; period: number }> {
   const period = days;
   let ranked: Array<{ id: string; n: number }> = [];
   try {
     ranked = await ranking(env, days);
   } catch (e) {
     console.error("reads ranking", e instanceof Error ? e.message : String(e));
-    return { count: 0, papers: [], max: 1, period };
+    return { count: 0, papers: [], period };
   }
   const shown = ranked.slice(offset, offset + limit);
-  if (!shown.length) return { count: ranked.length, papers: [], max: 1, period };
+  if (!shown.length) return { count: ranked.length, papers: [], period };
   const ids = shown.map((r) => r.id);
   const [meta, reads, counts] = await Promise.all([
     env.DB.prepare(
@@ -342,19 +343,20 @@ export async function mostRead(env: Env, days: number, offset: number, limit: nu
     const p = meta.get(s.id);
     return p ? [{ id: s.id, n: s.n, title: p.title, authors: parseAuthors(p.authors), reads: reads.get(s.id)!, counts: counts(s.id) }] : [];
   });
-  return { count: ranked.length, papers, max: Math.max(1, ...papers.flatMap((p) => p.reads.counts)), period };
+  return { count: ranked.length, papers, period };
 }
 
-/** A list row for a read paper: title and authors, then its id, its wave and its reads. */
-export function readRow(p: ReadPaper, max: number, days: number, o: { hidden?: boolean } = {}): Html {
+/** A list row for a read paper: title and authors, then its id, its wave (scaled to its own peak)
+ *  and its reads. */
+export function readRow(p: ReadPaper, days: number, o: { hidden?: boolean } = {}): Html {
   const when = days === 1 ? "last 24 h" : `last ${days} days`;
   // the AI/people split is over the wave's windows: say it only when those are the period's
   const ai = p.reads.total && p.reads.ends.length <= days ? ` · ${split(p.reads)}` : "";
   return row(
     html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`,
     p.authors.length ? shortAuthors(p.authors) : "",
-    html`<a class="paperlink" href="/${p.id}">${p.id}</a>${readsChart(p.reads, { width: 96, height: 24, max, label: `Reads per 24 hours of ${p.id}` })}<span class="reads-n" title="${fmtInt(p.n)} full-paper read${p.n === 1 ? "" : "s"}, ${when}${ai}">${fmtInt(p.n)}</span>`,
-    { ...o, corner: paperCounts(p.id, p.counts) },
+    html`<a class="paperlink" href="/${p.id}">${p.id}</a>${readsChart(p.reads, { width: 96, height: 24, label: `Reads per 24 hours of ${p.id}` })}<span class="reads-n" title="${fmtInt(p.n)} full-paper read${p.n === 1 ? "" : "s"}, ${when}${ai}">${fmtInt(p.n)}</span>`,
+    { ...o, corner: paperCounts(p.id, p.counts), cls: "read-row" },
   );
 }
 
@@ -370,11 +372,11 @@ export function periodOf(url: URL, fallback = DEFAULT_PERIOD): number {
 /** Each row's wave covers at least this many windows, so a one-day ranking still shows a trend. */
 const ROW_CHART_DAYS = 7;
 
-/** /popular: the papers read most, each with its wave on one shared scale. */
+/** /popular: the papers read most, each with its wave. */
 export async function popularPage(env: Env, url: URL): Promise<Response> {
   const days = periodOf(url);
   const pageNo = Math.max(1, Math.min(1000, Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1));
-  const { count, papers, max, period } = await mostRead(env, days, (pageNo - 1) * PER_PAGE, PER_PAGE);
+  const { count, papers, period } = await mostRead(env, days, (pageNo - 1) * PER_PAGE, PER_PAGE);
   const pages = Math.max(1, Math.ceil(count / PER_PAGE));
   const href = (o: { days?: number; page?: number }) => {
     const q = new URLSearchParams();
@@ -388,7 +390,7 @@ export async function popularPage(env: Env, url: URL): Promise<Response> {
   ${pageTitle("Most read")}
   ${pills("Period", PERIODS.map(([d, label]) => ({ href: href({ days: d }), label, current: d === days })))}
   ${!papers.length && html`<p class="mt-3">No reads yet.</p>`}
-  ${papers.length > 0 && html`<div class="mt-3">${rows(papers.map((p) => readRow(p, max, period)))}</div>`}
+  ${papers.length > 0 && html`<div class="mt-3">${rows(papers.map((p) => readRow(p, period)))}</div>`}
   ${pager({
     prev: pageNo > 1 ? href({ page: pageNo - 1 }) : null,
     next: pageNo < pages ? href({ page: pageNo + 1 }) : null,

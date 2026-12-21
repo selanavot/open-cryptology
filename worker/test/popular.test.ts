@@ -95,7 +95,7 @@ test("the homepage shows ten popular papers, then ten more per Show more", async
   }
   clearRankCache();
   const section = (p: string) => p.match(/<section class="eprintCard hm-popular"[\s\S]*?<\/section>/)![0];
-  const rowsOf = (s: string) => [...s.matchAll(/<li( hidden)?><div class="row-main"><a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => ({ id: m[2], hidden: !!m[1] }));
+  const rowsOf = (s: string) => [...s.matchAll(/<li class="read-row"( hidden)?><div class="row-main"><a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => ({ id: m[2], hidden: !!m[1] }));
 
   const first = section(await t.text("/"));
   const r1 = rowsOf(first);

@@ -107,7 +107,7 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   <div class="hm-main">
   ${letter}
   ${(popular.count > 0 || days !== POPULAR_PERIOD) &&
-  card("Most read", html`${popular.papers.length ? rows(popular.papers.map((p, i) => readRow(p, popular.max, popular.period, { hidden: i >= shown }))) : html`<p class="mt-2">No reads yet.</p>`}
+  card("Most read", html`${popular.papers.length ? rows(popular.papers.map((p, i) => readRow(p, popular.period, { hidden: i >= shown }))) : html`<p class="mt-2">No reads yet.</p>`}
     ${popular.papers.length > shown && html`<a class="hm-more" href="${homeHref({ popular: shown + POPULAR_STEP })}" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}`, "hm-popular", "hm-popular", pills("Period", PERIODS.map(([d, label]) => ({ href: homeHref({ days: d }), label, current: d === days }))))}
   </div>
   <aside class="hm-side">

@@ -17,13 +17,13 @@ test("windows end at the top of the hour, never before SINCE; scales", () => {
   const all = windows(90, now);
   assert.equal(all.length, 44);
   assert.equal(new Date(all[0]).toISOString(), "2026-11-28T12:00:00.000Z");
-  assert.deepEqual([0, 1, 3, 10, 11, 129, 775].map(niceMax), [1, 1, 5, 10, 20, 200, 1000]);
+  assert.deepEqual([0, 1, 3, 10, 11, 129, 257, 775].map(niceMax), [1, 1, 3, 10, 15, 150, 300, 800]);
 });
 
 test("the chart labels its scale and days, and each window's count is in its tooltip", () => {
   const ends = [Date.parse("2026-12-03T17:00:00Z"), Date.parse("2026-12-04T17:00:00Z")];
   const svg = readsChart({ ends, counts: [100, 129], first: 0, total: 229, ai: 200 }, { width: 260, height: 78, axes: true, label: "x" }).value;
-  assert.match(svg, />200<\/text>/);
+  assert.match(svg, />150<\/text>/);
   assert.match(svg, />0<\/text>/);
   assert.match(svg, />Dec 3<\/text>.*>Dec 4<\/text>/);
   assert.match(svg, /<title>24 h to Dec 4, 17:00 UTC: 129 reads<\/title>/);
@@ -32,6 +32,9 @@ test("the chart labels its scale and days, and each window's count is in its too
   assert.match(midnight, />Dec 4<\/text>/);
   const spark = readsChart({ ends: [ends[0]], counts: [1], first: 0, total: 1, ai: 1 }, { width: 96, height: 24, label: "x" }).value;
   assert.doesNotMatch(spark, /<text/);
+  // a small chart has its own scale: a quiet paper's busiest day reaches the top too
+  const quiet = readsChart({ ends, counts: [10, 21], first: 0, total: 31, ai: 31 }, { width: 96, height: 24, label: "x" }).value;
+  assert.match(quiet, /<circle cx="94\.0" cy="2\.0"/);
   assert.match(spark, /<title>24 h to Dec 3, 17:00 UTC: 1 read<\/title>/);
 });
 

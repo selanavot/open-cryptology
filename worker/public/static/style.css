@@ -765,6 +765,7 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .hm-popular { margin-top: 1.5rem; scroll-margin-top: calc(var(--nav-h) + .75rem); } /* Day / Week jump here: keep the title in view */
 .hm .eprintCardHeader h3 { font-size: 1.25rem; }
 .hm-popular .eprintCardContent { padding: .75rem .75rem 0; }
+@media (max-width: 575.98px) { .hm-popular .eprintCardContent { padding: .75rem 0 0; } }
 .hm-side .eprintCardHeader { margin: 0; padding: .6rem; }
 .hm-side .eprintCardContent { padding: .75rem 0 0; }
 /* 8 year tiles a row, so the years fill whole rows */
@@ -1355,10 +1356,11 @@ ol.rows > li[hidden] { display: none; }
 .row-meta { grid-column: 2; grid-row: 1; justify-self: end; font-size: .82rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 ol.rows > li > .paper-n { grid-column: 2; grid-row: 2; align-self: end; justify-self: end; }
 @media (max-width: 575.98px) {
-  ol.rows > li { gap: .25rem 1rem; padding: .6rem .5rem; margin: 0 -.5rem; }
+  ol.rows > li { gap: .25rem .75rem; padding: .6rem .5rem; margin: 0 -.5rem; }
   .row-main { grid-row: 1; grid-column: 1 / -1; }
-  .row-meta { grid-column: 1; grid-row: 2; justify-self: start; }
-  ol.rows > li > .paper-n { grid-row: 2; align-self: baseline; }
+  /* the details wrap, or a wave narrows, rather than run under the counts beside them */
+  .row-meta { grid-column: 1; grid-row: 2; justify-self: start; align-self: center; min-width: 0; white-space: normal; }
+  ol.rows > li > .paper-n { grid-row: 2; align-self: center; }
 }
 /* a paper's bot reads and comment count in a list's lower right (ui.ts paperCounts); cm-wrap puts it there
    in lists that aren't rows */
@@ -1398,6 +1400,11 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 .rc-day:hover line, .rc-day:hover circle { opacity: 1; }
 .reads-chart.spark { display: inline-block; vertical-align: middle; margin: -.3rem .4rem 0 .75rem; }
 .reads-n { display: inline-block; min-width: 2.6rem; text-align: right; font-weight: 600; color: var(--text); }
+@media (max-width: 575.98px) {
+  .read-row .row-meta { display: flex; align-items: center; gap: .6rem; white-space: nowrap; }
+  .read-row .spark { flex: 0 1 96px; min-width: 0; margin: 0; }
+  .read-row .reads-n { min-width: 0; }
+}
 @media (max-width: 767.98px) { .paper-reads { order: 2; } }
 
 /* A paper's text as a page (/YYYY/NNN/text) */
@@ -1501,7 +1508,7 @@ button[data-tip] { position: relative; }
   /* the panel fills the width under the bar, like search, and keeps each time on its row's right */
   .nt-panel { right: 0; left: 0; width: auto; border-width: 0 0 1px; border-radius: 0; }
   .nt-panel ol.rows > li .row-main { grid-column: 1; }
-  .nt-panel ol.rows > li .row-meta { grid-column: 2; grid-row: 1; }
+  .nt-panel ol.rows > li .row-meta { grid-column: 2; grid-row: 1; align-self: baseline; white-space: nowrap; }
   #notifications .nt.is-unread::before { left: .02rem; top: 1.1rem; width: .36rem; height: .36rem; }
   .nt-pills .pills { flex-wrap: nowrap; gap: 0; margin-left: -.33rem; font-size: .82rem; white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
   .nt-pills .pills a { padding: .2rem .33rem; }
