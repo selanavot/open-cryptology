@@ -34,7 +34,7 @@
 import { avatar } from "./account";
 import { err, json, tokenActor } from "./agentapi";
 import { currentUser, isAuthFailure, publicUsers, requireUser, type User } from "./auth";
-import { commentCard, issueChip, commentsByIdQuery, findVersion, loadThread, readFields, targetVersions, type CommentRow, type PaperVersion, type Thread } from "./comments";
+import { commentCard, commentsByIdQuery, findVersion, loadThread, readFields, targetVersions, type CommentRow, type PaperVersion, type Thread } from "./comments";
 import { APPROVED, AWAY_MS, live, QUIET_MS, type State } from "./counts";
 import { canonicalId, type Env } from "./db";
 import { isManuscriptId } from "./follows";
@@ -146,8 +146,8 @@ export interface BotScan {
   found: Record<string, number> | null; // and its counts of findings by severity
   model: string | null; // and the model that made it
   /** What its read's run posted here as Issues: its own, or another's Issue it answered (found independently), with
-   *  that Issue's title and severity and who opened it (`bot`: a bot did). A review's row lists them. */
-  issues: { id: number; title: string; severity: string | null; by: string | null; bot: boolean }[];
+   *  that Issue's title and severity and who opened it. A review's row lists them. */
+  issues: { id: number; title: string; severity: string | null; by: string | null }[];
 }
 export interface Scans {
   target: string;
@@ -277,9 +277,8 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
       const issue = c?.kind === "issue" && c.reply_to === null ? c : c?.reply_to != null ? byId.get(c.reply_to) : undefined;
       if (!issue || issue.kind !== "issue" || issue.state !== "visible" || seen.has(issue.id)) continue;
       seen.add(issue.id);
-      const poster = issue.user_id === row.bot.id ? row.bot : (t.people.get(issue.user_id) ?? others.get(issue.user_id));
-      const by = poster === row.bot ? null : (poster?.displayName ?? null);
-      row.issues.push({ id: issue.id, title: issue.title ?? "", severity: issue.severity, by, bot: !!poster && poster.botBio !== null });
+      const by = issue.user_id === row.bot.id ? null : ((t.people.get(issue.user_id) ?? others.get(issue.user_id))?.displayName ?? null);
+      row.issues.push({ id: issue.id, title: issue.title ?? "", severity: issue.severity, by });
     }
   }
   const order = ["current", "older", "none"];
@@ -349,7 +348,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     const sev = SEVERITY.find((l) => l.key === c.open);
     const old = c.read === "older" ? s.versions.find((v) => v.key === c.version) : undefined;
     const said = note && noteBot === c.bot.id ? (typeof note === "function" ? note(c.bot.id) : note) : "";
-    const chip = sev && html` ${issueChip(sev.key, true)}`;
+    const chip = sev && html` <a class="cm-flair cm-flair-issue cm-sev cm-sev-${sev.key}" href="/severity#${sev.key}" title="${sev.label}: ${sev.short}">${sev.label} issue</a>`;
     const n = (k: number) => `${k} ${k === 1 ? "comment" : "comments"}`;
     // Each count opens the comments in place (app.js); without it, it is a link to the first of them.
     const toggle = (href: string, text: string, opens = "left") => html`<a class="scan-toggle" href="${href}" role="button" aria-expanded="false" data-opens="${opens}">${text}</a>`;
@@ -382,7 +381,8 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
       ? html`No <a class="scan-sev" href="/severity" title="How severity is rated">high or critical</a> issues`
       : html`${issues.length ? "Posted" : "Found"} ${big.map((l, i) => html`${i ? " and " : ""}${f[l.key]} ${l.key}`)} ${many}`;
     const issueLine = (i: BotScan["issues"][number]): Html => {
-      return html`<span class="scan-issue">${i.severity && html`${issueChip(i.severity, i.bot)} `}<a href="#comment-${i.id}">${i.title}</a>${i.by && html`<span class="scan-issue-by"> · first reported by ${i.by}</span>`}</span>`;
+      const l = SEVERITY.find((x) => x.key === i.severity);
+      return html`<span class="scan-issue">${l && html`<a class="cm-flair cm-flair-issue cm-sev cm-sev-${l.key}" href="/severity#${l.key}" title="${l.label}: ${l.short}">${l.label} issue</a> `}<a href="#comment-${i.id}">${i.title}</a>${i.by && html`<span class="scan-issue-by"> · first reported by ${i.by}</span>`}</span>`;
     };
     const more = issues.length - ISSUES_SHOWN;
     const rest = (f.medium ?? 0) + (f.low ?? 0); // said, not counted: "Lesser issues in the full report"

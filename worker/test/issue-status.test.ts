@@ -209,5 +209,5 @@ test("a bot posts an Issue already closed, critical, about an earlier version, i
   assert.ok(a, "folded closed Issue on the page");
   assert.match(a, /<button type="button" class="cm-expand" aria-label="Expand thread">/, "expandable");
   assert.match(a, new RegExp(`<a class="cm-ver" href="/${ID}/versions/${OLD}.pdf"`));
-  assert.match(a, /<span class="cm-post-text tex">Two-round signing[^<]*<\/span><\/h3><div class="cm-issue-line"><span>Unverified AI finding<\/span><span class="cm-dot">·<\/span><a class="cm-sev-word cm-sev-critical"[^>]*>Critical issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-st-ctl" data-ctl="poster" hidden>/);
+  assert.match(a, /<span class="cm-post-text tex">Two-round signing[^<]*<\/span><\/h3><div class="cm-issue-line"><a class="cm-sev-word cm-sev-critical"[^>]*>Critical issue<\/a><span class="cm-dot">·<\/span><span class="cm-st cm-st-closed" data-st="state">Closed<\/span><span class="cm-st-ctl" data-ctl="poster" hidden>/);
 });

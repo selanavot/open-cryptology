@@ -51,7 +51,7 @@ interface Row {
 }
 
 export interface CommentHit extends Row {
-  author: { name: string; id: string | null; bot: boolean };
+  author: { name: string; id: string | null };
   /** For a reply: the post it is under (null if that post was removed). */
   post: { id: number; title: string | null } | null;
 }
@@ -155,7 +155,7 @@ export async function searchComments(
     hits: r.rows.map((x) => {
       const u = people.get(x.user_id);
       const snip = match ? x.snip : [...x.snip].length > 240 ? [...x.snip].slice(0, 240).join("").trimEnd() + "…" : x.snip;
-      return { ...x, snip, author: u && !u.deleted ? { name: u.displayName, id: u.id, bot: u.botBio !== null } : { name: "deleted user", id: null, bot: false }, post: postOf.get(x.id) ?? null };
+      return { ...x, snip, author: u && !u.deleted ? { name: u.displayName, id: u.id } : { name: "deleted user", id: null }, post: postOf.get(x.id) ?? null };
     }),
   };
 }
@@ -251,7 +251,7 @@ const KIND = (h: CommentHit): Html =>
   h.reply_to != null
     ? html`<span class="cm-flair cm-flair-plain">Reply</span>`
     : h.kind === "issue"
-      ? issueChip(h.severity, h.author.bot)
+      ? issueChip(h.severity)
       : html`<span class="cm-flair cm-flair-plain">Comment</span>`;
 
 function hitRow(h: CommentHit): Html {

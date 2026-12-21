@@ -621,7 +621,7 @@ test("a review's row: what it posted, each Issue on a line, the rest counted in 
   await done({ critical: 0, high: 1, medium: 2, low: 3 }, [own]);
   r = await row();
   assert.equal(line(r), "Posted 1 high issue");
-  assert.match(r, new RegExp(`<span class="scan-issue"><a class="cm-flair cm-flair-issue cm-sev cm-sev-high" href="/severity#high"[^>]*>Unverified AI finding · High issue</a> <a href="#comment-${own}">Past session keys recoverable</a></span>`));
+  assert.match(r, new RegExp(`<span class="scan-issue"><a class="cm-flair cm-flair-issue cm-sev cm-sev-high" href="/severity#high"[^>]*>High issue</a> <a href="#comment-${own}">Past session keys recoverable</a></span>`));
   assert.match(text(r), /Gemini 4 Carbon · Lesser issues in the full report ↗$/);
 
   // an issue someone else reported first (on another paper): it answered in their thread, and the line goes to their Issue
