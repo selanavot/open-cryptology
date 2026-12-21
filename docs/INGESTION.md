@@ -113,13 +113,30 @@ One client follows the [bulk search](https://api.semanticscholar.org/api-docs/gr
 tokens for the IACR ePrint venue, spacing calls by at least two seconds. It backs off on 429
 and server errors, and stops on 403. No PDF downloads or per-paper lookups.
 
-For an existing D1 database apply just the new schema block before the first run.
+Before merging, confirm the production account and the main `DB` binding
+(`open-cryptology`). Apply only the table and index below. Use `--command` for
+these two statements. Wrangler warns that a remote `--file` import can make
+the database unavailable to other queries.
 
 ```sh
-mkdir -p data
-sed -n '/^-- Semantic Scholar citation snapshots/,/^-- End citation snapshots/p' db/schema.sql > data/citations.sql
-(cd worker && npx --no-install wrangler d1 execute DB --remote --file ../data/citations.sql)
+sql=$(sed -n '/^CREATE TABLE IF NOT EXISTS citation_snapshots (/,/^CREATE INDEX IF NOT EXISTS citation_snapshots_week /p' db/schema.sql)
+printf '%s\n' "$sql"
+(cd worker && npx --no-install wrangler d1 execute DB --remote --command "$sql")
+(cd worker && npx --no-install wrangler d1 execute DB --remote --command "SELECT type, name, sql FROM sqlite_schema WHERE tbl_name='citation_snapshots'")
 ```
+
+Verify both definitions against the printed SQL. After merging and passing Checks
+on `main`, run **Deploy** with **schema applied** checked. Verify the paper page
+and API with the empty table. Run **Semantic Scholar citations** with **dry_run**
+checked and review the match counts before the first write. The Monday schedule
+also writes automatically once the workflow is on `main`.
+
+After the first write, compare the week's row count with the summary in
+`SELECT value FROM meta WHERE key='citations_last_run'`. Check a DOI match,
+a title and author match, a zero count and an unmatched paper on the site and
+in the API. If the data is wrong, pause the workflow and investigate. Stopping
+the sync leaves the last counts visible. Rolling back the site can leave the
+new table in place.
 
 For local development use `--local` in the Wrangler command and run
 `python3 -I pipeline/citations.py --dry-run` with a populated local DB. Omit `--dry-run` to
