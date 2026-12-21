@@ -42,8 +42,8 @@ class FetchError(Exception):
 
 
 def polite_get(url, min_interval=1.0, max_tries=8, base_backoff=5.0, max_backoff=300.0,
-               timeout=120, headers=None, stream_to=None, max_bytes=None, fatal_status=()):
-    """GET `url`, sleeping so requests to the same host are >= min_interval s apart.
+               timeout=120, headers=None, stream_to=None, max_bytes=None, fatal_status=(), data=None):
+    """GET `url` (POST when there is `data`), sleeping so requests to the same host are >= min_interval s apart.
 
     Retries with exponential backoff (+ jitter, honouring Retry-After) on 429, 5xx and
     connection errors, except statuses in `fatal_status`, which raise FetchError at once
@@ -62,7 +62,7 @@ def polite_get(url, min_interval=1.0, max_tries=8, base_backoff=5.0, max_backoff
         _last_request[host] = time.monotonic()
         retry_after = None
         try:
-            req = urllib.request.Request(url, headers=hdrs)
+            req = urllib.request.Request(url, data=data, headers=hdrs)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 if stream_to is None:
                     body = resp.read(max_bytes + 1 if max_bytes else -1)

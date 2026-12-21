@@ -8,6 +8,7 @@ import sys
 import unittest
 import urllib.error
 import urllib.parse
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -51,12 +52,30 @@ class CitationTests(unittest.TestCase):
         self.addCleanup(self.db.conn.close)
         self.db.paper("2024/001", "One!")
 
-    def sync(self, *pages, at="2026-12-21T05:13:00Z", dry_run=False, published=()):
+    def sync(self, *pages, at="2026-12-21T05:13:00Z", dry_run=False, known=(), titles=(), every_title=False):
+        """`pages`: the ePrint list. `known`: records found by ID. `titles`: records of the title searches."""
+        pages = iter(pages)
+        self.asked = {"venue": [], "ids": [], "query": []}
+
+        def get(url, **kwargs):
+            params = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            if kwargs.get("data"):
+                ids = json.loads(kwargs["data"])["ids"]
+                self.asked["ids"] += ids
+                return json.dumps([next((r for r in known if r["paperId"] == i), None) for i in ids])
+            if "query" in params:
+                self.asked["query"] += params["query"]
+                return titles if isinstance(titles, str) else page(*titles)
+            self.asked["venue"] += params["venue"]
+            answer = next(pages)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
         with patch.object(citations, "now_iso", return_value=at), \
-                patch.object(citations, "PUBLISHED", published), \
-                patch.object(citations, "polite_get", side_effect=pages) as get:
-            citations.sync(self.db, dry_run=dry_run)
-        return get.call_args_list
+                patch.object(citations, "polite_get", side_effect=get) as mock:
+            citations.sync(self.db, dry_run=dry_run, every_title=every_title)
+        return mock.call_args_list
 
     def snapshots(self):
         return [tuple(r) for r in self.db.query(
@@ -71,7 +90,7 @@ class CitationTests(unittest.TestCase):
                     paper("e", author="Other Smith"), paper("f", count=None))
         with patch.dict(os.environ, {"S2_API_KEY": "test-key"}):
             calls = self.sync(first, last)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.asked["venue"], [citations.VENUE] * 2)
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(calls[1].args[0]).query)
         self.assertEqual(query["token"], ["next+/="])
         self.assertEqual(query["venue"], [citations.VENUE])
@@ -91,24 +110,79 @@ class CitationTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(citations.same_person(name, author), same)
 
-    def test_published_versions_come_from_their_venues(self):
-        self.db.paper("2024/002", "Two")
-        self.db.paper("2024/003", "Three")
+    def test_missing_papers_are_searched_for_by_title(self):
+        self.db.paper("2024/002", "A Paper Published Elsewhere")
+        self.db.paper("2024/003", "Another Paper")
         self.db.batch([("INSERT INTO venue_papers VALUES ('test','10.123/test','Published','[]','2024/003')", [])])
-        eprint = page(paper("a", count=5), paper("c", "Three", 4))
-        conference = page(paper("a", count=5), paper("b", "Two", 9, author="Z. Smith"),
-                          paper("d", "Published", 0, doi="10.123/TEST"))
-        calls = self.sync(eprint, conference, page(), published=("Conf", "Renamed Conf"))
-        asked = [urllib.parse.parse_qs(urllib.parse.urlsplit(c.args[0]).query)["venue"][0] for c in calls]
-        self.assertEqual(asked, [citations.VENUE, "Conf", "Renamed Conf"])
+        self.sync(page(paper("a", count=5), paper("c", "Another Paper", 4)),
+                  titles=[paper("b", "A paper published elsewhere", 9, author="Z. Smith"),
+                          paper("d", "Published", 0, doi="10.123/TEST"), paper("x", "Unrelated", 99)])
+        self.assertIn('"A Paper Published Elsewhere"', self.asked["query"][0])
         self.assertEqual(self.snapshots(), [
             ("2024/001", "2026-12-21", "a", 5, "title_author"),
             ("2024/002", "2026-12-21", "b", 9, "title_author"),
             ("2024/003", "2026-12-21", "c", 4, "title_author"),
         ])
-        with self.assertRaises(citations.FetchError):  # one failed venue: write nothing
-            self.sync(eprint, citations.FetchError("HTTP 500"), at="2026-12-28T05:13:00Z", published=("Conf",))
-        self.assertEqual(len(self.snapshots()), 3)
+        # The next week asks for that record by ID.
+        eprint = page(paper("a", count=5), paper("c", "Another Paper", 4))
+        self.sync(eprint, at="2026-12-28T05:13:00Z", known=[paper("b", "A paper published elsewhere", 10)])
+        self.assertEqual(self.asked["ids"], ["b"])
+        self.assertEqual(self.snapshots()[3], ("2024/002", "2026-12-28", "b", 10, "title_author"))
+        with self.assertRaises(citations.FetchError):  # a failed search: write nothing
+            self.sync(eprint, at="2027-01-04T05:13:00Z", titles='{"error":"bad"}', every_title=True)
+        self.assertEqual(len(self.snapshots()), 6)
+
+    def test_every_title_gets_its_turn(self):
+        for n in range(2, 10):
+            self.db.paper(f"2024/{n:03}", f"Some Long Title {n}")
+        listed = [paper(str(n), f"Some Long Title {n}") for n in range(2, 10)]
+        asked = []
+        for week in range(citations.ROTATION):
+            at = (date(2026, 12, 21) + timedelta(weeks=week)).isoformat() + "T05:13:00Z"
+            self.sync(page(paper("a"), *listed), at=at, dry_run=True)
+            asked += self.asked["query"]
+        self.assertEqual(sorted(asked), [f'"Some Long Title {n}"' for n in range(2, 10)])
+        self.sync(page(paper("a"), *listed), dry_run=True, every_title=True)
+        self.assertEqual(self.asked["query"][0].count(" | "), 7)
+
+    def test_title_phrases_and_request_size(self):
+        self.assertEqual(citations.phrase("Zero-Knowledge: a proof"), '"Zero Knowledge a proof"')
+        self.assertEqual(citations.phrase(r"$\Sigma$-Protocols and their many uses in $\mathbb{F}_q$"),
+                         '"Protocols and their many uses in"')
+        self.assertIsNone(citations.phrase("Keccak"))
+        self.assertIsNone(citations.phrase(r"The state diagram of $\chi$"))
+        with patch.object(citations, "polite_get", return_value=page()) as get:
+            citations.title_records([f"Título número {n} with several more words" for n in range(300)])
+        self.assertGreater(get.call_count, 1)
+        urls = [c.args[0] for c in get.call_args_list]
+        self.assertLessEqual(max(map(len, urls)), citations.MAX_URL)
+        self.assertEqual(sum(urllib.parse.unquote_plus(u).count(" several ") for u in urls), 300)
+
+    def test_a_title_too_broad_to_search_for_is_left_out(self):
+        def get(url, **kwargs):
+            query = urllib.parse.unquote_plus(url)
+            if "of the and" in query:
+                raise citations.FetchError(f"HTTP 400 for {url}")
+            return page(*(paper(w, w) for w in ("alpha", "beta", "gamma") if w in query))
+
+        titles = ["one two alpha", "of the and", "one two beta", "one two gamma"]
+        with patch.object(citations, "polite_get", side_effect=get):
+            self.assertEqual([r["title"] for r in citations.title_records(titles)], ["alpha", "beta", "gamma"])
+        with patch.object(citations, "polite_get", side_effect=citations.FetchError("HTTP 403 for x")) as denied:
+            with self.assertRaises(citations.FetchError):
+                citations.title_records(titles)
+            self.assertEqual(denied.call_count, 1)
+
+    def test_nearly_identical_titles_on_the_eprint_list(self):
+        for n, title in enumerate(["Sonic: Snarks from Updateable Reference Strings", "Attacks on a Cipher Part II",
+                                   "Fast Hashing on Big Primes v2", "Fresh Results on Old Lattice Problems"], 2):
+            self.db.paper(f"2024/{n:03}", title)
+        old = {**paper("o", "Fresh Results on Old Lattice Problem", 7), "year": 2015}
+        self.sync(page(
+            {**paper("s", "Sonic: Snarks from Updatable Reference Strings", 3, author="Z. Smith"), "year": 2024},
+            {**paper("p", "Attacks on a Cipher Part I", 8), "year": 2024},
+            {**paper("h", "Fast Hashing on Big Primes", 8), "year": 2024}, old))
+        self.assertEqual(self.snapshots(), [("2024/002", "2026-12-21", "s", 3, "title_author")])
 
     def test_records_that_fit_several_papers_are_skipped(self):
         self.db.paper("2024/002", "Two")
@@ -123,10 +197,10 @@ class CitationTests(unittest.TestCase):
         response = io.BytesIO(page(paper("a")).encode())
         with patch.dict(common._last_request, clear=True), patch("common.time.sleep") as sleep, \
                 patch("common.urllib.request.urlopen", side_effect=[limited, response, denied]) as get:
-            self.assertEqual(list(citations.venue_records()), [paper("a")])
+            self.assertEqual(citations.eprint_records(), [paper("a")])
             sleep.assert_any_call(30)
             with self.assertRaisesRegex(citations.FetchError, "HTTP 403"):
-                list(citations.venue_records())
+                citations.eprint_records()
             self.assertEqual(get.call_count, 3)
 
     def test_weekly_history_same_week_retry_and_missing_papers(self):
