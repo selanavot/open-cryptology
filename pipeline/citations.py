@@ -52,7 +52,6 @@ PUBLISHED = (
     "International Conference on Selected Areas in Cryptography",
     "International Conference on Security and Cryptography for Networks",
     "International Conference on Cryptology in India",
-    "International Conference on Post-Quantum Cryptography",
     "Information Security and Cryptology",
     "Des. Codes Cryptogr.",
     "Cryptography and Communications",
@@ -61,7 +60,6 @@ PUBLISHED = (
     "Symposium on the Theory of Computing",
     "IEEE Annual Symposium on Foundations of Computer Science",
     "Information Technology Convergence and Services",
-    "ACM Symposium on Principles of Distributed Computing",
 )
 FIELDS = "title,authors,externalIds,citationCount"
 
