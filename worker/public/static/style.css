@@ -1269,6 +1269,8 @@ a.cm-sev:hover { text-decoration: underline; }
 .cm-flair.cm-sev-high, .cm-seg .cm-sev-high input:checked + span { color: #6b4a00; background: #f3d995; }
 .cm-flair.cm-sev-medium, .cm-seg .cm-sev-medium input:checked + span { color: #665423; background: #f8ebc6; }
 .cm-flair.cm-sev-low, .cm-seg .cm-sev-low input:checked + span { color: #4d4538; background: var(--sand-3); }
+/* a closed Issue's, whatever its severity (the Bot scans box) */
+.cm-flair.cm-sev-closed { color: #5f5f5f; background: #e8e8e8; }
 .severity-draft { background: var(--sand); border-left: 4px solid var(--nav); padding: .6rem .85rem; }
 .severity-level { margin: 1.25rem 0; scroll-margin-top: calc(var(--nav-h) + 1rem); }
 .severity-level h4 { margin: 0 0 .35rem; line-height: 1; }
