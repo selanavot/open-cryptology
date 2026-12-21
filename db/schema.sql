@@ -117,7 +117,7 @@ ALTER TABLE papers ADD COLUMN pdf_latest_at TEXT;
 -- A person. Content points at users.id (internal; never shown on a page). A deleted account stays
 -- as a tombstone. The name shown is custom_name, else the name from the person's ORCID, Google or
 -- GitHub account (identities.name); names needn't be unique. The maintainer role isn't stored: it
--- follows MAINTAINER_ACCOUNT_IDS.
+-- follows MAINTAINER_ACCOUNT_IDS and maintainer_emails.
 CREATE TABLE IF NOT EXISTS users (
   id            TEXT PRIMARY KEY,            -- random, lowercase base32
   custom_name   TEXT,                        -- the person's own name for themselves, or NULL
@@ -764,3 +764,15 @@ CREATE TABLE IF NOT EXISTS citation_snapshots (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS citation_snapshots_week ON citation_snapshots(week);
 -- End citation snapshots
+
+-- Maintainers by email (worker/src/auth.ts). On an existing database run:
+--   sed -n '/^-- Maintainers by email/,/^-- End maintainers by email/p' db/schema.sql
+-- An account is a maintainer while one of its sign-ins' verified emails (identity_emails) is
+-- here, as well as while its id is in MAINTAINER_ACCOUNT_IDS. Maintainers add and remove
+-- addresses on /account/maintainer; an address may belong to no account yet.
+CREATE TABLE IF NOT EXISTS maintainer_emails (
+  email     TEXT PRIMARY KEY,   -- lowercased
+  added_by  TEXT NOT NULL,      -- users.id
+  added_at  TEXT NOT NULL
+) WITHOUT ROWID;
+-- End maintainers by email

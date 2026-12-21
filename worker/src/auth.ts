@@ -295,13 +295,23 @@ const toIdentity = (r: IdentityRow): Identity => ({
   avatar: r.avatar ?? "",
 });
 
-/** Maintainer exactly while the account's id is in MAINTAINER_ACCOUNT_IDS. */
-const roleOf = (env: Env, userId: string): Role =>
-  (env.MAINTAINER_ACCOUNT_IDS ?? "").split(",").some((s) => s.trim() === userId) ? "maintainer" : "member";
+/** The accounts listed in MAINTAINER_ACCOUNT_IDS. */
+export const configMaintainers = (env: Env): string[] => (env.MAINTAINER_ACCOUNT_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+
+/** SQL that is true while account `col` has a sign-in whose verified email a maintainer added
+ *  (maintainer_emails, /account/maintainer). */
+export const BY_EMAIL = (col: string) =>
+  `EXISTS (SELECT 1 FROM identities mi JOIN identity_emails me ON me.provider = mi.provider AND me.provider_user_id = mi.provider_user_id
+     JOIN maintainer_emails mm ON mm.email = me.email WHERE mi.user_id = ${col})`;
+
+/** Maintainer exactly while the account's id is in MAINTAINER_ACCOUNT_IDS or one of its sign-ins'
+ *  verified emails is in maintainer_emails. */
+const roleOf = (env: Env, userId: string, byEmail: boolean): Role =>
+  byEmail || configMaintainers(env).includes(userId) ? "maintainer" : "member";
 
 /** The users columns toUser reads. */
 const USER_COLS = (t: string) =>
-  `${t}.id, ${t}.custom_name, ${t}.bot_bio, ${t}.bot_avatar IS NOT NULL AS has_avatar, ${t}.status, ${t}.website, ${t}.photo, ${t}.photo_at, ${t}.suspended_at`;
+  `${t}.id, ${t}.custom_name, ${t}.bot_bio, ${t}.bot_avatar IS NOT NULL AS has_avatar, ${t}.status, ${t}.website, ${t}.photo, ${t}.photo_at, ${t}.suspended_at, ${BY_EMAIL(`${t}.id`)} AS by_email`;
 interface UserRow {
   id: string;
   custom_name: string | null;
@@ -312,6 +322,7 @@ interface UserRow {
   photo: string | null;
   photo_at: string | null;
   suspended_at: string | null;
+  by_email: number;
 }
 
 function toUser(env: Env, r: UserRow, identities: Identity[]): User {
@@ -327,7 +338,7 @@ function toUser(env: Env, r: UserRow, identities: Identity[]): User {
     website: r.website,
     photo,
     uploaded,
-    role: roleOf(env, r.id),
+    role: roleOf(env, r.id, !!r.by_email),
     identities,
     suspended: r.suspended_at !== null,
   };
@@ -376,6 +387,45 @@ export async function publicUsers(env: Env, userIds: string[]): Promise<Map<stri
     out.set(r.asked, p);
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// maintainers by email (/account/maintainer)
+
+export interface MaintainerEmail {
+  email: string;
+  /** Live accounts that signed in with this verified email: they are maintainers. */
+  userIds: string[];
+}
+
+/** The addresses maintainers added, oldest first, each with the accounts it makes maintainers. */
+export async function maintainerEmails(env: Env): Promise<MaintainerEmail[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT m.email, u.id AS user_id FROM maintainer_emails m
+       LEFT JOIN identity_emails e ON e.email = m.email
+       LEFT JOIN identities i ON i.provider = e.provider AND i.provider_user_id = e.provider_user_id
+       LEFT JOIN users u ON u.id = i.user_id AND u.deleted_at IS NULL
+      ORDER BY m.added_at, m.email, i.created_at`,
+  ).all<{ email: string; user_id: string | null }>();
+  const out = new Map<string, MaintainerEmail>();
+  for (const r of results) {
+    const m = out.get(r.email) ?? { email: r.email, userIds: [] };
+    if (r.user_id && !m.userIds.includes(r.user_id)) m.userIds.push(r.user_id);
+    out.set(r.email, m);
+  }
+  return [...out.values()];
+}
+
+/** Make whoever signs in with this verified email a maintainer. False if it isn't an address. */
+export async function addMaintainerEmail(env: Env, email: string, by: string): Promise<boolean> {
+  const e = parseEmail(email);
+  if (!e) return false;
+  await env.DB.prepare("INSERT INTO maintainer_emails (email, added_by, added_at) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO NOTHING").bind(e, by, nowIso()).run();
+  return true;
+}
+
+export async function removeMaintainerEmail(env: Env, email: string): Promise<void> {
+  await env.DB.prepare("DELETE FROM maintainer_emails WHERE email = ?1").bind(email.trim().toLowerCase()).run();
 }
 
 // ---------------------------------------------------------------------------------------------

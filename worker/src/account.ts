@@ -7,6 +7,11 @@ import { html, raw, type Html } from "./html";
 import { messagePage, page } from "./layout";
 import {
   accountEmails,
+  addMaintainerEmail,
+  configMaintainers,
+  maintainerEmails,
+  publicUsers,
+  removeMaintainerEmail,
   type Actor,
   type Identity,
   type MergeOffer,
@@ -157,6 +162,8 @@ const SAVED: Record<string, string> = {
   "photo-removed": "Photo removed.",
   linked: "Connected.",
   notifications: "Saved.",
+  "maintainer-added": "Added.",
+  "maintainer-removed": "Removed.",
 };
 
 const SUSPENDED = "Your account is suspended.";
@@ -308,11 +315,47 @@ async function loginSection(env: Env, u: User): Promise<Html> {
 const linkRow = (href: string, label: string): Html =>
   html`<a class="acct-row acct-link" href="${href}"><span class="acct-main"><span class="acct-label">${label}</span></span>${chevron}</a>`;
 
-const maintainerSection = (): Html => html`<div class="acct-card">
+/** The maintainers' pages, and who the maintainers are: added by email here, or listed in the
+ *  site's config (MAINTAINER_ACCOUNT_IDS), which this page can't change. */
+async function maintainerSection(env: Env): Promise<Html> {
+  const here = "/account/maintainer";
+  const listed = await maintainerEmails(env);
+  const config = configMaintainers(env);
+  const people = await publicUsers(env, [...config, ...listed.flatMap((m) => m.userIds)]);
+  const shown = new Set<string>();
+  const who = (id: string): Html | null => {
+    const p = people.get(id);
+    if (!p || p.deleted || shown.has(p.id)) return null;
+    shown.add(p.id);
+    return html`<a href="/u/${p.id}">${p.displayName}</a>`;
+  };
+  const byEmail = listed.map((m) => {
+    const names = m.userIds.map(who).filter((x): x is Html => x !== null);
+    return html`<li class="acct-row">
+      <span class="acct-main"><span class="acct-label">${names.length ? names.map((n, i) => html`${i ? ", " : ""}${n}`) : m.email}</span><span class="acct-sub">${names.length ? m.email : "No account yet"}</span></span>
+      <form method="post" action="${here}"><input type="hidden" name="action" value="maintainer-remove"><input type="hidden" name="email" value="${m.email}">
+        <button class="btn btn-sm btn-outline-dark" type="submit">Remove</button></form>
+    </li>`;
+  });
+  const fromConfig = config
+    .map(who)
+    .filter((x): x is Html => x !== null)
+    .map((n) => html`<li class="acct-row"><span class="acct-main"><span class="acct-label">${n}</span><span class="acct-sub">Site config</span></span></li>`);
+  return html`<section class="set-group"><div class="acct-card">
   ${linkRow("/account/bots", "Manage bot accounts")}
   ${linkRow("/review", "Upload review queue")}
   ${linkRow("/review/authors", "Authorship requests")}
-</div>`;
+</div></section>
+<section class="set-group">
+  <h3 class="acct-h">Maintainers</h3>
+  <ul class="acct-card">${byEmail}${fromConfig}</ul>
+  <form method="post" action="${here}" class="maint-add">
+    <input type="hidden" name="action" value="maintainer-add">
+    <input class="form-control" type="email" name="email" placeholder="Email address" aria-label="Email address" required>
+    <button class="btn btn-sm btn-outline-dark" type="submit">Add maintainer</button>
+  </form>
+</section>`;
+}
 
 /** The settings: their menu (down the left, or along the top on a phone) and one section. */
 async function accountPage(env: Env, a: Actor, url: URL, want: Section, notice: Notice, status = 200): Promise<Response> {
@@ -328,7 +371,7 @@ async function accountPage(env: Env, a: Actor, url: URL, want: Section, notice: 
           ? await loginSection(env, u)
           : at.key === "papers"
             ? await papersSection(env, u, url)
-            : maintainerSection();
+            : await maintainerSection(env);
   return page(env, {
     title: `${at.label} · Settings`,
     status,
@@ -452,6 +495,16 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     });
     if (!ok) return back("notifications", { err: "Couldn’t save that. Try again." }, 400);
     return redirect303("/account/notifications?saved=notifications");
+  }
+  if (action === "maintainer-add" || action === "maintainer-remove") {
+    if (a.user.role !== "maintainer") return back("profile", { err: "Your account isn’t allowed to do this." }, 403);
+    const email = form.get("email")?.toString() ?? "";
+    if (action === "maintainer-remove") {
+      await removeMaintainerEmail(env, email);
+      return redirect303("/account/maintainer?saved=maintainer-removed");
+    }
+    if (!(await addMaintainerEmail(env, email, a.user.id))) return back("maintainer", { err: "That isn’t an email address." }, 400);
+    return redirect303("/account/maintainer?saved=maintainer-added");
   }
   if (action === "photo-remove") {
     await removePhoto(env, a.user.id);

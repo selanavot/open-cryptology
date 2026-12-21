@@ -602,6 +602,8 @@ ul.versions small { display: block; }
 .acct-chevron { width: 1rem; height: 1rem; color: var(--muted); flex: none; }
 .acct-link:hover .acct-chevron { color: var(--text); }
 .acct-row .btn-sm, .find-page .find-head .btn-sm { border-radius: .4rem; }
+.maint-add { display: flex; gap: .5rem; margin-top: .75rem; }
+.maint-add .form-control { flex: 1; min-width: 0; }
 .danger-confirm > summary { list-style: none; white-space: nowrap; }
 .danger-confirm > summary::-webkit-details-marker { display: none; }
 .danger-confirm[open] > summary { display: none; }

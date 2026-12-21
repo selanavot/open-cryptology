@@ -34,7 +34,8 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   merges carry it): Google's, GitHub's primary verified email, or the ORCID record's public verified
   email (most are private, so many ORCID sign-ins have none). Refreshed at each sign-in; cleared
   when the provider no longer gives one; deleted with the account. Shown only to its owner on
-  `/account`, and to maintainers reviewing that person's authorship requests
+  `/account`, to maintainers reviewing that person's authorship requests, and on the maintainers'
+  list when it is a maintainer address
   ([AUTHORSHIP.md](AUTHORSHIP.md)). Used for the notification emails
   ([NOTIFICATIONS.md](NOTIFICATIONS.md)); kept for recognizing manuscript authors by email later.
 - **Sessions.** The `__Host-oc_session` cookie (HttpOnly, Secure, SameSite=Lax) holds 32
@@ -51,9 +52,12 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
   `/account?next=...`, which stays the full log-in page.
 - **CSRF.** Cookie-authenticated POSTs must carry our Origin (or `Sec-Fetch-Site: same-origin`).
   Redirect targets (`next=`) must be same-origin paths.
-- **Maintainers.** An account is a maintainer exactly while its id (`users.id`) is in
-  `MAINTAINER_ACCOUNT_IDS`; nothing is stored. Any sign-in of the account counts, so keep 2FA on
-  each one. Merging a listed account into another moves the role only if that one is listed too.
+- **Maintainers.** An account is a maintainer while its id (`users.id`) is in
+  `MAINTAINER_ACCOUNT_IDS`, or while one of its sign-ins' verified emails is in
+  `maintainer_emails`. Maintainers add and remove those addresses on `/account/maintainer`; an
+  address may belong to no account yet, and whoever signs in with it later is a maintainer from
+  then on. Any sign-in of the account counts, so keep 2FA on each one. Merging a listed account into
+  another moves the role only if that one is listed too; a role from an email follows its sign-in.
   It guards the upload review queue (`/review`, review.ts); the account page links to it for
   maintainers.
 - **Profile.** The Profile page (`/account`) edits, in one form: the name (`custom_name`, else
