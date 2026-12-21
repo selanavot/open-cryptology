@@ -101,3 +101,44 @@ Bot profiles say how much of each conference a bot has scanned (`worker/src/venu
 each paper matched to ePrint by title and authors, then by the script's `MATCHES` (checked by hand;
 `data/venues-unmatched.txt` lists what is left). Run it by hand when proceedings appear, and now and
 then to pick up papers posted to ePrint later (`--local` for the dev database).
+
+## Weekly citation counts
+
+The **Semantic Scholar citations** workflow (`.github/workflows/citations.yml`) runs
+`python3 -I pipeline/citations.py --remote` on Mondays at 05:13 UTC. It uses the same
+`CLOUDFLARE_API_TOKEN` and main D1 database as the metadata harvest. Set the repository
+secret `S2_API_KEY` to a [Semantic Scholar API key](https://www.semanticscholar.org/product/api)
+for a dedicated quota. Without a key, the job shares the public quota and may get throttled.
+One client follows the [bulk search](https://api.semanticscholar.org/api-docs/graph) continuation
+tokens for the IACR ePrint venue, spacing calls by at least two seconds. It backs off on 429
+and server errors, and stops on 403. No PDF downloads or per-paper lookups.
+
+For an existing D1 database apply just the new schema block before the first run.
+
+```sh
+mkdir -p data
+sed -n '/^-- Semantic Scholar citation snapshots/,/^-- End citation snapshots/p' db/schema.sql > data/citations.sql
+(cd worker && npx --no-install wrangler d1 execute DB --remote --file ../data/citations.sql)
+```
+
+For local development use `--local` in the Wrangler command and run
+`python3 -I pipeline/citations.py --dry-run` with a populated local DB. Omit `--dry-run` to
+save locally. The workflow also accepts manual runs with a dry-run checkbox. Run the offline
+tests with `python3 -I pipeline/test_citations.py`.
+
+The sync considers live ePrint papers only. It prefers a known DOI from `venue_papers`,
+then an exact normalized title and at least one matching full author name. Ambiguous matches
+are skipped. Counts belong to the Semantic Scholar record, which may include a published
+version. Credit [Semantic Scholar](https://www.semanticscholar.org/) when displaying them.
+
+After fetching all pages, one D1 batch writes `citation_snapshots` and the
+`meta.citations_last_run` summary. A snapshot records the latest observation for a paper
+in a UTC week starting Monday. Reruns update that week only. Zero and unchanged counts
+are recorded, missing matches leave gaps, and previous observations are never carried
+forward. When comparing weeks, check that the Semantic Scholar ID stayed the same.
+For a paper's history, the first row of this query is its last known count.
+
+```sql
+SELECT week, citation_count, s2_id, matched_by, fetched_at
+FROM citation_snapshots WHERE paper_id = '2024/120' ORDER BY week DESC;
+```

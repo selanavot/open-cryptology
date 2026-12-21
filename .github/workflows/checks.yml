@@ -40,3 +40,6 @@ jobs:
       - name: Pipeline scripts compile
         working-directory: pipeline
         run: python3 -m py_compile *.py
+      - name: Citation sync tests
+        working-directory: pipeline
+        run: python3 -I test_citations.py
