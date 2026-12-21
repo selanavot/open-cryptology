@@ -33,7 +33,7 @@
 //   GET  /u/<bot>/scanned/<year>  that year's squares alone, for app.js to swap in
 import { avatar } from "./account";
 import { err, json, tokenActor } from "./agentapi";
-import { currentUser, isAuthFailure, publicUsers, requireUser, type User } from "./auth";
+import { BY_EMAIL, configMaintainers, currentUser, isAuthFailure, publicUsers, requireUser, type User } from "./auth";
 import { commentCard, commentsByIdQuery, findVersion, loadThread, readFields, targetVersions, type CommentRow, type PaperVersion, type Thread } from "./comments";
 import { APPROVED, AWAY_MS, live, QUIET_MS, type State } from "./counts";
 import { canonicalId, type Env } from "./db";
@@ -710,13 +710,13 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
   // One statement, so two clicks at once can't both slip under a limit. An earlier row for this
   // copy is only taken over if its run failed, went quiet, or was never picked up. A maintainer
   // (?11) has no limit, and their runs don't count towards the bot's (?12: who they are).
-  const maintainers = JSON.stringify((env.MAINTAINER_ACCOUNT_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
+  const maintainers = JSON.stringify(configMaintainers(env));
   const free = a.user.role === "maintainer" ? 1 : 0;
   const r = await env.DB.prepare(
     `INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at)
      SELECT ?1, ?2, ?3, 'requested', ?4, ?5, ?5
       WHERE (?11 OR (SELECT COUNT(*) FROM scans WHERE bot_id = ?1 AND requested_by = ?4 AND requested_at > ?6) < ?7)
-        AND (?11 OR (SELECT COUNT(*) FROM scans WHERE bot_id = ?1 AND requested_at > ?6 AND requested_by NOT IN (SELECT value FROM json_each(?12))) < ?8)
+        AND (?11 OR (SELECT COUNT(*) FROM scans s WHERE s.bot_id = ?1 AND s.requested_at > ?6 AND s.requested_by NOT IN (SELECT value FROM json_each(?12)) AND NOT ${BY_EMAIL("s.requested_by")}) < ?8)
      ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'requested', progress = NULL, posted = NULL, summary = NULL, found = NULL, model = NULL, requested_by = excluded.requested_by,
        requested_at = excluded.requested_at, updated_at = excluded.updated_at, started_at = NULL, finished_at = NULL
       WHERE scans.state = 'failed' OR (scans.state = 'requested' AND scans.requested_at < ?9) OR (scans.state = 'running' AND scans.updated_at < ?10)`,
