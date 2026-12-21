@@ -99,6 +99,7 @@ await section("Server errors (5xx) by address", async () => {
 await section("What people and their agents did (forms and API writes), by result", async () => {
   const rows = await sql(`SELECT ${AGO}, blob3 AS path, blob5 AS method, double1 AS status, blob1 AS client, SUM(_sample_interval) AS n FROM ${T}
     WHERE ${WEEK} AND blob5 NOT IN ('GET', 'HEAD', 'OPTIONS') AND blob1 IN ('person', 'agent', 'script') GROUP BY ago, path, method, status, client ORDER BY n DESC LIMIT 5000`);
+  console.log("Requests, not people. A 303 from POST /auth/... only means the log-in button was pressed: see Logging in for who got back.");
   table(todayAndBefore(rows, (r) => ({ method: r.method, path: shape(r.path), client: r.client, status: r.status })).sort((a, b) => Math.max(b.today, b.before) - Math.max(a.today, a.before)).slice(0, 45));
 });
 
@@ -125,6 +126,7 @@ await section("Logging in: visitors who pressed the button, and who came back fr
       by.set(k, e);
     }
   }
+  console.log("Different addresses. Someone has logged in only when they are in back; pressed without back means they gave up or it is broken.");
   table([...by.values()].sort((a, b) => `${a.group}${a.name}${a.when}`.localeCompare(`${b.group}${b.name}${b.when}`)).map((e) => ({ ...e, pressed: e.pressed.size, back: e.back.size, failed: e.failed.size })));
 });
 

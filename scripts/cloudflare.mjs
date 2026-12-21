@@ -19,8 +19,19 @@ function authHeader() {
   return (auth = `header = "Authorization: Bearer ${token}"\n`);
 }
 
-/** The body of an API answer, as text; throws on an HTTP error. */
-export function cf(path, { method = "GET", body } = {}) {
+/** The body of an API answer, as text; throws on an HTTP error. Asked to slow down (429), it waits and asks again. */
+export async function cf(path, options) {
+  for (const seconds of [5, 15, 30, 0]) {
+    try {
+      return await once(path, options);
+    } catch (e) {
+      if (e.status !== 429 || !seconds) throw e;
+      await new Promise((done) => setTimeout(done, seconds * 1000));
+    }
+  }
+}
+
+function once(path, { method = "GET", body } = {}) {
   const args = ["-sS", "--max-time", "60", "-K", "-", "-X", method, "-w", "\n%{http_code}", ...(body === undefined ? [] : ["--data-binary", body])];
   return new Promise((resolve, reject) => {
     const p = execFile("curl", [...args, `https://api.cloudflare.com/client/v4${path}`], { encoding: "utf8", maxBuffer: 512 * 1024 * 1024 }, (e, out, stderr) => {
@@ -28,7 +39,7 @@ export function cf(path, { method = "GET", body } = {}) {
       const at = out.lastIndexOf("\n");
       const status = Number(out.slice(at + 1));
       const text = out.slice(0, at);
-      if (status < 200 || status > 299) return reject(new Error(`${path}: HTTP ${status} ${text.slice(0, 300)}`));
+      if (status < 200 || status > 299) return reject(Object.assign(new Error(`${path}: HTTP ${status} ${text.slice(0, 300)}`), { status }));
       resolve(text);
     });
     p.stdin.end(authHeader()); // on stdin, so the token isn't in the process list
