@@ -25,6 +25,8 @@ export function privacyPage(env: Env): Response {
   name shown on your account. We use it to understand how the site is used, by people and by the AI
   assistants they send, and to tell readers from crawlers. Counts of each paper's reads are
   public; the addresses behind them are not.</p>
+  <p>If part of a page fails in your browser, it may tell us: the page, the error, your browser's user-agent and a
+  salted hash of your IP address, kept for about a month.</p>
 
   <h2>Accounts</h2>
   <p>You sign in with GitHub, Google or ORCID. We never see your password, and we don't keep the
@@ -76,7 +78,7 @@ export function privacyPage(env: Env): Response {
   and sessions right away. What you posted stays, credited to “deleted user”.</p>
 
   <p>Questions: use the <a href="/contact">contact form</a>.</p>
-  <p class="text-muted small">Last updated 19 December 2026.</p>
+  <p class="text-muted small">Last updated 21 December 2026.</p>
 </article>`,
   });
 }

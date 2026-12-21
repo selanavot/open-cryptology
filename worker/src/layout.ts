@@ -13,7 +13,7 @@ const KATEX_SRI = {
 /** A hash of app.js, style.css and the icons every page links by it. When one changes,
  *  test/asset-version.test.ts fails and prints the new value to put here. A pre-built page made
  *  under another value is made again (prebuilt.ts). */
-export const ASSET_VER = "f7f93e15ad";
+export const ASSET_VER = "a3c810f067";
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": [
@@ -31,6 +31,8 @@ export const SECURITY_HEADERS: Record<string, string> = {
     "form-action 'self' https://github.com https://accounts.google.com https://orcid.org",
     "base-uri 'none'",
     "frame-ancestors 'none'",
+    // What the policy blocks in visitors' browsers: browserreports.ts.
+    "report-uri /api/browser-report",
   ].join("; "),
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
@@ -106,6 +108,7 @@ ${!o.katex && (o.texPreview || login) && // a preview, or a title in the bell's 
 html`<template id="katex-assets"><link rel="stylesheet" href="${KATEX}/katex.min.css" integrity="${KATEX_SRI.css}" crossorigin="anonymous" referrerpolicy="no-referrer">
 <script src="${KATEX}/katex.min.js" integrity="${KATEX_SRI.js}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="${KATEX}/contrib/auto-render.min.js" integrity="${KATEX_SRI.autoRender}" crossorigin="anonymous" referrerpolicy="no-referrer"></script></template>`}
+<script defer src="/static/errors.js?v=${ASSET_VER}"></script>
 <script defer src="/static/app.js?v=${ASSET_VER}"></script>
 ${/^[0-9a-f]{32}$/.test(env.CF_BEACON_TOKEN ?? "") && raw(`<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${env.CF_BEACON_TOKEN}"}'></script>`)}
 ${turnstileOn(env) && html`<script src="${TURNSTILE_JS}" async defer></script>`}
