@@ -26,7 +26,7 @@
 // comment shows everywhere within about a minute.
 import { coalesced, type PageStore, type StoredPage, responseFacts } from "./burst";
 import { canonicalId, type CommentStats, type Env } from "./db";
-import { ASSET_VER } from "./layout";
+import { ASSET_VER, SECURITY_HEADERS } from "./layout";
 import { paperPage } from "./paper";
 import { yearPage } from "./years";
 import { homePage } from "./pages";
@@ -106,8 +106,14 @@ export async function decodePage(value: ArrayBuffer | Uint8Array, meta: Meta): P
   const nl = all.indexOf(10);
   const head = JSON.parse(new TextDecoder().decode(all.subarray(0, nl))) as { s: number; h: [string, string][] };
   // A copy with no version is from before copies carried one: any ASSET_VER, so out of date too.
-  const outdated = meta.v !== ASSET_VER && isHtml(head.h.find(([k]) => k.toLowerCase() === "content-type")?.[1]);
-  return { status: head.s, headers: head.h, body: all.slice(nl + 1), at: meta.a, hash: meta.x, facts: meta.f, ...(outdated ? { outdated } : {}) };
+  const page = isHtml(head.h.find(([k]) => k.toLowerCase() === "content-type")?.[1]);
+  const outdated = meta.v !== ASSET_VER && page;
+  // A page goes out with today's security headers, not those it was made with, so a change to them
+  // reaches every copy with the deploy.
+  const headers = page
+    ? [...head.h.filter(([k]) => !(k.toLowerCase() in SECURITY_HEADERS)), ...Object.entries(SECURITY_HEADERS)]
+    : head.h;
+  return { status: head.s, headers, body: all.slice(nl + 1), at: meta.a, hash: meta.x, facts: meta.f, ...(outdated ? { outdated } : {}) };
 }
 
 /** The pre-built pages in KV, or null without the binding. */

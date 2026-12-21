@@ -7,7 +7,7 @@ import { testWorker, ORIGIN, type TestWorker } from "./harness";
 import { admit, Budget, BudgetDenied, credentialOf, forgetKnownCredentials, gateEnv, isBudgetDenied, QUIET_MS, regionOf, resetLeases, takeTokens, WAIT_MS } from "../src/budget";
 import { decodePage, encodePage, kvStore, MISSING_COUNTS, refreshFromEvents, sweep } from "../src/prebuilt";
 import { L1_MS, resetRebuilds, resetShedding } from "../src/burst";
-import { ASSET_VER } from "../src/layout";
+import { ASSET_VER, SECURITY_HEADERS } from "../src/layout";
 import worker from "../src/index";
 
 // ---------------------------------------------------------------------------------------------
@@ -574,4 +574,19 @@ test("the Worker exports the Budget class for its Durable Object binding", async
   assert.equal(typeof (m as unknown as { Budget: unknown }).Budget, "function");
   assert.equal(typeof worker.fetch, "function");
   void ctx;
+});
+
+test("a page's copy goes out with today's security headers, not those it was made with", async () => {
+  const old = { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=120", "content-security-policy": "form-action 'self'" };
+  const { value } = await encodePage(new Response("<p>hi</p>", { headers: old }));
+  const p = await decodePage(value, { a: 0, x: "", v: ASSET_VER });
+  const h = new Headers(p.headers);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) assert.equal(h.get(k), v); // once each, not joined
+  assert.equal(h.get("cache-control"), "public, max-age=120");
+  assert.equal(p.outdated, undefined);
+
+  // Anything that isn't a page keeps its own headers.
+  const json = await encodePage(new Response("{}", { headers: { "content-type": "application/json" } }));
+  const j = await decodePage(json.value, { a: 0, x: "" });
+  assert.equal(new Headers(j.headers).get("content-security-policy"), null);
 });

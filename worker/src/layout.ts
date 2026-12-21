@@ -26,7 +26,9 @@ export const SECURITY_HEADERS: Record<string, string> = {
     // Profile photos of signed-in people come straight from GitHub and Google.
     "img-src 'self' data: https://avatars.githubusercontent.com https://*.googleusercontent.com",
     "connect-src 'self' https://challenges.cloudflare.com https://cloudflareinsights.com",
-    "form-action 'self'",
+    // The log-in buttons are forms that POST to /auth/<provider>, which redirects to the provider;
+    // Chrome and Safari apply form-action to that redirect too, so each provider's host is here.
+    "form-action 'self' https://github.com https://accounts.google.com https://orcid.org",
     "base-uri 'none'",
     "frame-ancestors 'none'",
   ].join("; "),

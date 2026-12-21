@@ -127,3 +127,23 @@ test("a sign-in may take a while at the provider, and a failed one goes back to 
   assert.equal(none.status, 400);
   assert.match(await none.text(), /href="\/"/);
 });
+
+test("the page's form-action lets every log-in button through to its provider", async () => {
+  // The buttons POST to us and we redirect. Chrome and Safari check form-action on that redirect
+  // too: a provider missing from it makes its button do nothing, with only 303s in our logs.
+  const t = await testWorker({
+    GITHUB_CLIENT_ID: "gh", GITHUB_CLIENT_SECRET: "s",
+    GOOGLE_CLIENT_ID: "goog", GOOGLE_CLIENT_SECRET: "s",
+    ORCID_CLIENT_ID: "APP-TEST", ORCID_CLIENT_SECRET: "s",
+  });
+  const page = await t.get("/account");
+  const allowed = /(?:^|;)\s*form-action ([^;]*)/.exec(page.headers.get("content-security-policy")!)![1]!.split(/\s+/);
+  const actions = [...new Set([...(await page.text()).matchAll(/action="(\/auth\/(?:github|google|orcid))"/g)].map((m) => m[1]!))];
+  assert.equal(actions.length, 3);
+  for (const a of actions) {
+    const r = await t.form(a, { next: "/" });
+    assert.equal(r.status, 303);
+    const to = new URL(r.headers.get("location")!).origin;
+    assert.ok(allowed.includes(to), `${a} redirects to ${to}, which form-action doesn't allow`);
+  }
+});
