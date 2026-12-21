@@ -118,7 +118,9 @@ at least 1.5 seconds apart:
    they were published. An eighth of the matched papers are searched for too, in turn, since a
    published version can have a record of its own. Tick **every_title** to search for all of them.
 
-It backs off on 429 and server errors, and stops on 403. No PDF downloads.
+It backs off on 429 and server errors, and stops on 403. Title searches that are still refused, or
+take over 75 minutes, end early: the matches so far are saved, and the papers still missing are
+searched for again next time. No PDF downloads.
 
 Before merging, confirm the production account and the main `DB` binding
 (`open-cryptology`). Apply only the table and index below. Use `--command` for
