@@ -13,7 +13,7 @@ const KATEX_SRI = {
 /** A hash of app.js, style.css and the icons every page links by it. When one changes,
  *  test/asset-version.test.ts fails and prints the new value to put here. A pre-built page made
  *  under another value is made again (prebuilt.ts). */
-export const ASSET_VER = "12faa73962";
+export const ASSET_VER = "a55cc38211";
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": [
