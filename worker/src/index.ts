@@ -15,7 +15,7 @@ import { privacyPage } from "./privacy";
 import { severityPage } from "./severity";
 import { llmsTxt, robotsTxt } from "./text";
 import { handleFeedback, isFeedbackPath } from "./feedback";
-import { emailBrowserReports, handleBrowserReport, pruneBrowserReports, REPORT_PATH } from "./browserreports";
+import { handleBrowserReport, pruneBrowserReports, raiseBrowserReports, REPORT_PATH } from "./browserreports";
 import { apiFulltext, serveText, serveTextPage } from "./fulltext";
 import { indexNowKeyFile, pingIndexNow } from "./indexnow";
 import { siteOrigin, sitemap, textSitemap } from "./seo";
@@ -493,11 +493,11 @@ export default {
           (e) => console.error("pre-built sweep failed", e instanceof Error ? e.message : String(e)),
         ),
       );
-      // What breaks in visitors' browsers: tell the maintainer (browserreports.ts).
+      // What breaks in visitors' browsers: into the error log (browserreports.ts).
       ctx.waitUntil(
-        emailBrowserReports(env).then(
-          (n) => n && console.log("browser reports emailed", n),
-          (e) => console.error("browser reports email failed", e instanceof Error ? e.message : String(e)),
+        raiseBrowserReports(env).then(
+          () => {},
+          (e) => console.error("browser reports failed", e instanceof Error ? e.message : String(e)),
         ),
       );
       ctx.waitUntil(
