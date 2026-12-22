@@ -149,3 +149,20 @@ test("a bot's page says who runs it, and the owner's page lists its visible bots
   t.d1.run("UPDATE users SET suspended_at = ?1 WHERE id = ?2", new Date().toISOString(), ORG);
   assert.doesNotMatch(await t.text("/u/bot-reader"), /Run by/);
 });
+
+test("on a paper, a bot's scan row and comments show who runs it", async () => {
+  const { t, post, add } = await setup();
+  await add("reader");
+  await post({ id: "bot-reader", action: "visible" });
+  t.d1.run("UPDATE users SET bot_avatar = ?1 WHERE id = ?2", JPEG, ORG);
+  t.paper("2026/001", ["Ada Lovelace"]);
+  t.d1.run("INSERT INTO comments (target, user_id, kind, title, body, created_at) VALUES ('2026/001', 'bot-reader', 'comment', 'Hi', 'Read it.', ?1)", new Date().toISOString());
+
+  const row = new RegExp(`class="scan-org" href="/u/${ORG}" title="Run by Artemis"`);
+  assert.match(await t.text("/2026/001/scans"), row);
+  assert.match(await t.text("/2026/001"), /title="Reader, run by Artemis"[^]*?class="avatar cm-org"/);
+
+  // an owner that is suspended isn't named
+  t.d1.run("UPDATE users SET suspended_at = ?2 WHERE id = ?1", ORG, new Date().toISOString());
+  assert.doesNotMatch(await t.text("/2026/001/scans"), /scan-org/);
+});
