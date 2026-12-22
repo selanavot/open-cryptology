@@ -139,19 +139,17 @@ test("people manage the organization's bots, and nobody else's", async () => {
   t.d1.run("UPDATE users SET bot_avatar = ?1 WHERE id IN ('bot-lab-one', 'bot-rival')", JPEG);
 
   for (const who of [ann, org, mod]) {
-    for (const path of ["/account/bots/lab-one", "/account/bots/lab-one/preview", "/u/bot-lab-one/avatar.jpg"]) assert.equal((await t.get(path, who)).status, 200, path);
+    for (const path of ["/account/bots/lab-one", "/u/bot-lab-one/avatar.jpg"]) assert.equal((await t.get(path, who)).status, 200, path);
     assert.equal((await post(who, { action: "edit", id: "bot-lab-one", name: "Lab One", bio: "", website: "" })).status, 303);
   }
-  for (const path of ["/account/bots/rival", "/account/bots/rival/preview", "/u/bot-rival/avatar.jpg"]) assert.equal((await t.get(path, ann)).status, 404, path);
-  for (const action of ["edit", "visible", "delete"]) assert.equal((await post(ann, { action, id: "bot-rival", name: "Mine", confirm: "yes" })).status, 404, action);
-  assert.equal((await t.get("/u/bot-lab-one/avatar.jpg", bob)).status, 404);
+  for (const path of ["/account/bots/rival"]) assert.equal((await t.get(path, ann)).status, 404, path);
+  for (const action of ["edit", "delete"]) assert.equal((await post(ann, { action, id: "bot-rival", name: "Mine", confirm: "yes" })).status, 404, action);
   const list = await t.text(`/account/org/${org.id}/bots`, ann);
   assert.match(list, /Lab One/);
   assert.doesNotMatch(list, /Rival/);
   assert.match(await t.text("/account/bots", mod), /Lab One[^]*Rival One/);
 
   // its key is theirs; approval, workflow and server stay with the maintainers
-  assert.equal((await post(ann, { action: "visible", id: "bot-lab-one" })).status, 303);
   const page = await t.text("/account/bots/lab-one", ann);
   assert.match(page, /Create key/);
   assert.doesNotMatch(page, /For maintainers|Approve/);

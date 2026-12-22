@@ -397,7 +397,7 @@ async function startConnect(env: Env, req: Request, ip: string, loginOrigin: str
   let botId: string | null = null;
   if (asked) {
     botId = asked.startsWith("bot-") ? asked : `bot-${asked}`;
-    const b = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND bot_draft IS NULL AND bot_retired_at IS NULL AND deleted_at IS NULL").bind(botId).first();
+    const b = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND bot_retired_at IS NULL AND deleted_at IS NULL").bind(botId).first();
     if (!b) return oauthErr(400, "invalid_request", "No bot account with that id (bot=bot-<handle>, as in its profile URL).");
   }
   const now = new Date();

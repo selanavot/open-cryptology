@@ -1,8 +1,8 @@
 // Bot profiles (name, handle, bio, website, picture) are operator-supplied data. A bot belongs
 // to an organization: an account a maintainer marked as one (users.bot_limit, moderation.ts). Whoever logs in
 // to it adds people by one-use link; they and it manage its bots, and maintainers manage every bot. Each
-// visible bot has API keys, named, which last until they revoke them. A bot starts as a draft:
-// publicUsers leaves it out, so its page, picture and name exist only here until it is made visible.
+// bot has API keys, named, which last until they revoke them. A bot is public once it is added; until it
+// has posted or reported a scan it can be deleted, and after that only retired.
 // A maintainer can also approve a bot (a higher daily limit, comments.ts) and bind an approved bot
 // to a GitHub Actions workflow: POST /api/bots/token then trades that workflow's OIDC token for a
 // 1-hour key (docs/ACCOUNTS.md), so a scheduled job runs with no stored secret. Approval and the
@@ -18,7 +18,6 @@ import { BOT_KEYS_MAX, createBotKey, dropBotConnects, err, json, mintWorkflowKey
 import { html, type Html, type Val } from "./html";
 import { messagePage } from "./layout";
 import { parseEmail } from "./orcid";
-import { profilePage } from "./manuscripts";
 import { parseWorkflowRef, verifyGithubOidc } from "./oidc";
 import { siteOrigin } from "./seo";
 
@@ -30,9 +29,9 @@ interface Bot {
   id: string;
   custom_name: string;
   bot_owner: string | null;
-  bot_draft: number | null; // 1 while only its managers see it
   bot_approved_at: string | null;
   bot_retired_at: string | null; // its page and comments stay, and it gets no keys
+  unused: number; // 1 while it can be deleted (UNUSED)
   repository: string | null; // its bound workflow, if any
   workflow: string | null;
   ref: string | null;
@@ -54,7 +53,7 @@ const REF = /^refs\/(heads|tags)\/[^\s@]{1,200}$/;
 const RESERVED = /e-?print|iacr|open-?cryptology/;
 const HANDLE_RULE = "Use 1–40 lowercase letters, numbers or hyphens. Start with a letter or number.";
 
-const PAGE = /^\/account\/bots(?:\/([a-z0-9][a-z0-9-]{0,39})(\/preview)?)?$/;
+const PAGE = /^\/account\/bots(?:\/([a-z0-9][a-z0-9-]{0,39}))?$/;
 const ORG_PAGE = /^\/account\/org\/([a-z0-9]{4,40})(\/bots|\/bots\/new|\/people)?$/;
 export const isBotsPath = (path: string): boolean => PAGE.test(path) || ORG_PAGE.test(path);
 /** "join" is where invite links lead, and "new" was the form that adds a bot: no bots' handles. */
@@ -88,8 +87,9 @@ const PENDING = "used_at IS NULL AND email IS NOT NULL AND expires_at > ?2";
 const HAS_EMAIL = (who: string, email: string) =>
   `EXISTS (SELECT 1 FROM identities n JOIN identity_emails e ON e.provider = n.provider AND e.provider_user_id = n.provider_user_id WHERE n.user_id = ${who} AND e.email = ${email})`;
 
-const pictureField = (u: User) => html`<div class="set-field"><span class="set-label">Picture</span><div class="photo-pick">
-    <label class="photo-opt"><input class="visually-hidden" type="radio" name="photo" value="now" checked>${avatar(u)}<span class="photo-opt-label">Now</span></label>
+/** `u`: whose picture it is; null for a bot not added yet. */
+const pictureField = (u: User | null) => html`<div class="set-field"><span class="set-label">Picture</span><div class="photo-pick">
+    ${u && html`<label class="photo-opt"><input class="visually-hidden" type="radio" name="photo" value="now" checked>${avatar(u)}<span class="photo-opt-label">Now</span></label>`}
     <label class="photo-opt photo-new"><input class="visually-hidden" type="file" name="photo_file" accept="image/*"><span class="avatar photo-plus" aria-hidden="true">+</span><span class="photo-opt-label">Upload</span></label>
   </div></div>`;
 const websiteField = (v: string) => field("Website", html`<input class="form-control" name="website" value="${v}" maxlength="${WEBSITE_MAX}" inputmode="url" autocomplete="off" spellcheck="false">`);
@@ -101,11 +101,10 @@ async function sentPicture(form: FormData): Promise<Uint8Array | null | string> 
   return stripJpeg(new Uint8Array(await file.arrayBuffer())) ?? "Choose a JPEG picture.";
 }
 
-const DRAFT = html`<span class="cm-flair">Draft</span>`;
 const RETIRED = html`<span class="cm-flair">Retired</span>`;
 
 const NOTICES: Record<string, string> = {
-  created: "Draft created.", saved: "Saved.", visible: "The bot is visible.", deleted: "Bot deleted.", revoked: "Key revoked.",
+  created: "The bot is public. Create a key for it.", saved: "Saved.", deleted: "Bot deleted.", revoked: "Key revoked.",
   approved: "Bot approved.", unapproved: "Approval removed.", bound: "Workflow bound.", unbound: "Workflow unbound.",
   retired: "The bot is retired.", unretired: "The bot is back. Create a key for it.",
   disconnected: "Server disconnected.", joined: "You’re in.", removed: "Removed.", invited: "Invite sent.", cancelled: "Invite cancelled.",
@@ -129,24 +128,30 @@ const handleField = (v: string) =>
   field(
     "Handle",
     html`<span class="handle-in"><span>/u/bot-</span><input class="form-control" name="handle" value="${v}" pattern="[a-z0-9][a-z0-9\\-]{0,39}" title="Lowercase letters, numbers and hyphens" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" required></span>`,
-    "Permanent once the bot is visible.",
+    "Can’t be changed later.",
   );
+
+const bioField = (v: string) => field("Bio", html`<textarea class="form-control" name="bio" rows="8" maxlength="${BIO_MAX}">${v}</textarea>`, "**bold** and [links](https://example.org) work.");
+
+/** SQL: the bot in `users` (as `u`) has never posted or reported a scan, so it can be deleted. */
+const UNUSED = (u: string) =>
+  `(NOT EXISTS (SELECT 1 FROM comments c WHERE c.user_id = ${u}.id) AND NOT EXISTS (SELECT 1 FROM scans s WHERE s.bot_id = ${u}.id AND s.state <> 'requested'))`;
 
 /** The bots of the organizations in `ids`, or every bot (null), as rows. */
 async function botRows(env: Env, ids: string[] | null): Promise<{ owner: string | null; retired: boolean; row: Html }[]> {
   const { results } = await env.DB.prepare(
-    `SELECT u.id, u.custom_name, u.bot_owner, u.bot_draft, u.bot_retired_at, u.bot_avatar IS NOT NULL AS pic, u.photo_at,
+    `SELECT u.id, u.custom_name, u.bot_owner, u.bot_retired_at, u.bot_avatar IS NOT NULL AS pic, u.photo_at,
             EXISTS (SELECT 1 FROM bot_grants g WHERE g.bot_id = u.id AND g.revoked_at IS NULL) OR EXISTS (SELECT 1 FROM bot_workflows w WHERE w.bot_id = u.id)
               OR EXISTS (SELECT 1 FROM api_tokens t WHERE t.user_id = u.id AND t.name IS NOT NULL AND t.revoked_at IS NULL) AS connected
        FROM users u WHERE u.bot_bio IS NOT NULL AND u.deleted_at IS NULL AND (?1 IS NULL OR u.bot_owner IN (SELECT value FROM json_each(?1))) ORDER BY u.bot_retired_at IS NOT NULL, u.custom_name, u.id`,
-  ).bind(ids && JSON.stringify(ids)).all<{ id: string; custom_name: string; bot_owner: string | null; bot_draft: number | null; bot_retired_at: string | null; pic: number; photo_at: string | null; connected: number }>();
+  ).bind(ids && JSON.stringify(ids)).all<{ id: string; custom_name: string; bot_owner: string | null; bot_retired_at: string | null; pic: number; photo_at: string | null; connected: number }>();
   return results.map((b) => ({
     owner: b.bot_owner,
     retired: !!b.bot_retired_at,
     row: html`<a class="acct-row acct-link" href="${pageOf(b.id)}">
       ${avatar({ displayName: b.custom_name, avatar: b.pic ? uploadedPhotoUrl(b.id, b.photo_at) : "" })}
       <span class="acct-main"><span class="acct-label">${b.custom_name}</span>${!b.bot_retired_at && html`<span class="acct-sub">${b.connected ? "Connected" : "Not connected"}</span>`}</span>
-      ${!!b.bot_draft && DRAFT}${!!b.bot_retired_at && RETIRED}${chevron}</a>`,
+      ${!!b.bot_retired_at && RETIRED}${chevron}</a>`,
   }));
 }
 
@@ -242,11 +247,14 @@ async function newPage(env: Env, who: Actor, org: Owner, typed?: Typed, err?: st
     aside: html`<a href="${orgPath(org.id, "bots")}">All bots</a>`,
     notice: { err },
     status,
-    body: html`<form class="set-form" method="post" action="${PATH}">
+    body: html`<form class="set-form" method="post" action="${PATH}" enctype="multipart/form-data">
   <input type="hidden" name="action" value="create"><input type="hidden" name="owner" value="${org.id}">
+  ${pictureField(null)}
   ${nameField(typed?.name ?? "")}
   ${handleField(typed?.handle ?? "")}
-  <button class="btn hm-primary set-save" type="submit">Create draft</button>
+  ${bioField(typed?.bio ?? "")}
+  ${websiteField(typed?.website ?? "")}
+  <button class="btn hm-primary set-save" type="submit">Add bot</button>
 </form>`,
   });
 }
@@ -257,7 +265,7 @@ async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Type
     loadUser(env, id),
     env.DB.prepare("SELECT id, name, created_at FROM api_tokens WHERE user_id = ?1 AND name IS NOT NULL AND revoked_at IS NULL ORDER BY created_at DESC").bind(id).all<BotKey>(),
     env.DB.prepare(
-      `SELECT u.id, u.custom_name, u.bot_owner, u.bot_draft, u.bot_approved_at, u.bot_retired_at, w.repository, w.workflow, w.ref, g.created_at AS connected_at, g.last_used_at AS connected_used
+      `SELECT u.id, u.custom_name, u.bot_owner, u.bot_approved_at, u.bot_retired_at, ${UNUSED("u")} AS unused, w.repository, w.workflow, w.ref, g.created_at AS connected_at, g.last_used_at AS connected_used
          FROM users u LEFT JOIN bot_workflows w ON w.bot_id = u.id LEFT JOIN bot_grants g ON g.bot_id = u.id AND g.revoked_at IS NULL
         WHERE u.id = ?1 AND u.bot_bio IS NOT NULL AND u.deleted_at IS NULL`,
     ).bind(id).first<Bot>(),
@@ -274,37 +282,33 @@ async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Type
     status,
     body: html`${key && html`<div class="settings-notice bot-key" role="status"><p>The new key, <strong>${key.name}</strong>. Copy it now: it isn’t shown again.</p>
       <p><code id="bot-key">${key.token}</code></p><button class="btn btn-sm btn-outline-dark" type="button" data-copy="bot-key">Copy key</button></div>`}
-    ${bot.bot_draft
-      ? html`<div class="settings-notice draft-bar"><span>${DRAFT} Not public.</span><a href="${pageOf(id)}/preview">Preview</a>
-    <form action="${PATH}" method="post">${hidden}<button class="btn btn-sm hm-primary" name="action" value="visible">Make visible</button></form></div>`
-      : bot.bot_retired_at
-        ? html`<div class="settings-notice draft-bar"><span>${RETIRED}</span><a href="/u/${id}">View profile</a>
+    ${bot.bot_retired_at
+      ? html`<div class="settings-notice retired-bar"><span>${RETIRED}</span><a href="/u/${id}">View profile</a>
     <form action="${PATH}" method="post">${hidden}<button class="btn btn-sm btn-outline-dark" name="action" value="unretire">Bring back</button></form></div>`
-        : html`<p><a href="/u/${id}">View profile</a></p>`}
+      : html`<p><a href="/u/${id}">View profile</a></p>`}
 <form class="set-form" action="${PATH}" method="post" enctype="multipart/form-data">
   ${hidden}<input type="hidden" name="action" value="edit">
   ${pictureField(user)}
   ${nameField(v.name)}
-  ${!!bot.bot_draft && handleField(v.handle)}
-  ${field("Bio", html`<textarea class="form-control" name="bio" rows="8" maxlength="${BIO_MAX}">${v.bio}</textarea>`, "**bold** and [links](https://example.org) work.")}
+  ${bioField(v.bio)}
   ${websiteField(v.website)}
   <button class="btn hm-primary set-save" type="submit">Save</button>
 </form>
-${bot.bot_draft
+${!bot.bot_retired_at && html`${keySection(bot, keys.results, hidden, who.user.role === "maintainer")}${who.user.role === "maintainer" && access(bot, hidden)}`}
+${bot.unused
   ? html`<section class="set-group bot-more"><h3 class="acct-h">Delete bot</h3>
   <details class="danger-confirm"><summary class="btn btn-sm btn-danger-outline">Delete bot…</summary>
     <form action="${PATH}" method="post" class="danger-form">${hidden}
       <label class="set-check"><input type="checkbox" name="confirm" value="yes" required> Yes, delete this bot</label>
       <button class="btn btn-sm btn-danger-outline" name="action" value="delete">Delete forever</button></form></details></section>`
-  : !bot.bot_retired_at && html`${keySection(bot, keys.results, hidden, who.user.role === "maintainer")}${who.user.role === "maintainer" && access(bot, hidden)}
-<section class="set-group bot-more"><h3 class="acct-h">Retire bot</h3>
+  : !bot.bot_retired_at && html`<section class="set-group bot-more"><h3 class="acct-h">Retire bot</h3>
   <details class="danger-confirm"><summary class="btn btn-sm btn-danger-outline">Retire bot…</summary>
     <form action="${PATH}" method="post" class="danger-form">${hidden}<span class="acct-sub">Its keys stop at once. Its page and comments stay.</span>
       <button class="btn btn-sm btn-danger-outline" name="action" value="retire">Retire</button></form></details></section>`}`,
   });
 }
 
-/** A visible bot's API keys. */
+/** A bot's API keys. */
 const keySection = (bot: Bot, keys: BotKey[], hidden: Html, maintainer: boolean): Html => {
   const row = (k: BotKey) => html`<div class="acct-row"><span class="acct-main"><span class="acct-label">${k.name}</span><span class="acct-sub">Created ${k.created_at.slice(0, 10)}</span></span>
       <details class="danger-confirm"><summary class="btn btn-sm btn-link">Revoke</summary>
@@ -320,7 +324,7 @@ const keySection = (bot: Bot, keys: BotKey[], hidden: Html, maintainer: boolean)
   </section>`;
 };
 
-/** For maintainers: a visible bot's approval, server and workflow. */
+/** For maintainers: a bot's approval, server and workflow. */
 const access = (bot: Bot, hidden: Html): Html => html`<section class="set-group bot-more"><h3 class="acct-h">For maintainers</h3>
     <form action="${PATH}" method="post">${hidden}
       ${bot.bot_approved_at
@@ -479,7 +483,7 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
   const who = await requireUser(env, req);
   if (isAuthFailure(who)) return isGet ? redirect303(`/account?next=${encodeURIComponent(url.pathname + url.search)}`) : authJson(who);
   const [, orgId, orgPage] = ORG_PAGE.exec(url.pathname) ?? [];
-  const [, at, preview] = PAGE.exec(url.pathname) ?? [];
+  const [, at] = PAGE.exec(url.pathname) ?? [];
   const maintainer = who.user.role === "maintainer";
   const refused = () => (isGet ? redirect303("/account") : authJson({ code: "role", status: 403 }));
   if (isGet && at === JOIN && !who.user.suspended) return joinPage(env, who, url.searchParams.get("token") ?? "");
@@ -499,10 +503,7 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
       return redirect303(orgPath((mine.find((o) => o.id === who.user.id) ?? mine[0]).id, "bots"));
     }
     if (!(await managesBot(env, who.user, `bot-${at}`))) return noBot(env);
-    if (!preview) return editPage(env, who, `bot-${at}`, url);
-    const user = await loadUser(env, `bot-${at}`);
-    if (!user || user.botBio === null) return noBot(env);
-    return profilePage(env, user.id, url, { user, bar: html`<div class="settings-notice draft-bar"><span>Preview</span><a href="${pageOf(user.id)}">Edit</a></div>` });
+    return editPage(env, who, `bot-${at}`, url);
   }
   if (req.method !== "POST" || at || orgId) return err(405, "method_not_allowed", "Use the bot account forms.", { allow: at || orgId ? "GET, HEAD" : "GET, HEAD, POST" });
   const form = await req.formData().catch(() => null);
@@ -516,39 +517,41 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
     const owner = typed.owner ? (await owners(env, who.user)).find((o) => o.id === typed.owner) : null;
     if (owner === undefined || (!owner && !maintainer)) return err(400, "bad_owner", "That account can’t own bots.");
     const fail = (message: string, status = 400) => (owner ? newPage(env, who, owner, typed, message, status) : err(status, "bad_bot", message));
-    const problem = nameProblem(typed.name) ?? handleProblem(typed.handle);
-    if (problem) return fail(problem);
+    const p = await sentProfile(typed, form!);
+    const problem = handleProblem(typed.handle) ?? (typeof p === "string" ? p : null);
+    if (problem || typeof p === "string") return fail(problem!);
     const id = `bot-${typed.handle}`;
-    // The owner's limit is checked in the same statement as the insert.
+    // The owner's limit is checked in the same statement as the insert. The owner may run bots, so its
+    // bots need no approval of their own.
     const row = await env.DB.prepare(
-      `INSERT INTO users (id, custom_name, bot_bio, created_at, bot_owner, bot_draft)
-       SELECT ?1, ?2, ?3, ?4, ?5, 1
+      `INSERT INTO users (id, custom_name, bot_bio, created_at, bot_owner, website, bot_avatar, photo_at, bot_approved_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?7 IS NOT NULL THEN ?4 END, CASE WHEN ?5 IS NOT NULL THEN ?4 END
         WHERE ?5 IS NULL OR (SELECT count(*) FROM users WHERE bot_owner = ?5 AND bot_retired_at IS NULL AND deleted_at IS NULL) < (SELECT bot_limit FROM users WHERE id = ?5)
        ON CONFLICT (id) DO NOTHING RETURNING id`,
-    ).bind(id, cleanName(typed.name), typed.bio.slice(0, BIO_MAX), new Date().toISOString(), owner?.id ?? null).first();
+    ).bind(id, cleanName(typed.name), typed.bio, new Date().toISOString(), owner?.id ?? null, p.website, p.picture).first();
     if (row) return redirect303(`${pageOf(id)}?saved=created`);
     const taken = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1").bind(id).first();
     return taken ? fail("That handle is already in use.", 409) : fail(`${owner?.name ?? "This account"} already has ${owner?.limit === 1 ? "1 bot" : `${owner?.limit} bots`}.`, 409);
   }
-  const bot = await env.DB.prepare("SELECT id, custom_name, bot_owner, bot_approved_at, bot_draft, bot_retired_at FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND deleted_at IS NULL")
-    .bind(field("id")).first<Pick<Bot, "id" | "custom_name" | "bot_owner" | "bot_approved_at" | "bot_draft" | "bot_retired_at">>();
+  const bot = await env.DB.prepare("SELECT id, custom_name, bot_owner, bot_approved_at, bot_retired_at FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND deleted_at IS NULL")
+    .bind(field("id")).first<Pick<Bot, "id" | "custom_name" | "bot_owner" | "bot_approved_at" | "bot_retired_at">>();
   if (!bot || !(await managesBot(env, who.user, bot.id))) return err(404, "no_bot", "No such bot account.");
   const saved = (what: string) => redirect303(`${pageOf(bot.id)}?saved=${what}`);
   if (action === "edit") return saveProfile(env, who, bot, url, form!, field);
-  if (action === "visible") {
-    // The account it belongs to may own bots, so the bot needs no approval of its own.
-    await env.DB.prepare("UPDATE users SET bot_draft = NULL, bot_approved_at = COALESCE(bot_approved_at, CASE WHEN bot_owner IS NOT NULL THEN ?2 END) WHERE id = ?1 AND bot_draft = 1").bind(bot.id, new Date().toISOString()).run();
-    return saved("visible");
-  }
   if (action === "delete") {
     if (field("confirm") !== "yes") return editPage(env, who, bot.id, url, undefined, "Tick the box to confirm.", 422);
-    // Only a draft, which has never posted anything.
-    const gone = await env.DB.prepare("DELETE FROM users WHERE id = ?1 AND bot_draft = 1 RETURNING id").bind(bot.id).first();
-    return gone ? redirect303(`${bot.bot_owner ? orgPath(bot.bot_owner, "bots") : PATH}?saved=deleted`) : err(409, "not_a_draft", "Only a draft can be deleted.");
+    // What it had goes with it, so nothing is left for a later bot with the same handle.
+    const [gone] = await env.DB.batch([
+      env.DB.prepare(`DELETE FROM users WHERE id = ?1 AND ${UNUSED("users")} RETURNING id`).bind(bot.id),
+      ...[["api_tokens", "user_id"], ["bot_workflows", "bot_id"], ["bot_grants", "bot_id"], ["agent_connect", "bot_id"], ["scans", "bot_id"], ["scan_bots", "bot_id"]].map(([table, col]) =>
+        env.DB.prepare(`DELETE FROM ${table} WHERE ${col} = ?1 AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?1)`).bind(bot.id)),
+    ]);
+    return gone.results.length
+      ? redirect303(`${bot.bot_owner ? orgPath(bot.bot_owner, "bots") : PATH}?saved=deleted`)
+      : editPage(env, who, bot.id, url, undefined, "It has already posted, so it can only be retired.", 409);
   }
   const unbind = env.DB.prepare("DELETE FROM bot_workflows WHERE bot_id = ?1").bind(bot.id);
   if (action === "retire") {
-    if (bot.bot_draft) return err(409, "draft", "Delete a draft instead.");
     await env.DB.batch([
       env.DB.prepare("UPDATE users SET bot_retired_at = ?2 WHERE id = ?1 AND bot_retired_at IS NULL").bind(bot.id, new Date().toISOString()),
       unbind, revokeBotKeys(env, bot.id), ...revokeBotGrants(env, bot.id), dropBotConnects(env, bot.id),
@@ -565,7 +568,6 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
   }
   if (!["issue", "revoke", "approve", "unapprove", "bind", "unbind", "disconnect"].includes(action)) return err(400, "bad_action", "Unknown bot action.");
   if (!maintainer && action !== "issue" && action !== "revoke") return refused();
-  if (bot.bot_draft) return err(409, "draft", "Make the bot visible first.");
   if (bot.bot_retired_at) return err(409, "retired", "Bring the bot back first.");
   if (action === "revoke") {
     await revokeOwnKeys(env, bot.id, field("key") || null);
@@ -618,26 +620,26 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
   });
 }
 
-/** Save a bot's name, bio, website and picture, and a draft's handle. */
-async function saveProfile(env: Env, who: Actor, bot: Pick<Bot, "id" | "bot_draft">, url: URL, form: FormData, field: (k: string) => string): Promise<Response> {
-  const typed: Typed = { name: field("name"), handle: field("handle").toLowerCase(), bio: field("bio"), website: field("website"), owner: "" };
-  const fail = (message: string, status = 400) => editPage(env, who, bot.id, url, typed, message, status);
-  // A form without a handle (a visible bot's) keeps it.
-  const id = bot.bot_draft && typed.handle ? `bot-${typed.handle}` : bot.id;
-  const problem =
-    nameProblem(typed.name) ??
-    (id !== bot.id ? handleProblem(typed.handle) : null) ??
-    ([...typed.bio].length > BIO_MAX ? `Keep the bio within ${BIO_MAX.toLocaleString("en-US")} characters.` : null);
-  if (problem) return fail(problem);
+/** The website (null: none) and picture of a bot's form, or what is wrong with its name, bio or those. */
+async function sentProfile(typed: Typed, form: FormData): Promise<{ website: string | null; picture: Uint8Array | null } | string> {
+  const problem = nameProblem(typed.name) ?? ([...typed.bio].length > BIO_MAX ? `Keep the bio within ${BIO_MAX.toLocaleString("en-US")} characters.` : null);
+  if (problem) return problem;
   const website = cleanWebsite(typed.website);
-  if (website === undefined) return fail("That website address doesn’t work.");
+  if (website === undefined) return "That website address doesn’t work.";
   const picture = await sentPicture(form);
-  if (typeof picture === "string") return fail(picture);
-  const row = await env.DB.prepare(
-    `UPDATE users SET id = ?7, custom_name = ?1, bot_bio = ?2, website = ?6, bot_avatar = COALESCE(?4, bot_avatar), photo_at = CASE WHEN ?4 IS NULL THEN photo_at ELSE ?5 END
-      WHERE id = ?3 AND (?7 = ?3 OR (bot_draft = 1 AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?7))) RETURNING id`,
-  ).bind(cleanName(typed.name), typed.bio, bot.id, picture, new Date().toISOString(), website, id).first();
-  return row ? redirect303(`${pageOf(id)}?saved=saved`) : fail("That handle is already in use.", 409);
+  return typeof picture === "string" ? picture : { website, picture };
+}
+
+/** Save a bot's name, bio, website and picture. */
+async function saveProfile(env: Env, who: Actor, bot: Pick<Bot, "id">, url: URL, form: FormData, field: (k: string) => string): Promise<Response> {
+  const typed: Typed = { name: field("name"), handle: "", bio: field("bio"), website: field("website"), owner: "" };
+  const p = await sentProfile(typed, form);
+  if (typeof p === "string") return editPage(env, who, bot.id, url, typed, p, 400);
+  await env.DB.prepare(
+    `UPDATE users SET custom_name = ?1, bot_bio = ?2, website = ?6, bot_avatar = COALESCE(?4, bot_avatar), photo_at = CASE WHEN ?4 IS NULL THEN photo_at ELSE ?5 END
+      WHERE id = ?3`,
+  ).bind(cleanName(typed.name), typed.bio, bot.id, p.picture, new Date().toISOString(), p.website).run();
+  return redirect303(`${pageOf(bot.id)}?saved=saved`);
 }
 
 // ---------------------------------------------------------------------------------------------

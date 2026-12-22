@@ -32,9 +32,6 @@ async function setup() {
 
 test("an organization's person creates a bot's key by name; it lasts, and is shown once", async () => {
   const { t, ann, bob, post, page, create, comment } = await setup();
-  assert.equal((await post(ann, "issue")).status, 409, "not for a draft");
-  assert.doesNotMatch(await page(), /Create key/);
-  await post(ann, "visible");
   assert.match(await page(), /Create key/);
   assert.equal((await post(bob, "issue")).status, 403);
   assert.equal((await post(undefined, "issue")).status, 401);
@@ -53,7 +50,6 @@ test("an organization's person creates a bot's key by name; it lasts, and is sho
 
 test("a bot has several keys, each revoked on its own", async () => {
   const { t, org, ann, post, page, create, comment } = await setup();
-  await post(ann, "visible");
   const a = await create("Old  server");
   const b = await create("New server", org);
   assert.equal((await comment(a)).status, 201);
@@ -86,7 +82,6 @@ test("a bot has several keys, each revoked on its own", async () => {
 
 test("a maintainer who removes approval ends the key, and only they can bring access back", async () => {
   const { mod, ann, post, page, create, comment } = await setup();
-  await post(ann, "visible");
   const key = await create();
   assert.equal((await post(mod, "unapprove")).status, 303);
   assert.equal((await comment(key)).status, 401);
