@@ -843,7 +843,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
   const issue = post && c.kind === "issue";
   const parent = c.reply_to != null ? t.rows.find((x) => x.id === c.reply_to) : undefined;
   const gutter = html`<div class="cm-gutter">
-    ${live ? html`<a class="cm-avatar" href="/u/${live.id}" tabindex="-1">${avatar(live, "avatar-xs")}</a>` : html`<span class="avatar avatar-xs cm-avatar-gone" aria-hidden="true"></span>`}
+    ${live ? html`<a class="cm-avatar" href="/u/${live.id}" tabindex="-1"${live.owner ? html` title="${live.displayName}, run by ${live.owner.displayName}"` : ""}>${avatar(live, "avatar-xs")}${live.owner?.avatar && avatar(live.owner, "cm-org")}</a>` : html`<span class="avatar avatar-xs cm-avatar-gone" aria-hidden="true"></span>`}
     <button type="button" class="cm-expand" aria-label="Expand thread"${fold ? "" : " hidden"}>${ICON.plus}</button>
     ${line}
   </div>`;

@@ -922,7 +922,11 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .scan[data-state="running"] .scan-pic::before { inset: -3px; border-width: 3px; border-color: var(--mark) var(--mark) var(--sand-3) var(--sand-3); animation: scan-turn .9s linear infinite; }
 .scan-badge { position: absolute; right: -.3rem; bottom: -.3rem; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #fff; color: var(--mark); }
 @keyframes scan-turn { to { transform: rotate(360deg); } }
-.scan-bot { grid-column: 1; grid-row: 1; min-width: 0; font-weight: 600; }
+.scan-who { grid-column: 1; grid-row: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; }
+.scan-bot { font-weight: 600; }
+/* who runs it: only the logo, named on hover */
+.scan-org { line-height: 0; }
+.scan-org .avatar { width: 1.25rem; height: 1.25rem; font-size: .5rem; border: 0; box-shadow: none; background: #fff; }
 .scan-bot, a.scan-bot:visited { color: var(--text); }
 .scan-line { grid-column: 1 / -1; grid-row: 2; }
 .scan-line .cm-flair { margin-left: .25rem; vertical-align: .08em; }
@@ -1020,7 +1024,9 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .cm { display: grid; grid-template-columns: 2.5rem 1fr; column-gap: .6rem; padding-top: .7rem; }
 .cm-gutter { display: flex; flex-direction: column; align-items: center; }
 .cm-gutter .avatar-xs { width: 2.5rem; height: 2.5rem; font-size: .85rem; margin: 0; }
-.cm-avatar { line-height: 0; }
+.cm-avatar { position: relative; line-height: 0; }
+/* a bot's: the picture of whoever runs it, on the corner */
+.cm-gutter .cm-org { position: absolute; right: -.15rem; bottom: -.2rem; width: 1.05rem; height: 1.05rem; margin: 0; background: #fff; box-shadow: 0 0 0 1.5px var(--paper), 0 1px 3px 1.5px rgba(0, 0, 0, .18); }
 .cm-avatar-gone { background: #e6e4dd; }
 .cm-line { flex: 1; width: 1rem; margin-top: .3rem; padding: 0; border: 0; background: none; cursor: pointer; position: relative; }
 .cm-line::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #e2e0d9; transform: translateX(-50%); }
@@ -1125,6 +1131,7 @@ a.cm-menu-item { text-decoration: none; }
 @media (max-width: 575.98px) {
   .cm { grid-template-columns: 2rem 1fr; column-gap: .4rem; }
   .cm-gutter .avatar-xs { width: 2rem; height: 2rem; font-size: .7rem; }
+  .cm-gutter .cm-org { width: .9rem; height: .9rem; }
   .cm-expand { width: 1.5rem; height: 1.5rem; }
   .cm-act[data-share] span { display: none; }
   .cm-act { padding: .4rem .5rem; }
@@ -1242,6 +1249,7 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .cm-ev { color: var(--text); }
 .cm-event-bare { padding-top: .45rem; }
 .cm-event-bare > .cm-gutter .avatar-xs { width: 1.5rem; height: 1.5rem; font-size: .55rem; margin-top: .1rem; }
+.cm-event-bare > .cm-gutter .cm-org { display: none; }
 /* a toggle's pop-up (app.js): the question, that it is public, Cancel or do it */
 .cm-confirm {
   position: absolute; z-index: 5; top: calc(100% + .4rem); left: 0; width: max-content; max-width: min(19rem, 80vw); margin: 0; padding: .75rem .9rem .7rem;
