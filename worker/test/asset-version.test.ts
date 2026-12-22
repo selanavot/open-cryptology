@@ -18,3 +18,7 @@ test("ASSET_VER matches the files it is the version of", () => {
   const want = h.digest("hex").slice(0, 10);
   assert.equal(ASSET_VER, want, `${files.join(", ")}: one changed. Set ASSET_VER in worker/src/layout.ts to "${want}".`);
 });
+
+test("app.js avoids :is(), whose absence in older browsers aborts the script's start-up", () => {
+  assert.ok(!/:is\(/.test(readFileSync(new URL("static/app.js", PUBLIC), "utf8")));
+});
