@@ -136,6 +136,9 @@ test("a bot's page says who runs it, and the owner's page lists its visible bots
   await post({ action: "edit", id: "bot-reader", name: "Quiet Reader", bio: "Reads **proofs**.", website: "" });
   await post({ action: "visible", id: "bot-reader" });
   assert.match(await t.text("/u/bot-reader"), new RegExp(`Run by <a href="/u/${ORG}">.*?Artemis</a>`, "s"));
+  assert.doesNotMatch(await t.text("/u/bot-reader"), /bot-org/, "no picture, no logo on the bot's");
+  t.d1.run("UPDATE users SET bot_avatar = ?1 WHERE id = ?2", JPEG, ORG);
+  assert.match(await t.text("/u/bot-reader"), new RegExp(`class="bot-org" href="/u/${ORG}"[^]*?/u/${ORG}/avatar.jpg`));
   const page = await t.text(`/u/${ORG}`);
   assert.match(page, /id="bots"[^]*href="\/u\/bot-reader"[^]*Quiet Reader[^]*Reads proofs\./);
   assert.doesNotMatch(page, /Hidden Bot/);

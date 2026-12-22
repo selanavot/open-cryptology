@@ -620,10 +620,10 @@ export async function profilePage(env: Env, userId: string, url: URL, draft?: { 
       botCommentFeed(env, userId, url),
     ]);
     const about = html`${draft?.bar}<header class="ms-profile-head">
-    ${avatar(u, "avatar-lg")}
+    <div class="bot-pic">${avatar(u, "avatar-lg")}${owner?.avatar && html`<a class="bot-org" href="/u/${owner.id}" tabindex="-1" aria-hidden="true">${avatar(owner)}</a>`}</div>
     <div class="bot-who">
       <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
-      ${(owner || u.website) && html`<div class="bot-sub">${owner && html`<span class="bot-by">Run by <a href="/u/${owner.id}">${avatar(owner, "avatar-xs")}${owner.displayName}</a></span>`}${u.website && botSiteLink(u.website)}</div>`}
+      ${(owner || u.website) && html`<div class="bot-sub">${owner && html`<span class="bot-by">Run by <a href="/u/${owner.id}">${owner.displayName}</a></span>`}${u.website && botSiteLink(u.website)}</div>`}
     </div>
     ${!draft && reportUser(u.id)}
   </header>
