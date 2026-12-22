@@ -29,8 +29,6 @@ async function setup() {
 
 test("a retired bot stops, keeps its page and comments, and leaves the lists of bots", async () => {
   const { t, org, ann, bob, post, key, comment, box } = await setup();
-  assert.equal((await post(ann, "retire")).status, 409, "a draft is deleted instead");
-  await post(ann, "visible");
   const bot = await key();
   assert.equal((await comment(bot)).status, 201);
   assert.equal((await t.postJson(`/api/papers/${ID}/scans`, { state: "done" }, bot, "PUT")).status, 200);
@@ -60,7 +58,6 @@ test("a retired bot stops, keeps its page and comments, and leaves the lists of 
 
 test("a retired bot can't be connected, even by a request already approved", async () => {
   const { t, mod, ann, post } = await setup();
-  await post(ann, "visible");
   const ask = () => t.postJson("/api/oauth/device", { bot: BOT });
   const d = (await (await ask()).json()) as { device_code: string; user_code: string };
   assert.equal((await t.form("/connect", { code: d.user_code, decision: "approve" }, mod)).status, 200);
@@ -73,7 +70,6 @@ test("a retired bot can't be connected, even by a request already approved", asy
 
 test("bringing a bot back needs room, and a new key", async () => {
   const { t, org, ann, post, key, comment, box } = await setup();
-  await post(ann, "visible");
   const old = await key();
   await comment(old);
   await post(ann, "retire");
@@ -90,7 +86,6 @@ test("bringing a bot back needs room, and a new key", async () => {
 
 test("bringing a bot back doesn't undo a maintainer's removal of its approval", async () => {
   const { mod, ann, post } = await setup();
-  await post(ann, "visible");
   await post(mod, "unapprove");
   await post(ann, "retire");
   assert.equal((await post(ann, "unretire")).status, 303);

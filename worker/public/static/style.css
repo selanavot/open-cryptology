@@ -645,10 +645,10 @@ ul.versions small { display: block; }
 .handle-in { display: flex; }
 .handle-in > span { display: flex; align-items: center; padding: 0 .7rem; border: 1px solid var(--border); border-right: 0; border-radius: .375rem 0 0 .375rem; background: var(--sand); color: var(--muted); }
 .handle-in > input { border-radius: 0 .375rem .375rem 0; }
-.draft-bar { display: flex; align-items: center; gap: 1rem; }
-.draft-bar > span { margin-right: auto; }
-.draft-bar form { margin: 0; }
-.draft-bar .btn { white-space: nowrap; }
+.retired-bar { display: flex; align-items: center; gap: 1rem; }
+.retired-bar > span { margin-right: auto; }
+.retired-bar form { margin: 0; }
+.retired-bar .btn { white-space: nowrap; }
 .org-people .acct-row form { margin: 0; }
 .org-invite { display: flex; gap: .5rem; max-width: 30rem; margin: 0 0 1rem; }
 .org-invite .btn { flex: none; white-space: nowrap; }
