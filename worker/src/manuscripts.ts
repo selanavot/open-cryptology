@@ -16,7 +16,7 @@ import { html, raw, safeUrl, type Html } from "./html";
 import { listCounts } from "./counts";
 import { paperCounts, pageTitle, pager, type PaperCounts } from "./ui";
 import { citeControl, messagePage, page, versionsLine } from "./layout";
-import { avatar, botSiteLink, identityChip, websiteChip } from "./account";
+import { avatar, botSiteLink, chevron, identityChip, websiteChip } from "./account";
 import { likeCut } from "./people";
 import { currentUser, isAuthFailure, publicUsers, redirect303, requireUser, type User } from "./auth";
 import { recordBody } from "./record";
@@ -586,6 +586,26 @@ async function uploadedPhoto(env: Env, req: Request, url: URL, userId: string): 
   });
 }
 
+/** The account that runs a bot, unless it is gone or suspended. */
+async function botOwner(env: Env, botId: string): Promise<User | null> {
+  const id = await env.DB.prepare("SELECT bot_owner FROM users WHERE id = ?1").bind(botId).first<string>("bot_owner");
+  const o = id ? (await publicUsers(env, [id])).get(id) : undefined;
+  return o && !o.deleted && !o.suspended ? o : null;
+}
+
+/** The bots an account runs, by name, on its profile. Bots' ids start with "bot-", so only those rows are read. */
+async function ownedBots(env: Env, ownerId: string): Promise<Html | null> {
+  const r = await env.DB.prepare(
+    "SELECT id FROM users WHERE id >= 'bot-' AND id < 'bot.' AND bot_owner = ?1 AND bot_bio IS NOT NULL AND bot_draft IS NULL AND deleted_at IS NULL AND suspended_at IS NULL ORDER BY lower(custom_name), id",
+  ).bind(ownerId).all<{ id: string }>();
+  if (!r.results.length) return null;
+  const people = await publicUsers(env, r.results.map((b) => b.id));
+  const bots = r.results.flatMap((b) => people.get(b.id) ?? []);
+  return profileSection("bots", "Bots", bots.length, html`<div class="acct-card">${bots.map(
+    (b) => html`<a class="acct-row acct-link" href="/u/${b.id}">${avatar(b)}<span class="acct-main"><span class="acct-label">${b.displayName}</span><span class="acct-sub bot-line">${botBio(b.botBio ?? "").plain}</span></span>${chevron}</a>`,
+  )}</div>`);
+}
+
 /** /u/<id>; and, given a draft bot, its preview for those who manage it (/account/bots/<handle>/preview). */
 export async function profilePage(env: Env, userId: string, url: URL, draft?: { user: User; bar: Html }): Promise<Response> {
   const u = draft ? { ...draft.user, deleted: false } : (await publicUsers(env, [userId])).get(userId);
@@ -593,16 +613,17 @@ export async function profilePage(env: Env, userId: string, url: URL, draft?: { 
   if (u.deleted) return messagePage(env, 410, "Deleted account", html`<p>This account was deleted.</p>`);
   if (u.botBio !== null) {
     const bio = botBio(u.botBio);
-    const [scanned, venues, feed] = await Promise.all([
+    const [owner, scanned, venues, feed] = await Promise.all([
+      botOwner(env, userId),
       scannedCard(env, url.origin, userId, Number(url.searchParams.get("year"))),
       venuesCard(env, url.origin, userId),
       botCommentFeed(env, userId, url),
     ]);
     const about = html`${draft?.bar}<header class="ms-profile-head">
-    ${avatar(u, "avatar-lg")}
+    <div class="bot-pic">${avatar(u, "avatar-lg")}${owner?.avatar && html`<a class="bot-org" href="/u/${owner.id}" tabindex="-1" aria-hidden="true">${avatar(owner)}</a>`}</div>
     <div class="bot-who">
       <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
-      ${u.website && botSiteLink(u.website)}
+      ${(owner || u.website) && html`<div class="bot-sub">${owner && html`<span class="bot-by">Run by <a href="/u/${owner.id}">${owner.displayName}</a></span>`}${u.website && botSiteLink(u.website)}</div>`}
     </div>
     ${!draft && reportUser(u.id)}
   </header>
@@ -632,7 +653,8 @@ export async function profilePage(env: Env, userId: string, url: URL, draft?: { 
     return Number.isSafeInteger(n) && n > 1 && n <= 100_000 ? n : 1;
   };
   const [pa, pm] = [at("a"), at("m")];
-  const [authored, uploadsN, uploads] = await Promise.all([
+  const [bots, authored, uploadsN, uploads] = await Promise.all([
+    ownedBots(env, userId),
     papersOfPage(env, userId, (pa - 1) * PROFILE_PAGE, PROFILE_PAGE),
     // Uploaders are authors, so these are only the ones a maintainer took off that list.
     env.DB.prepare(`SELECT COUNT(*) AS n FROM manuscripts m WHERE uploader_id = ?1 AND removed_at IS NULL ${NOT_AUTHORED}`).bind(userId).first<number>("n"),
@@ -663,6 +685,7 @@ export async function profilePage(env: Env, userId: string, url: URL, draft?: { 
     </div>
     ${reportUser(u.id)}
   </header>
+  ${bots}
   ${authored.total > 0 && profileSection("authored", "Author of", authored.total, html`${paperList(authored.papers.map((p) => ({ id: p.target, title: p.title, authors: p.authors, withdrawn: p.withdrawn })), counts)}${listPager(pa, authored.total, (k) => link(k, pm, "authored"), "Author of pages")}`)}
   <p class="profile-more" data-owner="${u.id}"${authored.total ? "" : raw(" hidden")}><a href="${authorSearchHref(u.displayName)}" rel="nofollow">Papers listing ${u.displayName}</a></p>
   ${!!uploadsN && profileSection("uploads", "Original manuscripts uploaded", uploadsN, html`${paperList(uploads.results.map((x) => ({ id: x.id, title: x.title, authors: authorsOf(x), withdrawn: !!x.withdrawn_at })), counts)}${listPager(pm, uploadsN, (k) => link(pa, k, "uploads"), "Uploads pages")}`)}`,

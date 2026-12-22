@@ -84,6 +84,10 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 
 ### Who runs a bot
 
+A bot's page says **Run by** its owner, and the owner's profile lists its visible bots. An owner that
+is an organization is a `users` row nobody logs in to: its name, status, website and picture
+(`custom_name`, `status`, `website`, `bot_avatar`, a JPEG of up to 128 KB) are set in the database.
+
 A bot belongs to an account (`users.bot_owner`) that may own up to `users.bot_limit` bots. For now
 maintainers manage every bot, and set an owner's limit in the database:
 `UPDATE users SET bot_limit = 10 WHERE id = '<id>'`. The owner of a merged account becomes the account

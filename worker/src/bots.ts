@@ -7,7 +7,7 @@
 // binding are shown to maintainers only. An approved bot can instead run from a server connected
 // through /connect (agentapi.ts, bot grants); its row here shows it, with a Disconnect button.
 import type { Env } from "./db";
-import { avatar, settingsShell } from "./account";
+import { avatar, chevron, settingsShell } from "./account";
 import { type Actor, authJson, cleanName, cleanWebsite, isAuthFailure, loadUser, NAME_MAX, nameProblem, redirect303, requireUser, stripJpeg, uploadedPhotoUrl, WEBSITE_MAX } from "./auth";
 import { err, json, mintWorkflowKey, replaceBotKey, revokeBotGrants, revokeBotKeys, TOKEN_TTL_HOURS, WORKFLOW_KEY_MINUTES } from "./agentapi";
 import { html, raw, type Html } from "./html";
@@ -55,7 +55,6 @@ const owners = async (env: Env): Promise<Owner[]> =>
   (await env.DB.prepare("SELECT id, custom_name, bot_limit FROM users WHERE bot_limit IS NOT NULL AND bot_bio IS NULL AND deleted_at IS NULL ORDER BY custom_name, id").all<Owner>()).results;
 
 const DRAFT = html`<span class="cm-flair">Draft</span>`;
-const chevron = html`<svg class="acct-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 const NOTICES: Record<string, string> = {
   created: "Draft created.", saved: "Saved.", visible: "The bot is visible.", deleted: "Bot deleted.", revoked: "Bot key revoked.",
