@@ -1277,15 +1277,19 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .bot-who > .profile-idents { margin-top: .5rem; }
 .bot-site { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-by + .bot-site::before { content: "·"; position: absolute; left: 0; width: 1.2rem; text-align: center; color: var(--muted); }
-@media (max-width: 575.98px) { .bot-sub { font-size: .95rem; } }
+@media (max-width: 575.98px) {
+  .ms-profile-head:has(.bot-pic) { gap: .9rem; }
+  .bot-profile-name { padding-right: 3rem; gap: .4rem; }
+  .bot-sub { font-size: .9rem; }
+}
 /* who runs it: their picture on the corner of the bot's */
 .bot-pic { position: relative; flex: none; }
 .bot-pic > .avatar { display: flex; margin: 0; width: 6.25rem; height: 6.25rem; font-size: 2rem; }
 .bot-org { position: absolute; right: -.3rem; bottom: -.15rem; border-radius: 50%; }
 .bot-org .avatar { display: block; width: 2.1rem; height: 2.1rem; margin: 0; border: 0; background: #fff; box-shadow: 0 0 0 2px var(--paper), 0 1px 4px 2px rgba(0, 0, 0, .18); }
 @media (max-width: 575.98px) {
-  .bot-pic > .avatar { width: 5rem; height: 5rem; font-size: 1.6rem; }
-  .bot-org .avatar { width: 1.7rem; height: 1.7rem; }
+  .bot-pic > .avatar { width: 4.25rem; height: 4.25rem; font-size: 1.4rem; }
+  .bot-org .avatar { width: 1.5rem; height: 1.5rem; }
 }
 .bot-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .bot-activity { margin: 2rem 0 1rem; }
