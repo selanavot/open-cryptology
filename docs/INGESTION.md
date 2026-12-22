@@ -162,9 +162,11 @@ added up. Counts belong to the Semantic Scholar record, which may include a publ
 version. Credit [Semantic Scholar](https://www.semanticscholar.org/) when displaying them.
 
 The paper page and `/api/papers/YYYY/NNN` read the latest count from D1. Both link to
-Semantic Scholar and to published versions with a known DOI. The chart and the API's
-`citations.weekly` cover up to 13 consecutive observations of the same Semantic Scholar
-record. Missing weeks and changes of record break the series. The date next to the
+Semantic Scholar and to published versions with a known DOI. The API's
+`citations.weekly` covers up to 13 consecutive observations of the same Semantic Scholar
+record. The chart defaults to 13 weeks and offers 26 weeks, 52 weeks and all available
+history when they add observations. Only counts for the latest record appear, with gaps
+where weeks are missing. The weekly comparison requires consecutive observations. The date next to the
 source is the last successful observation for that paper. A change measures the net
 difference between counts, including any corrections to the index.
 

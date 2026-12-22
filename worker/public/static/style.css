@@ -1551,3 +1551,16 @@ button[data-tip] { position: relative; }
 
 /* a bot's profile: the conference card sits below the year grid */
 .hm-side .bot-scanned + .bot-venues { margin-top: 1.5rem; }
+.citation-ranges { position: relative; display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; }
+.citation-ranges input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.citation-ranges label { color: var(--link); font-weight: 500; padding: .5rem .25rem .35rem; font-size: .8rem; cursor: pointer; border-bottom: 2px solid transparent; }
+.citation-ranges label:hover { color: var(--link-hover); border-color: var(--border); }
+.citation-ranges input:checked + label { color: var(--text); border-color: var(--nav); }
+.citation-ranges input:focus-visible + label { outline: 2px solid var(--link); outline-offset: 1px; }
+.citation-plot { order: -1; flex-basis: 100%; min-width: 0; }
+.citation-ranges input:not(:checked) + label + .citation-plot,
+.citation-ranges input:not(:checked) + label + .citation-plot + .citation-gaps { display: none; }
+.citation-gaps { display: block; order: 1; flex-basis: 100%; margin-top: .4rem; color: var(--muted); font-size: .75rem; }
+.rc-dense .rc-line { stroke-width: 1.3; stroke-linecap: butt; }
+.rc-hit { fill: transparent; }
+.rc-hit:hover { fill: var(--muted); opacity: .5; }

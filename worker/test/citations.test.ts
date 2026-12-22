@@ -135,3 +135,58 @@ test("linked published versions have DOI links independently of Semantic Scholar
   assert.match(page, /href="https:\/\/doi.org\/10.123\/test"[^>]+>CRYPTO 2025 ↗/);
   assert.deepEqual((await metadata(t)).publications, [{ venue: "CRYPTO 2025", doi: "10.123/test", url: "https://doi.org/10.123/test" }]);
 });
+
+const plot = (page: string, range: string) => page.split(`id="plot-${range}">`)[1].split("</svg>")[0];
+const weekAgo = (i: number) => new Date(Date.parse("2026-12-21") - i * 7 * DAY_MS).toISOString().slice(0, 10);
+
+test("paper offers distinct longer ranges without expanding the JSON weekly series", async () => {
+  const t = await testWorker();
+  t.paper(id, ["Ada"]);
+  for (let i = 0; i < 75; i++) add(t, weekAgo(i), 100 - i);
+  const page = await t.text(`/${id}`);
+  assert.match(page, /id="range-quarter" aria-controls="plot-quarter" checked/);
+  assert.equal(page.match(/name="citation-range"/g)?.length, 4);
+  for (const [key, n] of [["quarter", 13], ["half", 26], ["year", 52], ["all", 75]] as const) {
+    const svg = plot(page, key);
+    assert.equal(svg.match(/<title>/g)?.length, n);
+    assert.ok(svg.includes(`<title>${weekAgo(n - 1)}: ${101 - n} citations</title>`));
+    assert.ok(svg.includes("<title>2026-12-21: 100 citations</title>"));
+    assert.ok(svg.includes('>0</text>'));
+  }
+  assert.match(plot(page, "all"), /, 2025<\/text>.*Dec 21, 2026<\/text>/);
+  assert.equal(page.match(/id="rc-citations-recent"/g)?.length, 1);
+  const api = (await metadata(t)).citations!;
+  assert.equal(api.weekly.length, 13);
+  assert.ok(!("history" in api));
+});
+
+test("a missing week leaves a real gap in the line, fill and weekly comparison", async () => {
+  const t = await testWorker();
+  t.paper(id, ["Ada"]);
+  for (const i of [0, 2, 3, 5, 6, 18]) add(t, weekAgo(i), 30 - i);
+  add(t, weekAgo(4), 999, "b".repeat(40));
+  const page = await t.text(`/${id}`);
+  assert.doesNotMatch(page, /999 citations|class="rs-key week"|id="range-half"|id="range-year"/);
+  const svg = plot(page, "quarter");
+  assert.match(svg, /class="rc-line" d="M[\d.,]+H[\d.]+V[\d.]+M[\d.,]+H[\d.]+V[\d.]+"/);
+  assert.match(svg, /class="rc-area" d="M[^"]+ZM[^"]+Z"/);
+  assert.match(page, /Gaps indicate missing weeks/);
+  const coords = [...svg.matchAll(/<circle cx="([\d.]+)"/g)].map(m => Number(m[1]));
+  assert.equal(coords.length, 5);
+  assert.ok(Math.abs((coords[2] - coords[1]) - 2 * (coords[1] - coords[0])) < 0.3);
+  assert.equal(plot(page, "all").match(/<title>/g)?.length, 6);
+  assert.equal((await metadata(t)).citations!.weekly.length, 1);
+});
+
+test("a short series has no range switch and an isolated zero is a dot", async () => {
+  const t = await testWorker();
+  t.paper(id, ["Ada"]);
+  add(t, weekAgo(0), 4);
+  add(t, weekAgo(7), 0);
+  const page = await t.text(`/${id}`);
+  assert.doesNotMatch(page, /name="citation-range"/);
+  const svg = citationChart(page);
+  assert.doesNotMatch(svg, /<path/);
+  assert.equal(svg.match(/<circle /g)?.length, 2);
+  assert.ok(svg.includes(`${weekAgo(7)}: 0 citations`));
+});
