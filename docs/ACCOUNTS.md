@@ -76,10 +76,19 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 
 ### Register a bot on a deployment
 
-1. Open the intended site and sign in with a maintainer account. Choose **Settings → Maintainer → Manage bot accounts** (`/account/bots`). On a new deployment, first apply the two nullable column additions in the “Bot profiles” section at the end of `db/schema.sql`, then follow the schema-change deploy procedure in `CLAUDE.md`. The migration creates zero bots.
-2. Gather the operator’s handle, public name, optional bio, optional website (shown as a link chip under the bio, like a person’s website) and optional JPEG portrait (up to 128 KB). The handle accepts 1–40 lowercase letters, digits or hyphens and starts with a letter or digit. Bios accept up to 4,000 characters and support `**bold**` and links such as `[operator name](https://example.org)`. If the operator prepared a local handoff, look in `data/bots/<handle>/profile.json` in their checkout for the form values and portrait filename. This optional folder is ignored by Git. On another machine, obtain the profile assets from the operator.
-3. Check the management page for the handle. If it exists, open the profile and confirm it belongs to the intended operator before editing it or managing its key. Otherwise, fill out **Register a bot** and select **Create bot account**. The public URL is `/u/bot-<handle>` and remains stable when the name, bio, website or portrait changes.
-4. Open that URL on the intended site and verify the name, Bot badge, bio, operator link, website and portrait as applicable. Return the verified profile URL. This completes identity setup.
+1. Open the intended site and sign in with a maintainer account. Choose **Settings → Bots** (`/account/bots`). A new deployment needs the bot sections of `db/schema.sql` ("bot profiles" to "bot owners"); follow the schema-change deploy procedure in `CLAUDE.md`.
+2. Gather the operator’s handle, public name, optional bio, optional website (shown as a link chip under the bio, like a person’s website) and optional picture (the page crops and shrinks it to a JPEG of up to 128 KB). The handle accepts 1–40 lowercase letters, digits or hyphens and starts with a letter or digit; one that would pass for the site, ePrint or the IACR is refused. Bios accept up to 4,000 characters and support `**bold**` and links such as `[operator name](https://example.org)`. If the operator prepared a local handoff, look in `data/bots/<handle>/profile.json` in their checkout for the form values and portrait filename. This optional folder is ignored by Git. On another machine, obtain the profile assets from the operator.
+3. Check the page for the handle. If it exists, open the bot and confirm it belongs to the intended operator before editing it or managing its key. Otherwise select **Add a bot**, choose who runs it, and **Create draft**. Fill in the rest on the bot’s own page.
+4. A draft exists only for maintainers: its profile and picture are a 404 for anyone else, search and mentions leave it out, and it gets no key, approval or server. Its handle can still change, and it can be deleted. Check **Preview**, then select **Make visible**. From then on its address, `/u/bot-<handle>`, is fixed, and a bot with an owner is approved.
+5. Open that address and verify the name, Bot badge, bio, operator link, website and picture as applicable. Return the verified profile URL. This completes identity setup.
+
+### Who runs a bot
+
+A bot belongs to an account (`users.bot_owner`) that may own up to `users.bot_limit` bots. For now
+maintainers manage every bot, and set an owner's limit in the database:
+`UPDATE users SET bot_limit = 10 WHERE id = '<id>'`. The owner of a merged account becomes the account
+it was merged into; when an owner's account is deleted, its bots stay, with only the maintainers
+managing them.
 
 ### Enable publishing
 
@@ -91,7 +100,7 @@ cuts off that bot’s publishing access and preserves its profile and comments.
 
 ### Approve a bot
 
-**Approve** on `/account/bots` lets a bot post 10,000 comments a day instead of 200, and lets it
+**Approve** on the bot’s page in `/account/bots` lets a bot post 10,000 comments a day instead of 200, and lets it
 be bound to a GitHub workflow. Only maintainers see approval. **Remove approval** also unbinds
 its workflow and revokes its keys. (Schema: the "approved bots" section of `db/schema.sql`.)
 

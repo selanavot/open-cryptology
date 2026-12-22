@@ -2,8 +2,9 @@
 // nothing in Chrome and Safari for three days, while every request answered 303). Browsers POST here:
 //   - what the Content-Security-Policy blocked (its report-uri, layout.ts);
 //   - errors in our own scripts (public/static/errors.js).
-// The maintainer is emailed about a problem once enough visitors met it (threshold), at most one
-// email an hour, and a problem already emailed stays quiet for a week.
+// A problem enough visitors met (threshold) is logged as an error, once a week. Nobody is emailed from
+// here: Cloudflare's Issues hands the error to the agent that looks into errors, and it writes to the
+// maintainer only if visitors really lose something. Most reports turn out to be extensions.
 //
 // Browser extensions run in our pages and are blocked or crash too, far more often than we break
 // something. So only what can be ours is kept: our own scripts, our own addresses, and hosts the
@@ -19,12 +20,13 @@ const MAX_ROWS_A_DAY = 2000;
 const KEEP_MS = 30 * 86400_000;
 const WINDOW_MS = 86400_000;
 const QUIET_MS = 7 * 86400_000;
-const EMAIL_GAP_MS = 3600_000;
-const LAST_EMAIL_KEY = "browser_report_email_at";
+const GAP_MS = 3600_000;
+const LAST_RAISED_KEY = "browser_report_email_at"; // named when these were emailed, like emailed_at
 const MAX_LISTED = 10;
 
-/** Visitors in a day before a problem is emailed. One is enough when the policy blocked our own
- *  address: no extension does that. */
+/** Visitors in a day before a problem is raised. One is enough when the policy blocked our own
+ *  address: a dead log-in button looks like that. So can an extension whose style sheet names a file
+ *  without a host. */
 const threshold = (problem: string): number => (/^blocked \S+ \//.test(problem) ? 1 : 3);
 
 /** A connection lost or a page left mid-request, not a bug. */
@@ -59,6 +61,10 @@ export function readReport(body: unknown, origin: string): { problem: string; de
     if (!own && !inPolicy(blocked)) return null;
     const directive = str(csp["effective-directive"], 40) || str(csp["violated-directive"], 40).split(" ")[0]!;
     if (!/^[a-z-]+$/.test(directive)) return null;
+    // We have no <base> tag: an extension or a page saver added one, and it names our own address.
+    if (directive === "base-uri") return null;
+    // We ship no fonts: an extension's style sheet asked for one, and its address landed on ours.
+    if (own && directive === "font-src") return null;
     // Numbers out of the path, so a button on every paper is one problem. Never the query.
     const what = own ? blocked.pathname.replace(/\d+/g, "N") : blocked.host;
     return { problem: `blocked ${directive} ${what}`.slice(0, 300), detail: "", page: page.pathname.slice(0, 200) };
@@ -108,13 +114,8 @@ interface Row {
   detail: string;
 }
 
-const describe = (r: Row): string => {
-  const m = /^blocked (\S+) (.+)$/.exec(r.problem);
-  return m ? `Our security policy (${m[1]}) blocked ${m[2]}` : `${r.problem.replace(/^script /, "Script error in ")}: ${r.detail}`;
-};
-
-/** Every five minutes: emails the maintainer the problems enough visitors met. Returns how many. */
-export async function emailBrowserReports(env: Env, now = Date.now()): Promise<number> {
+/** Every five minutes: logs the problems enough visitors met as errors. Returns how many. */
+export async function raiseBrowserReports(env: Env, now = Date.now()): Promise<number> {
   const iso = (ms: number) => new Date(ms).toISOString();
   // page, browser and detail come from the row with MAX(at) (SQLite's bare columns).
   const { results } = await env.DB.prepare(
@@ -126,44 +127,21 @@ export async function emailBrowserReports(env: Env, now = Date.now()): Promise<n
     .all<Row>();
   const due = results.filter((r) => r.visitors >= threshold(r.problem)).slice(0, MAX_LISTED);
   if (!due.length) return 0;
-  if (!env.MAILER || !env.CONTACT_TO || !env.CONTACT_FROM) {
-    console.error("browser reports are due but MAILER/CONTACT_TO/CONTACT_FROM are not configured");
-    return 0;
-  }
-  // Claim the hour, so overlapping runs send one email between them; given back if it fails.
+  // At most once an hour: anyone can POST reports, and each new error can start the agent.
   const claim = await env.DB.prepare(
     `INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE meta.value < ?3`,
   )
-    .bind(LAST_EMAIL_KEY, iso(now), iso(now - EMAIL_GAP_MS))
+    .bind(LAST_RAISED_KEY, iso(now), iso(now - GAP_MS))
     .run();
   if (!claim.meta.changes) return 0;
-  try {
-    await env.MAILER.send({
-      from: { name: `${env.SITE_NAME} monitor`, email: env.CONTACT_FROM },
-      to: env.CONTACT_TO,
-      subject: `[${env.SITE_NAME}] Broken in visitors' browsers: ${describe(due[0]!).slice(0, 100)}`,
-      text: [
-        "Visitors' browsers reported this in the last day:",
-        ...due.map((r) =>
-          ["", describe(r), `  Visitors: ${r.visitors}`, `  Last seen on: ${env.SITE_URL ?? ""}${r.page}`, `  Browser: ${r.browser || "(unknown)"}`].join("\n"),
-        ),
-        "",
-        "You won't be emailed about the same problem again for a week.",
-      ].join("\n"),
-    });
-  } catch (e) {
-    await env.DB.prepare("UPDATE meta SET value = '' WHERE key = ?1").bind(LAST_EMAIL_KEY).run();
-    throw e;
-  }
+  // The error is the same every time (Issues groups by it); what varies goes on its own line. Those
+  // lines come first and name the problem: Issues keeps one error per run, with the lines before it,
+  // each cut at about 128 characters.
+  for (const r of due) console.log("browser report", { problem: r.problem, visitors: r.visitors, page: r.page, detail: r.detail, browser: r.browser });
+  for (const r of due) console.error(`browser report: ${r.problem}`);
   await env.DB.prepare("UPDATE browser_reports SET emailed_at = ?1 WHERE problem IN (SELECT value FROM json_each(?2))")
     .bind(iso(now), JSON.stringify(due.map((r) => r.problem)))
     .run();
-  // An error in the log too, so Cloudflare's Issues hands it to the agent that looks into errors.
-  // The error itself is the same every time (Issues groups by it); what varies goes on its own line.
-  for (const r of due) {
-    console.log("browser report", { detail: r.detail, page: r.page, visitors: r.visitors, browser: r.browser });
-    console.error(`browser report: ${r.problem}`);
-  }
   return due.length;
 }
 

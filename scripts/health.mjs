@@ -99,6 +99,7 @@ await section("Server errors (5xx) by address", async () => {
 await section("What people and their agents did (forms and API writes), by result", async () => {
   const rows = await sql(`SELECT ${AGO}, blob3 AS path, blob5 AS method, double1 AS status, blob1 AS client, SUM(_sample_interval) AS n FROM ${T}
     WHERE ${WEEK} AND blob5 NOT IN ('GET', 'HEAD', 'OPTIONS') AND blob1 IN ('person', 'agent', 'script') GROUP BY ago, path, method, status, client ORDER BY n DESC LIMIT 5000`);
+  console.log("Requests, not people. A 303 from POST /auth/... only means the log-in button was pressed: see Logging in for who got back.");
   table(todayAndBefore(rows, (r) => ({ method: r.method, path: shape(r.path), client: r.client, status: r.status })).sort((a, b) => Math.max(b.today, b.before) - Math.max(a.today, a.before)).slice(0, 45));
 });
 
@@ -125,12 +126,24 @@ await section("Logging in: visitors who pressed the button, and who came back fr
       by.set(k, e);
     }
   }
+  console.log("Different addresses. Someone has logged in only when they are in back; pressed without back means they gave up or it is broken.");
   table([...by.values()].sort((a, b) => `${a.group}${a.name}${a.when}`.localeCompare(`${b.group}${b.name}${b.when}`)).map((e) => ({ ...e, pressed: e.pressed.size, back: e.back.size, failed: e.failed.size })));
 });
 
-await section("Reports from visitors' browsers (POST /api/browser-report; the maintainer is emailed what they say)", async () => {
+await section("Reports from visitors' browsers (POST /api/browser-report)", async () => {
   const rows = await sql(`SELECT ${AGO}, double1 AS status, SUM(_sample_interval) AS n FROM ${T} WHERE ${WEEK} AND blob3 = '/api/browser-report' GROUP BY ago, status`);
   table(todayAndBefore(rows, (r) => ({ status: r.status })));
+  // Issues files different addresses as one Issue, so a new problem can sit in an old one: list what each run said.
+  console.log("\nWhat they said in the last 7 days (each problem at most once a week; nobody else has been told):");
+  const said = [];
+  for (const i of (await issues("?perPage=50&orderBy=lastObserved&order=desc")).filter((x) => /browser report: /.test(x.title))) {
+    for (const o of await issues(`/${encodeURIComponent(i.id)}/occurrences?per_page=20`)) {
+      if (Date.now() - o.timestamp > 7 * 86400_000) continue;
+      const lines = (o.trail ?? []).filter((l) => l.type === "log" && /^\W*browser report\b(?!:)/.test(l.message)).map((l) => l.message);
+      for (const l of lines.length ? lines : [o.error?.message]) said.push({ at: new Date(o.timestamp).toISOString().slice(0, 16), issue: i.id, report: noAddresses(clean(l, 400)) });
+    }
+  }
+  table(said);
 });
 
 await section("Errors, grouped (Cloudflare Issues, active)", async () => {
