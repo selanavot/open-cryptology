@@ -104,9 +104,13 @@ export function revokeBotGrants(env: Env, botId: string, keep = "") {
   ];
 }
 
-/** A bot that may be connected and get keys: approved, not suspended or deleted. */
+/** End a connection to a bot that was asked for or approved but not collected yet. */
+export const dropBotConnects = (env: Env, botId: string) =>
+  env.DB.prepare("UPDATE agent_connect SET status = 'denied' WHERE bot_id = ?1 AND status IN ('pending', 'approved')").bind(botId);
+
+/** A bot that may be connected and get keys: approved, not retired, suspended or deleted. */
 async function approvedBot(env: Env, botId: string): Promise<User | null> {
-  const ok = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND bot_approved_at IS NOT NULL AND deleted_at IS NULL AND suspended_at IS NULL")
+  const ok = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND bot_approved_at IS NOT NULL AND bot_retired_at IS NULL AND deleted_at IS NULL AND suspended_at IS NULL")
     .bind(botId).first();
   return ok ? loadUser(env, botId) : null;
 }
@@ -393,7 +397,7 @@ async function startConnect(env: Env, req: Request, ip: string, loginOrigin: str
   let botId: string | null = null;
   if (asked) {
     botId = asked.startsWith("bot-") ? asked : `bot-${asked}`;
-    const b = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND bot_draft IS NULL AND deleted_at IS NULL").bind(botId).first();
+    const b = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND bot_draft IS NULL AND bot_retired_at IS NULL AND deleted_at IS NULL").bind(botId).first();
     if (!b) return oauthErr(400, "invalid_request", "No bot account with that id (bot=bot-<handle>, as in its profile URL).");
   }
   const now = new Date();
