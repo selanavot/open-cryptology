@@ -61,6 +61,8 @@ export function readReport(body: unknown, origin: string): { problem: string; de
     if (!/^[a-z-]+$/.test(directive)) return null;
     // We have no <base> tag: an extension or a page saver added one, and it names our own address.
     if (directive === "base-uri") return null;
+    // We ship no web fonts: a font blocked on our own address is a stylesheet an extension injected.
+    if (own && directive === "font-src") return null;
     // Numbers out of the path, so a button on every paper is one problem. Never the query.
     const what = own ? blocked.pathname.replace(/\d+/g, "N") : blocked.host;
     return { problem: `blocked ${directive} ${what}`.slice(0, 300), detail: "", page: page.pathname.slice(0, 200) };
