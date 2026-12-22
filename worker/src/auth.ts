@@ -30,6 +30,8 @@ export interface User {
   displayName: string; // customName, else the name from ORCID, Google or GitHub (in that order)
   customName: string | null;
   botBio: string | null; // null for a personal account
+  /** A bot's: the account that runs it, from publicUsers; absent when it has none to show. */
+  owner?: Pick<User, "id" | "displayName" | "avatar">;
   avatar: string; // the photo shown (see PhotoChoice), or "" (pages show initials)
   status: string | null; // one line under the name on the profile
   website: string | null; // an http(s) URL
@@ -372,20 +374,24 @@ export async function publicUsers(env: Env, userIds: string[]): Promise<Map<stri
   const ids = [...new Set(userIds)];
   if (!ids.length) return out;
   const list = JSON.stringify(ids);
+  // Those asked for, and whoever runs the bots among them.
+  const WANTED = `SELECT value FROM json_each(?1) UNION SELECT bot_owner FROM users WHERE id IN (SELECT value FROM json_each(?1)) AND bot_owner IS NOT NULL`;
   const [us, is] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT u.id AS asked, ${USER_COLS("e")}, e.deleted_at FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
-       WHERE u.id IN (SELECT value FROM json_each(?1)) AND e.bot_draft IS NULL`,
+      `SELECT u.id AS asked, ${USER_COLS("e")}, e.bot_owner, e.deleted_at FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
+       WHERE u.id IN (${WANTED}) AND e.bot_draft IS NULL`,
     ).bind(list),
     env.DB.prepare(
       `SELECT * FROM identities WHERE user_id IN
-         (SELECT COALESCE(merged_into, id) FROM users WHERE id IN (SELECT value FROM json_each(?1))) ORDER BY created_at`,
+         (SELECT COALESCE(merged_into, id) FROM users WHERE id IN (${WANTED})) ORDER BY created_at`,
     ).bind(list),
   ]);
   const idsBy = new Map<string, Identity[]>();
   for (const r of is.results as unknown as IdentityRow[]) idsBy.set(r.user_id, [...(idsBy.get(r.user_id) ?? []), toIdentity(r)]);
   const byId = new Map<string, User & { deleted: boolean }>();
-  for (const r of us.results as (UserRow & { asked: string; deleted_at: string | null })[]) {
+  const all = new Map<string, User & { deleted: boolean }>();
+  const rows = us.results as (UserRow & { asked: string; bot_owner: string | null; deleted_at: string | null })[];
+  for (const r of rows) {
     let p = byId.get(r.id);
     if (!p) {
       p = r.deleted_at
@@ -393,8 +399,13 @@ export async function publicUsers(env: Env, userIds: string[]): Promise<Map<stri
         : { ...toUser(env, r, idsBy.get(r.id) ?? []), deleted: false };
       byId.set(r.id, p);
     }
-    out.set(r.asked, p);
+    all.set(r.asked, p);
   }
+  for (const r of rows) {
+    const o = r.bot_owner ? all.get(r.bot_owner) : undefined;
+    if (o && !o.deleted && !o.suspended) byId.get(r.id)!.owner = { id: o.id, displayName: o.displayName, avatar: o.avatar };
+  }
+  for (const id of ids) if (all.has(id)) out.set(id, all.get(id)!);
   return out;
 }
 
