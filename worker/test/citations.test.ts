@@ -9,8 +9,6 @@ const sid = "a".repeat(40);
 const url = `https://www.semanticscholar.org/paper/${sid}`;
 const citationChart = (page: string) => page.split('id="chart-citations">')[1].split("</svg>")[0];
 const readChart = (page: string) => page.split('id="chart-reads">')[1].split("</svg>")[0];
-const ticks = (chart: string) => chart.match(/<text [^>]+>[A-Z][a-z]+ \d+<\/text>/g);
-const points = (chart: string) => [...chart.matchAll(/<circle cx="([\d.]+)"/g)].map((m) => Number(m[1]));
 
 function add(t: TestWorker, week: string, count: number, source = sid) {
   t.d1.run(
@@ -57,7 +55,7 @@ test("one citation snapshot shows a dated point without a change or trend", asyn
   assert.match(chart, /aria-label="18 citations on 2026-12-21"/);
   assert.match(chart, /<title>2026-12-21: 18 citations<\/title>/);
   assert.equal(chart.match(/<circle /g)?.length, 1);
-  assert.deepEqual(ticks(chart), ticks(readChart(page)));
+  assert.match(chart, />20<\/text>.*>0<\/text>.*text-anchor="middle">Dec 21<\/text>/);
   assert.doesNotMatch(chart, /<path|since |No weekly comparison/);
   add(t, "2026-12-28", 18);
   const second = await t.text(`/${id}`);
@@ -65,11 +63,11 @@ test("one citation snapshot shows a dated point without a change or trend", asyn
   assert.match(second, /class="rc-line" d="M[\d.,]+H[\d.]+V[\d.]+"/);
 });
 
-test("tabs share UTC dates and plot width without extending either series into unobserved days", () => {
+test("reads and citations each fill their own date range and start at zero", () => {
   const weekly = Array.from({ length: 13 }, (_, i) => ({
     week: new Date(Date.parse("2026-09-28") + 7 * i * DAY_MS).toISOString().slice(0, 10),
-    fetched_at: new Date(Date.parse("2026-09-29") + (7 * i - Number(i === 12)) * DAY_MS).toISOString(),
-    total: 990 + i,
+    fetched_at: new Date(Date.parse("2026-09-29") + (i === 12 ? 83 : 7 * i) * DAY_MS).toISOString(),
+    total: 31 + i,
   }));
   const latest = weekly[12];
   const citations = { ...latest, source: "Semantic Scholar", url, citing_papers_url: url, weekly };
@@ -77,22 +75,17 @@ test("tabs share UTC dates and plot width without extending either series into u
   const reads = { ends, counts: ends.map(() => 1), total: ends.length, ai: 0, first: 0 };
   const page = citationBlock(citations, reads).value;
   const r = readChart(page), c = citationChart(page);
-  assert.deepEqual(ticks(r), ticks(c));
-  assert.equal(ticks(c)?.length, 4);
-  assert.match(c, />Sep 29<\/text>.*>Dec 23<\/text>/);
-  assert.match(r, />1<\/text>.*>0<\/text>/);
-  assert.match(c, />1,002<\/text>.*>990<\/text>/);
-  const daily = points(r), totals = points(c);
-  assert.equal(totals.length, 13);
-  assert.equal(daily.length, 26);
-  assert.ok(totals[8] < daily[0]);
-  assert.equal(totals[9], daily[3]); // Dec 1 release and the window ending Dec 2 at midnight
-  assert.equal(totals[12], daily[23]); // Monday's sync was six days after Tuesday's release
-  assert.ok(totals[12] < daily[25]);
-  assert.ok(r.includes(`class="rc-line" d="M${daily[0]},`));
-  const single = citationBlock({ ...citations, weekly: [latest] }, reads).value;
-  assert.deepEqual(points(citationChart(single)), [points(readChart(single))[23]]);
-  assert.doesNotMatch(citationChart(single), /<path|since /);
+  assert.match(r, />1<\/text>.*>0<\/text>.*>Nov 28<\/text>.*>Dec 23<\/text>/);
+  assert.match(c, />50<\/text>.*>0<\/text>.*>Sep 29<\/text>.*>Dec 21<\/text>/);
+  assert.equal(c.match(/<circle /g)?.length, 13);
+  assert.equal(r.match(/<circle /g)?.length, 26);
+  // Both series reach the right edge. A nonzero first total must be above the baseline.
+  for (const chart of [r, c]) {
+    const baseline = chart.match(/<line class="rc-base" [^>]*x2="([\d.]+)" y1="([\d.]+)"/)!;
+    const points = [...chart.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)];
+    assert.equal(Number(points.at(-1)![1]), Number(baseline[1]));
+    assert.ok(Number(points[0][2]) < Number(baseline[2]));
+  }
 });
 
 test("reads and weekly totals share the chart controls with distinct SVG clips and source links", async () => {

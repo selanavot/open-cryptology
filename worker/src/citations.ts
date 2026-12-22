@@ -2,7 +2,7 @@
 import type { Env } from "./db";
 import { html, type Html } from "./html";
 import { fmtInt } from "./pages";
-import { activityAxis, activityChart, DAY_MS, readsBlock, shortDay, split, type Reads } from "./reads";
+import { activityChart, DAY_MS, readsBlock, shortDay, split, type Reads } from "./reads";
 
 interface Snapshot {
   s2_id: string;
@@ -38,8 +38,7 @@ export async function paperCitations(env: Env, id: string) {
 
 export type Citations = NonNullable<Awaited<ReturnType<typeof paperCitations>>>;
 
-/** Native radio controls keep the charts switchable by keyboard and without JavaScript. */
-export function citationBlock(c: Citations, reads?: Reads | null): Html {
+function citationHistory(c: Citations): Html {
   const previous = c.weekly.at(-2);
   let comparison: Html | undefined;
   if (previous) {
@@ -48,10 +47,15 @@ export function citationBlock(c: Citations, reads?: Reads | null): Html {
   }
   const counts = c.weekly.map((s) => s.total);
   const ends = c.weekly.map((s) => Date.parse(s.fetched_at));
-  const shared = reads ? activityAxis(reads, ends, counts) : undefined;
   const label = previous
     ? `Weekly citation totals from ${c.weekly[0].fetched_at.slice(0, 10)} to ${c.fetched_at.slice(0, 10)}: ${counts.join(", ")}`
     : `${fmtInt(c.total)} ${c.total === 1 ? "citation" : "citations"} on ${c.fetched_at.slice(0, 10)}`;
+  return html`<div class="metric-key">Total citations ${comparison}</div>
+    ${activityChart({ counts, ends, first: 0 }, { width: 260, height: 78, axes: true, recent: 2, label }, "citations")}`;
+}
+
+/** Native radio controls keep the charts switchable by keyboard and without JavaScript. */
+export function citationBlock(c: Citations, reads?: Reads | null): Html {
   const count = html`<span class="rs"><strong>${fmtInt(c.total)}</strong><span class="rs-label">${c.total === 1 ? "Citation" : "Citations"}</span></span>`;
   const date = c.fetched_at.slice(0, 10);
   const href = c.total ? c.citing_papers_url : c.url;
@@ -62,11 +66,8 @@ export function citationBlock(c: Citations, reads?: Reads | null): Html {
       <input type="radio" id="metric-citations" name="paper-metric" aria-controls="chart-citations">
       <label for="metric-citations">${count}</label>
     </div>
-    <div id="chart-reads">${readsBlock(reads, shared)}</div>` : count}
-    <div id="chart-citations">
-      <div class="metric-key">Total citations ${comparison}</div>
-      ${activityChart({ counts, ends, first: 0 }, { width: 260, height: 78, axes: true, shared, recent: 2, label }, "citations")}
-    </div>
+    <div id="chart-reads">${readsBlock(reads, true)}</div>` : count}
+    <div id="chart-citations">${citationHistory(c)}</div>
     <div class="metric-source">
       <a href="${href}" rel="noopener" title="${c.total ? "See citing papers on Semantic Scholar" : "View paper on Semantic Scholar"}">Semantic Scholar citations ↗</a>
       <time datetime="${c.fetched_at}" title="Citation count last checked">${date}</time>
