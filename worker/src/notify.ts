@@ -107,6 +107,7 @@ interface CommentRow {
   root: number;
   root_owner: string;
   parent_owner: string | null;
+  posted_by: string | null; // who wrote it, when posted as an organization or its bot
 }
 
 /** Comments by id, each with who wrote it, its conversation's first post and whom it answers
@@ -118,7 +119,8 @@ async function loadComments(env: Env, ids: number[]): Promise<Map<number, Commen
     `WITH RECURSIVE up(id, root, next) AS (
        SELECT id, id, reply_to FROM comments WHERE id IN (SELECT value FROM json_each(?1))
        UNION ALL SELECT up.id, p.id, p.reply_to FROM up JOIN comments p ON p.id = up.next)
-     SELECT c.id, c.target, c.state, c.body, c.reply_to, up.root, ${owner("c.id")} AS owner, (SELECT bot_bio IS NOT NULL FROM users WHERE id = c.user_id) AS bot, ${owner("up.root")} AS root_owner, ${owner("c.reply_to")} AS parent_owner
+     SELECT c.id, c.target, c.state, c.body, c.reply_to, up.root, ${owner("c.id")} AS owner, (SELECT bot_bio IS NOT NULL FROM users WHERE id = c.user_id) AS bot, ${owner("up.root")} AS root_owner, ${owner("c.reply_to")} AS parent_owner,
+            (SELECT COALESCE(merged_into, id) FROM users WHERE id = c.posted_by) AS posted_by
        FROM up JOIN comments c ON c.id = up.id WHERE up.next IS NULL`,
   )
     .bind(JSON.stringify(ids))
@@ -194,6 +196,7 @@ async function fromEvents(env: Env, cursor: number): Promise<number> {
       const mentioned = new Set(mentionHandles(c.body));
       const base = { key: `c:${c.id}`, grp: threadGroup(c.root), target, post: c.root, comment: c.id, actor: c.owner, at: e.at };
       for (const user of new Set([...f.people(target), ...mentioned, ...(c.parent_owner ? [c.parent_owner] : [])])) {
+        if (user === c.posted_by) continue;
         const here = f.choice(user, target, c.root);
         const own = f.isAuthor(user, target);
         const follows = here ?? f.choice(user, target, 0) ?? own;

@@ -355,6 +355,26 @@ export async function managesBot(env: Env, u: User, botId: string): Promise<bool
   return !!(await env.DB.prepare(`SELECT 1 FROM users b WHERE b.id = ?2 AND b.bot_bio IS NOT NULL AND b.bot_owner IN (${ORGS_OF("?1")})`).bind(u.id, botId).first());
 }
 
+/** SQL for the accounts someone may post as besides their own: the organizations they are in, and the visible
+ *  bots of those. Maintainers get no others: they manage every bot, but don't speak for it. */
+const POSTS_AS = `SELECT id FROM users WHERE id <> ?1 AND deleted_at IS NULL AND suspended_at IS NULL AND bot_draft IS NULL
+     AND (id IN (${ORGS_OF("?1")}) OR (bot_bio IS NOT NULL AND bot_owner IN (${ORGS_OF("?1")})))`;
+
+/** Those accounts, each organization before its bots. */
+export async function postsAs(env: Env, u: User): Promise<{ id: string; name: string }[]> {
+  if (u.suspended) return [];
+  const ids = (await env.DB.prepare(`${POSTS_AS} ORDER BY COALESCE(bot_owner, id), bot_bio IS NOT NULL, created_at, id`).bind(u.id).all<{ id: string }>()).results.map((r) => r.id);
+  const people = await publicUsers(env, ids);
+  return ids.flatMap((id) => (people.has(id) ? [{ id, name: people.get(id)!.displayName }] : []));
+}
+
+/** The account `id`, if `u` may post as it (their own included); else null. */
+export async function postingAs(env: Env, u: User, id: string): Promise<User | null> {
+  if (id === u.id) return u;
+  if (u.suspended || !(await env.DB.prepare(`${POSTS_AS} AND id = ?2`).bind(u.id, id).first())) return null;
+  return loadUser(env, id);
+}
+
 /** A live (not deleted) user with all identities, or null. */
 export async function loadUser(env: Env, id: string): Promise<User | null> {
   const [u, ids] = await env.DB.batch([
@@ -1083,6 +1103,7 @@ export async function mergeAccounts(env: Env, keepId: string, goneId: string, of
     env.DB.prepare("UPDATE api_tokens SET user_id = ?1 WHERE user_id = ?2").bind(keepId, goneId),
     env.DB.prepare("UPDATE scans SET requested_by = ?1 WHERE requested_by = ?2").bind(keepId, goneId),
     env.DB.prepare("UPDATE users SET bot_owner = ?1 WHERE bot_owner = ?2").bind(keepId, goneId),
+    env.DB.prepare("UPDATE comments SET posted_by = ?1 WHERE posted_by = ?2").bind(keepId, goneId),
     env.DB.prepare("UPDATE users SET bot_limit = max(COALESCE(users.bot_limit, 0), g.bot_limit) FROM (SELECT bot_limit FROM users WHERE id = ?2) AS g WHERE users.id = ?1 AND g.bot_limit IS NOT NULL").bind(keepId, goneId),
     // Who manages an organization's bots, on both sides; an account isn't its own member.
     env.DB.prepare("INSERT OR IGNORE INTO bot_admins (bot_id, user_id, added_by, created_at) SELECT CASE bot_id WHEN ?2 THEN ?1 ELSE bot_id END, CASE user_id WHEN ?2 THEN ?1 ELSE user_id END, added_by, created_at FROM bot_admins WHERE bot_id = ?2 OR user_id = ?2").bind(keepId, goneId),

@@ -61,6 +61,7 @@ export function privacyPage(env: Env): Response {
   A report keeps who sent it and a copy of what was reported. Votes on comments are kept with your account so you can change them; pages
   show only the totals, never who voted, and your votes are deleted with your account.
   If you ask a bot to scan a paper, we keep that you asked; nobody else sees it, the bot included.
+  If you post as your organization or its bot, we keep that you did; only maintainers see it.
   What you follow and your notifications are private too, and are deleted with your account.</p>
 
   <h2>Cookies</h2>
@@ -80,7 +81,7 @@ export function privacyPage(env: Env): Response {
   and sessions right away. What you posted stays, credited to “deleted user”.</p>
 
   <p>Questions: use the <a href="/contact">contact form</a>.</p>
-  <p class="text-muted small">Last updated 21 December 2026.</p>
+  <p class="text-muted small">Last updated 22 December 2026.</p>
 </article>`,
   });
 }

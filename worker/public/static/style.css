@@ -1009,11 +1009,15 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 }
 .cm-tool { background: transparent; color: var(--muted); }
 .cm-tool:hover, .cm-tool[aria-pressed="true"] { background: #f2f1ec; color: var(--text); }
-.cm-cancel { background: #f2f1ec; color: var(--text); }
+.cm-cancel { background: #f2f1ec; color: var(--text); margin-left: auto; }
 .cm-cancel:hover { background: #e6e4dd; }
 .cm-submit { background: var(--text); color: #fff; }
 .cm-submit:hover { background: #000; }
 .cm-submit:disabled { background: #e6e4dd; color: #9a9890; cursor: default; }
+.cm-as { display: inline-flex; align-items: center; gap: .35rem; min-width: 0; font-size: .82rem; color: var(--muted); }
+.cm-as[hidden] { display: none; }
+.cm-as span { white-space: nowrap; }
+.cm-as select { min-width: 0; max-width: 11rem; border: 0; border-radius: 999px; background: #f2f1ec; color: var(--text); font: inherit; font-weight: 600; padding: .3rem .5rem; text-overflow: ellipsis; }
 .cm-composer.is-collapsed { border-radius: 999px; }
 .cm-composer.is-collapsed .cm-bar { display: none; }
 .cm-composer.is-collapsed textarea { height: 2.6rem !important; white-space: nowrap; }

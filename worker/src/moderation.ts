@@ -417,9 +417,10 @@ interface CommentRow {
   body: string;
   created_at: string;
   edited_at: string | null;
+  posted_by: string | null; // who wrote it, when posted as an organization or its bot
 }
 const COMMENT_SQL =
-  "SELECT c.id, c.target, COALESCE(u.merged_into, u.id) AS owner, c.state, c.kind, c.title, c.body, c.created_at, c.edited_at FROM comments c JOIN users u ON u.id = c.user_id";
+  "SELECT c.id, c.target, COALESCE(u.merged_into, u.id) AS owner, c.state, c.kind, c.title, c.body, c.created_at, c.edited_at, c.posted_by FROM comments c JOIN users u ON u.id = c.user_id";
 
 
 /** One action button: a POST to /review/act. `confirm` adds a required tick box. */
@@ -695,7 +696,7 @@ async function commentPage(env: Env, id: number, url: URL): Promise<Response> {
   const revisions = revs.results as unknown as { replaced_at: string; kind: string; title: string | null; body: string }[];
   const reports = reps.results as unknown as ReportRow[];
   const log = logs.results as unknown as { at: string; by: string; action: string; note: string | null }[];
-  const people = await publicUsers(env, [c.owner, ...reports.map((r) => r.reporter_id), ...log.map((l) => l.by)]);
+  const people = await publicUsers(env, [c.owner, ...(c.posted_by ? [c.posted_by] : []), ...reports.map((r) => r.reporter_id), ...log.map((l) => l.by)]);
   const name = (uid: string) => html`<a href="/review/users/${uid}">${people.get(uid)?.displayName ?? uid}</a>`;
   const back = link(pg);
   const text = (title: string | null, body: string) => html`<blockquote class="report-quote mod-full">${title && html`<strong>${title}</strong><br>`}<span class="report-text">${body}</span></blockquote>`;
@@ -709,7 +710,7 @@ async function commentPage(env: Env, id: number, url: URL): Promise<Response> {
     body: html`${pageTitle(`Comment ${id}`)}
     ${reviewNav()}
     ${doneNotice(url)}
-    <p class="mod-meta">On <a href="/comments/${c.id}">${c.target}</a> by ${name(c.owner)} · ${when(c.created_at)}${stateTag(c.state)}${c.edited_at ? ` · last edited ${when(c.edited_at)}` : ""}</p>
+    <p class="mod-meta">On <a href="/comments/${c.id}">${c.target}</a> by ${name(c.owner)}${c.posted_by && html`, written by ${name(c.posted_by)}`} · ${when(c.created_at)}${stateTag(c.state)}${c.edited_at ? ` · last edited ${when(c.edited_at)}` : ""}</p>
     ${c.state === "deleted"
       ? deletedSnap
         ? html`<p class="mod-meta">Deleted by its author. As reported:</p>${(() => {

@@ -791,7 +791,7 @@ CREATE TABLE IF NOT EXISTS bot_invites (
   used_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS bot_invites_bot ON bot_invites(bot_id);
--- Who wrote a comment posted by hand as a bot (user_id is the bot). Never shown publicly. Not used yet.
+-- Who wrote a comment posted by hand as an organization or its bot (user_id is that account). Only maintainers see it.
 ALTER TABLE comments ADD COLUMN posted_by TEXT;
 
 -- invites by email (2026-12): worker/src/bots.ts. Run on an existing database, before the code that needs
