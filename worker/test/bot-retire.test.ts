@@ -48,6 +48,7 @@ test("a retired bot stops, keeps its page and comments, and leaves the lists of 
   assert.doesNotMatch(await t.text(`/u/${org.id}`), /Reader/);
   const page = await t.text(`/u/${BOT}`);
   assert.match(page, /bot-badge">Bot<\/span><span class="cm-flair bot-retired">Retired</);
+  assert.match(page, /<strong>Retired<\/strong> on <time[^>]*>[^<]+<\/time>\. This bot no longer runs/);
   assert.match(page, /Later work/);
   assert.match(page, /Run by <a/);
   assert.match(await t.text(`/account/org/${org.id}/bots`, ann), /Reader[^]*Retired[^]*0 of 1/);

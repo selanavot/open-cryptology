@@ -587,11 +587,11 @@ async function uploadedPhoto(env: Env, req: Request, url: URL, userId: string): 
   });
 }
 
-/** The account that runs a bot, unless it is gone or suspended, and whether the bot is retired. */
-async function botStanding(env: Env, botId: string): Promise<{ owner: User | null; retired: boolean }> {
+/** The account that runs a bot, unless it is gone or suspended, and when the bot was retired, if it was. */
+async function botStanding(env: Env, botId: string): Promise<{ owner: User | null; retired: string | null }> {
   const r = await env.DB.prepare("SELECT bot_owner, bot_retired_at FROM users WHERE id = ?1").bind(botId).first<{ bot_owner: string | null; bot_retired_at: string | null }>();
   const o = r?.bot_owner ? (await publicUsers(env, [r.bot_owner])).get(r.bot_owner) : undefined;
-  return { owner: o && !o.deleted && !o.suspended ? o : null, retired: !!r?.bot_retired_at };
+  return { owner: o && !o.deleted && !o.suspended ? o : null, retired: r?.bot_retired_at ?? null };
 }
 
 /** The bots an account runs, but for retired ones, by name, on its profile. Bots' ids start with "bot-", so only those rows are read. */
@@ -620,7 +620,7 @@ export async function profilePage(env: Env, userId: string, url: URL, draft?: { 
       venuesCard(env, url.origin, userId),
       botCommentFeed(env, userId, url),
     ]);
-    const about = html`${draft?.bar}<header class="ms-profile-head">
+    const about = html`${draft?.bar}${retired && html`<div class="alert alert-warning bot-retired-note" role="note"><strong>Retired</strong> on <time datetime="${retired.slice(0, 10)}">${dateLong(retired)}</time>. This bot no longer runs.</div>`}<header class="ms-profile-head${retired ? " is-retired" : ""}">
     <div class="bot-pic">${avatar(u, "avatar-lg")}${owner?.avatar && html`<a class="bot-org" href="/u/${owner.id}" tabindex="-1" aria-hidden="true">${avatar(owner)}</a>`}</div>
     <div class="bot-who">
       <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span>${retired && html`<span class="cm-flair bot-retired">Retired</span>`}</div>

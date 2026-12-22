@@ -1273,7 +1273,9 @@ a.cm-sev-word:hover { text-decoration: underline; }
 .bot-profile-name { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
 .bot-profile-name .page-title { margin: 0; }
 .bot-badge { display: inline-flex; align-items: center; color: #684400; background: #fff1c3; border: 1px solid #dfc572; padding: .2em .65em; }
-.bot-retired { padding: .2em .65em; border: 1px solid var(--border); color: var(--muted); background: var(--sand-2); }
+.bot-retired { padding: .2em .65em; border: 1px solid #45403a; color: #fff; background: #45403a; }
+.bot-retired-note { margin: 0 0 1.25rem; }
+.is-retired .bot-pic > .avatar { filter: grayscale(1); opacity: .6; }
 .bot-bio, .bot-feed-item { overflow-wrap: anywhere; }
 /* "Report" sits in the corner, so the lines under the name have the full width */
 .ms-profile-head { position: relative; }
