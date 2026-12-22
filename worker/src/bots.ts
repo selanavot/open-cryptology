@@ -1,7 +1,7 @@
 // Bot profiles (name, handle, bio, website, picture) are operator-supplied data. A bot belongs
 // to an organization: an account a maintainer marked as one (users.bot_limit, moderation.ts). Whoever logs in
-// to it adds people by one-use link; they and it manage its bots, and maintainers manage every bot. Keys,
-// approval, server and workflow are the maintainers' for now. A bot starts as a draft:
+// to it adds people by one-use link; they and it manage its bots, and maintainers manage every bot. Each
+// visible bot has API keys, named, which last until they revoke them. A bot starts as a draft:
 // publicUsers leaves it out, so its page, picture and name exist only here until it is made visible.
 // A maintainer can also approve a bot (a higher daily limit, comments.ts) and bind an approved bot
 // to a GitHub Actions workflow: POST /api/bots/token then trades that workflow's OIDC token for a
@@ -14,7 +14,7 @@ import {
   type Actor, authJson, authOrigin, cleanName, cleanStatus, cleanWebsite, isAuthFailure, loadUser, managesBot, NAME_MAX, nameProblem, orgsOf, publicUsers, randomToken,
   redirect303, requireUser, setPhoto, setProfile, sha256hex, STATUS_MAX, statusProblem, stripJpeg, uploadedPhotoUrl, type User, WEBSITE_MAX,
 } from "./auth";
-import { err, json, mintWorkflowKey, replaceBotKey, revokeBotGrants, revokeBotKeys, TOKEN_TTL_HOURS, WORKFLOW_KEY_MINUTES } from "./agentapi";
+import { BOT_KEYS_MAX, createBotKey, err, json, mintWorkflowKey, revokeBotGrants, revokeBotKeys, revokeOwnKeys, WORKFLOW_KEY_MINUTES } from "./agentapi";
 import { html, type Html, type Val } from "./html";
 import { messagePage } from "./layout";
 import { parseEmail } from "./orcid";
@@ -38,6 +38,13 @@ interface Bot {
   connected_at: string | null; // its connected server (bot_grants), if any
   connected_used: string | null;
 }
+/** One of a bot's own API keys (api_tokens with a name). */
+interface BotKey {
+  id: string;
+  name: string;
+  created_at: string;
+}
+const KEY_NAME_MAX = 60;
 const REPO = /^[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/;
 const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9._-]{1,100}\.ya?ml$/;
 const REF = /^refs\/(heads|tags)\/[^\s@]{1,200}$/;
@@ -96,7 +103,7 @@ async function sentPicture(form: FormData): Promise<Uint8Array | null | string> 
 const DRAFT = html`<span class="cm-flair">Draft</span>`;
 
 const NOTICES: Record<string, string> = {
-  created: "Draft created.", saved: "Saved.", visible: "The bot is visible.", deleted: "Bot deleted.", revoked: "Bot key revoked.",
+  created: "Draft created.", saved: "Saved.", visible: "The bot is visible.", deleted: "Bot deleted.", revoked: "Key revoked.",
   approved: "Bot approved.", unapproved: "Approval removed.", bound: "Workflow bound.", unbound: "Workflow unbound.",
   disconnected: "Server disconnected.", joined: "You’re in.", removed: "Removed.", invited: "Invite sent.", cancelled: "Invite cancelled.",
 };
@@ -126,7 +133,8 @@ const handleField = (v: string) =>
 async function botRows(env: Env, ids: string[] | null): Promise<{ owner: string | null; row: Html }[]> {
   const { results } = await env.DB.prepare(
     `SELECT u.id, u.custom_name, u.bot_owner, u.bot_draft, u.bot_avatar IS NOT NULL AS pic, u.photo_at,
-            EXISTS (SELECT 1 FROM bot_grants g WHERE g.bot_id = u.id AND g.revoked_at IS NULL) OR EXISTS (SELECT 1 FROM bot_workflows w WHERE w.bot_id = u.id) AS connected
+            EXISTS (SELECT 1 FROM bot_grants g WHERE g.bot_id = u.id AND g.revoked_at IS NULL) OR EXISTS (SELECT 1 FROM bot_workflows w WHERE w.bot_id = u.id)
+              OR EXISTS (SELECT 1 FROM api_tokens t WHERE t.user_id = u.id AND t.name IS NOT NULL AND t.revoked_at IS NULL) AS connected
        FROM users u WHERE u.bot_bio IS NOT NULL AND u.deleted_at IS NULL AND (?1 IS NULL OR u.bot_owner IN (SELECT value FROM json_each(?1))) ORDER BY u.custom_name, u.id`,
   ).bind(ids && JSON.stringify(ids)).all<{ id: string; custom_name: string; bot_owner: string | null; bot_draft: number | null; pic: number; photo_at: string | null; connected: number }>();
   return results.map((b) => ({
@@ -238,10 +246,11 @@ async function newPage(env: Env, who: Actor, org: Owner, typed?: Typed, err?: st
   });
 }
 
-/** /account/bots/<handle>: everything about one bot. */
-async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Typed, err?: string, status = 200): Promise<Response> {
-  const [user, bot] = await Promise.all([
+/** /account/bots/<handle>: everything about one bot. `key`: one just created, shown this once. */
+async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Typed, err?: string, status = 200, key?: { name: string; token: string }): Promise<Response> {
+  const [user, keys, bot] = await Promise.all([
     loadUser(env, id),
+    env.DB.prepare("SELECT id, name, created_at FROM api_tokens WHERE user_id = ?1 AND name IS NOT NULL AND revoked_at IS NULL ORDER BY created_at DESC").bind(id).all<BotKey>(),
     env.DB.prepare(
       `SELECT u.id, u.custom_name, u.bot_owner, u.bot_draft, u.bot_approved_at, w.repository, w.workflow, w.ref, g.created_at AS connected_at, g.last_used_at AS connected_used
          FROM users u LEFT JOIN bot_workflows w ON w.bot_id = u.id LEFT JOIN bot_grants g ON g.bot_id = u.id AND g.revoked_at IS NULL
@@ -258,7 +267,9 @@ async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Type
     aside: html`<a href="${org ? orgPath(org.id, "bots") : PATH}">All bots</a>`,
     notice: { ...noticeOf(url), err },
     status,
-    body: html`${bot.bot_draft
+    body: html`${key && html`<div class="settings-notice bot-key" role="status"><p>The new key, <strong>${key.name}</strong>. Copy it now: it isn’t shown again.</p>
+      <p><code id="bot-key">${key.token}</code></p><button class="btn btn-sm btn-outline-dark" type="button" data-copy="bot-key">Copy key</button></div>`}
+    ${bot.bot_draft
       ? html`<div class="settings-notice draft-bar"><span>${DRAFT} Not public.</span><a href="${pageOf(id)}/preview">Preview</a>
     <form action="${PATH}" method="post">${hidden}<button class="btn btn-sm hm-primary" name="action" value="visible">Make visible</button></form></div>`
       : html`<p><a href="/u/${id}">View profile</a></p>`}
@@ -277,16 +288,29 @@ ${bot.bot_draft
     <form action="${PATH}" method="post" class="danger-form">${hidden}
       <label class="set-check"><input type="checkbox" name="confirm" value="yes" required> Yes, delete this bot</label>
       <button class="btn btn-sm btn-danger-outline" name="action" value="delete">Delete forever</button></form></details></section>`
-  : who.user.role === "maintainer" && access(bot, hidden)}`,
+  : html`${keySection(bot, keys.results, hidden, who.user.role === "maintainer")}${who.user.role === "maintainer" && access(bot, hidden)}`}`,
   });
 }
 
-/** A visible bot's keys, server and workflow. */
-const access = (bot: Bot, hidden: Html): Html => html`<section class="set-group bot-more"><h3 class="acct-h">API access</h3>
-    <p class="settings-hint">A key lets this bot post and edit its own comments for ${TOKEN_TTL_HOURS} hours. Issuing a new key replaces this bot’s previous key.</p>
+/** A visible bot's API keys. */
+const keySection = (bot: Bot, keys: BotKey[], hidden: Html, maintainer: boolean): Html => {
+  const row = (k: BotKey) => html`<div class="acct-row"><span class="acct-main"><span class="acct-label">${k.name}</span><span class="acct-sub">Created ${k.created_at.slice(0, 10)}</span></span>
+      <details class="danger-confirm"><summary class="btn btn-sm btn-link">Revoke</summary>
+        <form action="${PATH}" method="post">${hidden}<input type="hidden" name="key" value="${k.id}"><button class="btn btn-sm btn-danger-outline" name="action" value="revoke">Revoke now</button></form></details></div>`;
+  return html`<section class="set-group bot-more bot-keys"><h3 class="acct-h">API keys</h3>
+  <p class="settings-hint">The bot posts with one. Each works until you revoke it. <a href="/llms.txt">How to post</a></p>
+  ${keys.length > 0 && html`<div class="acct-card">${keys.map(row)}</div>`}
+  ${!(bot.bot_approved_at || maintainer)
+    ? html`<p class="settings-hint">A maintainer turned off this bot’s access. <a href="/contact?topic=bot">Contact us</a></p>`
+    : keys.length < BOT_KEYS_MAX && html`<form class="org-invite" action="${PATH}" method="post">${hidden}
+      <input class="form-control" name="name" maxlength="${KEY_NAME_MAX}" placeholder="Name of the new key" aria-label="Name of the new key" autocomplete="off" required>
+      <button class="btn btn-outline-dark" name="action" value="issue">Create key</button></form>`}
+  </section>`;
+};
+
+/** For maintainers: a visible bot's approval, server and workflow. */
+const access = (bot: Bot, hidden: Html): Html => html`<section class="set-group bot-more"><h3 class="acct-h">For maintainers</h3>
     <form action="${PATH}" method="post">${hidden}
-      <button class="btn btn-sm btn-outline-dark" name="action" value="issue">Issue key</button>
-      <button class="btn btn-sm btn-outline-dark" name="action" value="revoke">Revoke key</button>
       ${bot.bot_approved_at
         ? html`<button class="btn btn-sm btn-outline-dark" name="action" value="unapprove">Remove approval</button>`
         : html`<button class="btn btn-sm btn-outline-dark" name="action" value="approve">Approve</button>`}
@@ -511,11 +535,11 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
     return gone ? redirect303(`${bot.bot_owner ? orgPath(bot.bot_owner, "bots") : PATH}?saved=deleted`) : err(409, "not_a_draft", "Only a draft can be deleted.");
   }
   if (!["issue", "revoke", "approve", "unapprove", "bind", "unbind", "disconnect"].includes(action)) return err(400, "bad_action", "Unknown bot action.");
-  if (!maintainer) return refused();
+  if (!maintainer && action !== "issue" && action !== "revoke") return refused();
   if (bot.bot_draft) return err(409, "draft", "Make the bot visible first.");
   const unbind = env.DB.prepare("DELETE FROM bot_workflows WHERE bot_id = ?1").bind(bot.id);
   if (action === "revoke") {
-    await env.DB.batch([revokeBotKeys(env, bot.id), ...revokeBotGrants(env, bot.id)]);
+    await revokeOwnKeys(env, bot.id, field("key") || null);
     return saved("revoked");
   }
   if (action === "disconnect") {
@@ -527,13 +551,13 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
     return saved("approved");
   }
   // Removing approval ends every key and the connected server; removing the workflow ends the keys
-  // the workflow got (and any issued by hand), not the server's.
+  // the workflow got, not the bot's own or the server's.
   if (action === "unapprove") {
     await env.DB.batch([env.DB.prepare("UPDATE users SET bot_approved_at = NULL WHERE id = ?1").bind(bot.id), unbind, revokeBotKeys(env, bot.id), ...revokeBotGrants(env, bot.id)]);
     return saved("unapproved");
   }
   if (action === "unbind") {
-    await env.DB.batch([unbind, revokeBotKeys(env, bot.id, { grants: false })]);
+    await env.DB.batch([unbind, revokeBotKeys(env, bot.id, { only: "workflow" })]);
     return saved("unbound");
   }
   if (action === "bind") {
@@ -551,10 +575,17 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
     if (!row) return err(409, "workflow_taken", "This bot already has a workflow, or that workflow is bound to another bot.");
     return saved("bound");
   }
-  const key = await replaceBotKey(env, bot.id);
+  if (!maintainer && !bot.bot_approved_at) return err(403, "not_approved", "A maintainer turned off this bot's access.");
+  const page = req.headers.get("accept")?.includes("text/html");
+  const fail = (status: number, message: string) => (page ? editPage(env, who, bot.id, url, undefined, message, status) : err(status, "bad_key", message));
+  const name = field("name").replace(/\s+/g, " ");
+  if (!name || [...name].length > KEY_NAME_MAX) return fail(400, `Name the key, in up to ${KEY_NAME_MAX} characters.`);
+  const token = await createBotKey(env, bot.id, name);
+  if (!token) return fail(409, `A bot can have ${BOT_KEYS_MAX} keys. Revoke one first.`);
+  if (page) return editPage(env, who, bot.id, url, undefined, undefined, 200, { name, token });
   return json({
-    user: bot.custom_name, access_token: key.token, token_type: "Bearer", scope: "comments", expires_at: key.expires,
-    note: "Save this key on the machine running the publisher. It is shown once.",
+    user: bot.custom_name, name, access_token: token, token_type: "Bearer", scope: "comments", expires_at: null,
+    note: "Save this key on the machine running the publisher. It is shown once, and works until it is revoked.",
   });
 }
 

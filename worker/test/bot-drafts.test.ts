@@ -107,7 +107,7 @@ test("making it visible opens its page, approves it, and fixes the handle", asyn
   for (const action of ["issue", "approve", "bind"]) assert.equal((await post({ action, id: "bot-reader" })).status, 409, `${action}: not for a draft`);
   assert.equal((await post({ action: "visible", id: "bot-reader" })).status, 303);
   assert.equal((await t.get("/u/bot-reader")).status, 200);
-  assert.equal((await post({ action: "issue", id: "bot-reader" })).status, 200);
+  assert.equal((await post({ action: "issue", id: "bot-reader", name: "Server" })).status, 200);
   assert.ok(t.d1.rows<{ a: string }>("SELECT bot_approved_at AS a FROM users WHERE id = 'bot-reader'")[0].a);
   await post({ action: "edit", id: "bot-reader", handle: "renamed", name: "Reader", bio: "", website: "" });
   assert.equal((await t.get("/u/bot-renamed")).status, 404);

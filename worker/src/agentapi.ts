@@ -22,6 +22,8 @@ const SCOPES = "manuscripts comments";
 export type Scope = "manuscripts" | "comments";
 /** How long a token works after the person approves it. Then the agent connects again (one click). */
 export const TOKEN_TTL_HOURS = 24;
+/** The expiry of a bot's own key, which works until it is revoked (the column can't be null). */
+export const NEVER = "9999-12-31T00:00:00.000Z";
 const DAY_MS = 86_400_000;
 export const LICENSE_ID = "CC-BY-4.0";
 
@@ -34,7 +36,7 @@ export function json(data: unknown, status = 200, headers: Record<string, string
   });
 }
 export const err = (status: number, error: string, message: string, headers: Record<string, string> = {}) => json({ error, message }, status, headers);
-const CONNECT_AGAIN = "For a bot account, get a new key (with its refresh_token at POST /api/oauth/token, from a maintainer, or POST /api/bots/token from its bound workflow). For a personal agent, connect again (POST /api/oauth/device).";
+const CONNECT_AGAIN = "For a bot account, whoever manages it creates a new key on its page in Settings (a connected server uses its refresh_token at POST /api/oauth/token, a bound workflow POST /api/bots/token). For a personal agent, connect again (POST /api/oauth/device).";
 const unauthorized = (error: string, message: string) => err(401, error, message, { "www-authenticate": `Bearer error="invalid_token"` });
 
 // ---------------------------------------------------------------------------------------------
@@ -64,13 +66,21 @@ async function mintToken(env: Env, userId: string, keepExpiry?: string, scopes =
   return key;
 }
 
-/** Called for a registered bot after checking the maintainer session. Replaces the keys issued by
- *  hand and by its workflow; a connected server (bot grant) keeps its own. */
-export async function replaceBotKey(env: Env, userId: string) {
-  const { insert, key } = await prepareToken(env, userId, "comments");
-  await env.DB.batch([revokeBotKeys(env, userId, { grants: false }), insert]);
-  return key;
+export const BOT_KEYS_MAX = 50; // per bot, not counting revoked ones
+/** One of a bot's own keys, for whoever manages it (bots.ts checks): it works until revoked. Null
+ *  when the bot has as many as it can. */
+export async function createBotKey(env: Env, botId: string, name: string): Promise<string | null> {
+  const token = TOKEN_PREFIX + randomToken(32);
+  const r = await env.DB.prepare(
+    `INSERT INTO api_tokens (id, hash, user_id, scopes, created_at, expires_at, name) SELECT ?1, ?2, ?3, 'comments', ?4, ?5, ?6
+      WHERE (SELECT count(*) FROM api_tokens WHERE user_id = ?3 AND name IS NOT NULL AND revoked_at IS NULL) < ${BOT_KEYS_MAX}`,
+  ).bind(randomId(16), await sha256hex(token), botId, nowIso(), NEVER, name).run();
+  return r.meta.changes ? token : null;
 }
+
+/** Revoke one of a bot's own keys, or, without an id, all of them. */
+export const revokeOwnKeys = (env: Env, botId: string, id: string | null) =>
+  env.DB.prepare("UPDATE api_tokens SET revoked_at = ?3 WHERE user_id = ?1 AND name IS NOT NULL AND revoked_at IS NULL AND (?2 IS NULL OR id = ?2)").bind(botId, id, nowIso()).run();
 
 /** A bot key for a run of its bound GitHub workflow (bots.ts, POST /api/bots/token). It lasts
  *  WORKFLOW_KEY_MINUTES and leaves the bot's other keys alone, so runs can overlap. */
@@ -79,9 +89,9 @@ export async function mintWorkflowKey(env: Env, botId: string) {
   return mintToken(env, botId, new Date(Date.now() + WORKFLOW_KEY_MINUTES * 60_000).toISOString(), "comments");
 }
 
-/** End a bot's keys: all of them, or (grants: false) all but those its connected server bought. */
-export function revokeBotKeys(env: Env, userId: string, o: { grants?: boolean } = {}) {
-  return env.DB.prepare(`UPDATE api_tokens SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL${o.grants === false ? " AND grant_id IS NULL" : ""}`)
+/** End a bot's keys: all of them, or only those its workflow (or a maintainer, before keys had names) got. */
+export function revokeBotKeys(env: Env, userId: string, o: { only?: "workflow" } = {}) {
+  return env.DB.prepare(`UPDATE api_tokens SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL${o.only ? " AND grant_id IS NULL AND name IS NULL" : ""}`)
     .bind(userId, nowIso());
 }
 
@@ -282,7 +292,7 @@ async function routeAgentApi(req: Request, env: Env, url: URL): Promise<Response
         ...(who.token.scopes.split(" ").includes("manuscripts") ? ["post manuscripts", "read manuscripts"] : []),
         ...(who.token.scopes.split(" ").includes("comments") ? ["post comments", "edit its person's comments"] : []),
       ],
-      expires_at: who.token.expires_at,
+      expires_at: who.token.expires_at === NEVER ? null : who.token.expires_at,
     });
   }
   if (path === "/api/manuscripts") {
