@@ -922,13 +922,11 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .scan[data-state="running"] .scan-pic::before { inset: -3px; border-width: 3px; border-color: var(--mark) var(--mark) var(--sand-3) var(--sand-3); animation: scan-turn .9s linear infinite; }
 .scan-badge { position: absolute; right: -.3rem; bottom: -.3rem; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #fff; color: var(--mark); }
 @keyframes scan-turn { to { transform: rotate(360deg); } }
-.scan-who { grid-column: 1; grid-row: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 .6rem; }
+.scan-who { grid-column: 1; grid-row: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; }
 .scan-bot { font-weight: 600; }
-/* who runs it: small and grey, so the bot's name leads */
-.scan-org, a.scan-org:visited { display: inline-flex; align-items: center; gap: .3rem; min-width: 0; color: var(--muted); font-size: .85rem; text-decoration: none; }
-.scan-org:hover { color: var(--text); }
-.scan-org:hover span { text-decoration: underline; }
-.scan-org .avatar { width: 1.15rem; height: 1.15rem; border: 0; box-shadow: none; background: #fff; }
+/* who runs it: only the logo, named on hover */
+.scan-org { line-height: 0; }
+.scan-org .avatar { width: 1.25rem; height: 1.25rem; font-size: .5rem; border: 0; box-shadow: none; background: #fff; }
 .scan-bot, a.scan-bot:visited { color: var(--text); }
 .scan-line { grid-column: 1 / -1; grid-row: 2; }
 .scan-line .cm-flair { margin-left: .25rem; vertical-align: .08em; }

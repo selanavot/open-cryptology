@@ -393,7 +393,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     const summary = !review && c.summary && html`<span class="scan-summary">${severityLinks(c.summary)}</span>`;
     return html`<li class="scan${review ? " scan-review" : ""}" data-state="${mark}">
         <span class="scan-pic"><a href="/u/${c.bot.id}" tabindex="-1" aria-hidden="true">${avatar(c.bot)}</a>${(mark !== "none" || c.canRun) && BADGE[c.run ?? c.read]}</span>
-        <span class="scan-who"><a class="scan-bot" href="/u/${c.bot.id}">${c.bot.displayName}</a>${c.bot.owner && html`<a class="scan-org" href="/u/${c.bot.owner.id}" title="Run by ${c.bot.owner.displayName}">${c.bot.owner.avatar && avatar(c.bot.owner)}<span>${c.bot.owner.displayName}</span></a>`}</span>
+        <span class="scan-who"><a class="scan-bot" href="/u/${c.bot.id}">${c.bot.displayName}</a>${c.bot.owner && html`<a class="scan-org" href="/u/${c.bot.owner.id}" title="Run by ${c.bot.owner.displayName}" aria-label="Run by ${c.bot.owner.displayName}">${avatar(c.bot.owner)}</a>`}</span>
         <span class="scan-line">${c.read === "none"
           ? step || "Not scanned yet"
           : c.read === "current"
