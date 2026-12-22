@@ -1,0 +1,61 @@
+# Uses the live site in real browsers (sitecheck/check.mjs): every hour, after every deploy, and on
+# pull requests that change the check. When something fails twice, sitecheck/report.mjs opens an
+# issue assigned to the maintainer, which GitHub emails; it closes when all works again.
+# A scheduled run never fails (GitHub would email every hour): if the check itself stops working,
+# the site notices that it hasn't been seen and emails (worker/src/staleness.ts).
+name: Site check
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_run:
+    workflows: [Deploy]
+    types: [completed]
+  pull_request:
+    paths: ["sitecheck/**", ".github/workflows/site-check.yml"]
+  workflow_dispatch:
+    inputs:
+      pretend:
+        description: "Try the alert: pretend the log-in buttons are broken"
+        type: boolean
+        default: false
+
+concurrency:
+  group: site-check-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    if: >-
+      github.repository == 'selanavot/open-cryptology' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    # The browsers, installed. Same version as "playwright" in sitecheck/package.json.
+    container: mcr.microsoft.com/playwright:v1.65.2-noble
+    defaults:
+      run:
+        working-directory: sitecheck
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci
+      - name: Use the site
+        continue-on-error: ${{ github.event_name != 'pull_request' }}
+        run: node check.mjs --out found.json ${{ inputs.pretend && '--pretend-login-broken --retry-after 5' || '' }}
+      - name: Tell the maintainer
+        id: tell
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PRETEND: ${{ inputs.pretend }}
+        run: node report.mjs found.json
+      # Only when both steps did their job, so the site knows this check is alive (staleness.ts).
+      - name: Say that the check ran
+        if: steps.tell.outcome == 'success'
+        continue-on-error: true
+        run: curl -sS -o /dev/null -A "open-cryptology-site-check/1.0" https://opencryptology.org/
