@@ -112,7 +112,7 @@ export const websiteChip = (url: string): Html =>
 
 /** A bot's website, as a link under its name. */
 export const botSiteLink = (url: string): Html =>
-  html`<a class="bot-site" href="${url}" rel="nofollow ugc noopener">${linkIcon}<span class="visually-hidden">Website: </span><span>${websiteLabel(url)}</span></a>`;
+  html`<a class="bot-site" href="${url}" rel="nofollow ugc noopener"><span class="visually-hidden">Website: </span>${websiteLabel(url)}</a>`;
 
 /** Icon + name, e.g. for a row label. */
 export const providerTag = (p: Provider): Html => html`<span class="provider-tag">${PROVIDER_ICON[p]}${PROVIDER_LABEL[p]}</span>`;
