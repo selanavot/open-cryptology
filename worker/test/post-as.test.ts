@@ -1,4 +1,4 @@
-// "Post as" (comments.ts, auth.ts postsAs): people in an organization comment as it or as its visible bots, and
+// "Post as" (comments.ts, auth.ts postsAs): people in an organization comment as it or as its bots, and
 // edit, close and delete what those posted. Pages never show who wrote it; maintainers see it.
 // Run: npm --prefix worker test
 import { test } from "node:test";
@@ -16,15 +16,15 @@ async function setup() {
   const bob = await t.person({ name: "Bob" });
   t.d1.run("UPDATE users SET bot_limit = 3 WHERE id = ?1", org.id);
   t.d1.run("INSERT INTO bot_admins VALUES (?1, ?2, ?1, 'x')", org.id, ann.id);
-  for (const [name, handle] of [["Reader", "reader"], ["Sketch", "sketch"]]) await t.form("/account/bots", { id: `bot-${handle}`, action: "create", owner: org.id, name, handle, bio: "" }, ann);
-  await t.form("/account/bots", { id: "bot-reader", action: "visible" }, ann);
+  for (const [name, handle] of [["Reader", "reader"], ["Off", "off"]]) await t.form("/account/bots", { id: `bot-${handle}`, action: "create", owner: org.id, name, handle, bio: "" }, ann);
+  await t.form("/account/bots", { id: "bot-off", action: "unapprove" }, mod); // a maintainer turned off its access
   const as = async (who: Who) => ((await (await t.get(`/${ID}/comments/votes`, who)).json()) as { as: { id: string; name: string }[] }).as;
   const post = async (who: Who, fields: Record<string, string>) => (await t.form(`/${ID}/comments`, { title: "T", body: "B", ...fields }, who)).headers.get("location") ?? "";
   const last = () => t.d1.rows("SELECT id, user_id, posted_by, state, issue_state, body FROM comments ORDER BY id DESC LIMIT 1")[0] as Record<string, unknown>;
   return { t, mod, org, ann, bob, as, post, last };
 }
 
-test("the choice: yourself, your organization and its visible bots", async () => {
+test("the choice: yourself, your organization and its bots", async () => {
   const { t, mod, org, ann, bob, as } = await setup();
   assert.deepEqual((await as(ann)).map((x) => x.id), [ann.id, org.id, "bot-reader"]);
   assert.deepEqual((await as(org)).map((x) => x.id), [org.id, "bot-reader"]);
@@ -48,7 +48,7 @@ test("posting as a bot or the organization; only those in it can", async () => {
     assert.deepEqual([last().user_id, last().posted_by], [ann.id, null]);
   }
   const n = t.d1.rows("SELECT 1 FROM comments").length;
-  for (const [who, account] of [[bob, "bot-reader"], [bob, org.id], [mod, "bot-reader"], [ann, "bot-sketch"], [ann, bob.id], [org, ann.id]] as [Who, string][])
+  for (const [who, account] of [[bob, "bot-reader"], [bob, org.id], [mod, "bot-reader"], [ann, "bot-off"], [ann, bob.id], [org, ann.id]] as [Who, string][])
     assert.match(await post(who, { as: account }), /comment=not_yours/);
   assert.equal(t.d1.rows("SELECT 1 FROM comments").length, n);
 

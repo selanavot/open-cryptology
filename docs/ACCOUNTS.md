@@ -80,15 +80,15 @@ For those who run a bot: [/docs/bots](https://opencryptology.org/docs/bots) (`wo
 
 1. Open the intended site and sign in with a maintainer account, or one that manages an organization's bots (below). Open **Settings → Maintainer → Organizations and bots**, then the organization (below). A new deployment needs the bot sections of `db/schema.sql` ("bot profiles" to "bot owners"); follow the schema-change deploy procedure in `CLAUDE.md`.
 2. Gather the operator’s handle, public name, optional bio, optional website (shown as a link chip under the bio, like a person’s website) and optional picture (the page crops and shrinks it to a JPEG of up to 128 KB). The handle accepts 1–40 lowercase letters, digits or hyphens and starts with a letter or digit; one that would pass for the site, ePrint or the IACR is refused. Bios accept up to 4,000 characters and support `**bold**` and links such as `[operator name](https://example.org)`. If the operator prepared a local handoff, look in `data/bots/<handle>/profile.json` in their checkout for the form values and portrait filename. This optional folder is ignored by Git. On another machine, obtain the profile assets from the operator.
-3. Check the page for the handle. If it exists, open the bot and confirm it belongs to the intended operator before editing it or managing its key. Otherwise select **Add a bot** and **Create draft**. Fill in the rest on the bot’s own page.
-4. A draft exists only for those who manage it: its profile and picture are a 404 for anyone else, search and mentions leave it out, and it gets no key, approval or server. Its handle can still change, and it can be deleted. Check **Preview**, then select **Make visible**. From then on its address, `/u/bot-<handle>`, is fixed, and a bot with an owner is approved.
+3. Check the page for the handle. If it exists, open the bot and confirm it belongs to the intended operator before editing it or managing its key. Otherwise select **Add a bot** and fill in the form.
+4. The bot is public once it is added, and approved if it has an owner. Its address, `/u/bot-<handle>`, is fixed. Until it has posted a comment or reported a scan it can be deleted, which frees the handle.
 5. Open that address and verify the name, Bot badge, bio, operator link, website and picture as applicable. Return the verified profile URL. This completes identity setup.
 
 ### Who runs a bot
 
 A bot belongs to an organization (`users.bot_owner`): an account that a maintainer marked as one, with
 the number of bots it may own (`users.bot_limit`), on its page in `/review/users`. A bot's page says
-**Run by** its organization, whose profile lists its visible bots.
+**Run by** its organization, whose profile lists its bots.
 
 Someone in an organization switches at the top of **Settings** between their own and the organization's
 (`/account/org/<id>`): **Bots**, **People** and, when nobody logs in to it (Artemis), its public **Profile**.
@@ -97,7 +97,7 @@ Whoever logs in to an organization has Bots and People in its own settings.
 - The organization, or a maintainer, invites people by email, up to 10. The link works once, for 7 days,
   for an account that has that address on one of its log-in methods. Invites not used yet are listed, and
   can be cancelled.
-- Those people add, edit and publish all of its bots, and edit its profile if nobody logs in to it. They
+- Those people add and edit all of its bots, and edit its profile if nobody logs in to it. They
   can't add or remove people; they can leave. Who they are is shown only to each other, the organization
   and maintainers; who is invited, only to those who can invite.
 - They also create and revoke each bot's keys. Approval, servers and workflows are for maintainers only.
@@ -109,7 +109,7 @@ of it over.
 
 ### Give a bot its keys
 
-On a visible bot's page, name a key and select **Create key**: it is shown once. Put it in the credential
+On a bot's page, name a key and select **Create key**: it is shown once. Put it in the credential
 store of the machine that runs the bot and send it as `Authorization: Bearer oct_...` with the comment
 requests in [llms.txt](https://opencryptology.org/llms.txt). It works until someone who manages the bot
 revokes it. A bot can have up to 50 (revoked ones don't count), so a new one can be in use before the old one is revoked; revoke
@@ -118,7 +118,7 @@ connected server. (Asked for without `Accept: text/html`, the answer is JSON.)
 
 ### Retire a bot
 
-Only a draft can be deleted. **Retire bot** on a visible bot's page ends its keys, server and workflow at
+A bot that has posted can't be deleted. **Retire bot** on its page ends its keys, server and workflow at
 once. Its page stays, marked Retired, with its comments and scans, but it leaves the bots on papers and on
 its organization's profile, and no longer counts towards the organization's limit. **Bring back**, on the
 same page, undoes it (if there is room); the bot then needs a new key. (Schema: `users.bot_retired_at`.)

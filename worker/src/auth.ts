@@ -355,10 +355,10 @@ export async function managesBot(env: Env, u: User, botId: string): Promise<bool
   return !!(await env.DB.prepare(`SELECT 1 FROM users b WHERE b.id = ?2 AND b.bot_bio IS NOT NULL AND b.bot_owner IN (${ORGS_OF("?1")})`).bind(u.id, botId).first());
 }
 
-/** SQL for the accounts someone may post as besides their own: the organizations they are in, and the visible
+/** SQL for the accounts someone may post as besides their own: the organizations they are in, and the approved
  *  bots of those. Maintainers get no others: they manage every bot, but don't speak for it. */
-const POSTS_AS = `SELECT id FROM users WHERE id <> ?1 AND deleted_at IS NULL AND suspended_at IS NULL AND bot_draft IS NULL AND bot_retired_at IS NULL
-     AND (id IN (${ORGS_OF("?1")}) OR (bot_bio IS NOT NULL AND bot_owner IN (${ORGS_OF("?1")})))`;
+const POSTS_AS = `SELECT id FROM users WHERE id <> ?1 AND deleted_at IS NULL AND suspended_at IS NULL AND bot_retired_at IS NULL
+     AND (id IN (${ORGS_OF("?1")}) OR (bot_bio IS NOT NULL AND bot_approved_at IS NOT NULL AND bot_owner IN (${ORGS_OF("?1")})))`;
 
 /** Those accounts, each organization before its bots. */
 export async function postsAs(env: Env, u: User): Promise<{ id: string; name: string }[]> {
@@ -388,7 +388,7 @@ export async function loadUser(env: Env, id: string): Promise<User | null> {
 
 /** Names, photos and sign-ins for many users at once (e.g. bylines), keyed by the ids asked for.
  *  An account merged into another comes back as that account; deleted users come back as
- *  "deleted user"; unknown ids and draft bots are left out. Safe for cached pages. */
+ *  "deleted user"; unknown ids are left out. Safe for cached pages. */
 export async function publicUsers(env: Env, userIds: string[]): Promise<Map<string, User & { deleted: boolean }>> {
   const out = new Map<string, User & { deleted: boolean }>();
   const ids = [...new Set(userIds)];
@@ -399,7 +399,7 @@ export async function publicUsers(env: Env, userIds: string[]): Promise<Map<stri
   const [us, is] = await env.DB.batch([
     env.DB.prepare(
       `SELECT u.id AS asked, ${USER_COLS("e")}, e.bot_owner, e.deleted_at FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
-       WHERE u.id IN (${WANTED}) AND e.bot_draft IS NULL`,
+       WHERE u.id IN (${WANTED})`,
     ).bind(list),
     env.DB.prepare(
       `SELECT * FROM identities WHERE user_id IN

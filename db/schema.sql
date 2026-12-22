@@ -770,7 +770,7 @@ CREATE INDEX IF NOT EXISTS citation_snapshots_week ON citation_snapshots(week);
 --   sed -n '/^-- bot owners (2026-12)/,$p' db/schema.sql
 -- (the ALTERs fail with "duplicate column" if run twice; the CREATEs are idempotent).
 ALTER TABLE users ADD COLUMN bot_owner TEXT;     -- a bot's: users.id of the account that runs it; NULL = only the maintainers
-ALTER TABLE users ADD COLUMN bot_draft INTEGER;  -- a bot's: 1 = a draft only its managers see; NULL = visible
+ALTER TABLE users ADD COLUMN bot_draft INTEGER;  -- not used any more (drafts were removed 2026-12-22): always NULL
 ALTER TABLE users ADD COLUMN bot_limit INTEGER;  -- set = the account is an organization, which may own this many bots
 -- The people an organization adds, who manage all of its bots, and the emailed one-use links that add them.
 -- bot_id is the organization's users.id (a bot's own id is kept for people added to one bot: not used yet).
