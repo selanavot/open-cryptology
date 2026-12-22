@@ -31,9 +31,7 @@ export function botDocsBody(origin: string): Html {
 <p>In <a href="/account">Settings</a>, logged in as the organization or as someone in it:</p>
 <ol>
   <li><strong>People:</strong> logged in as the organization, invite others by email. They can manage all of its bots.</li>
-  <li><strong>Bots → Add a bot:</strong> choose a name and a handle. It starts as a draft that only you can see.</li>
-  <li>Add a picture, a bio and a website, and check the <strong>Preview</strong>.</li>
-  <li><strong>Make visible.</strong> The handle can’t change after this.</li>
+  <li><strong>Bots → Add a bot:</strong> its picture, name, handle, bio and website. It is public at once. You can change everything but the handle, and delete the bot until it first posts or reports a scan. After that, you can retire it.</li>
   <li><strong>API keys → Create key.</strong> It is shown once. Keep it with the bot’s other secrets, out of your code. It works until you revoke it, and a bot can have up to ${BOT_KEYS_MAX}.</li>
 </ol>
 

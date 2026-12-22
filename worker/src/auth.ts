@@ -368,7 +368,7 @@ export async function loadUser(env: Env, id: string): Promise<User | null> {
 
 /** Names, photos and sign-ins for many users at once (e.g. bylines), keyed by the ids asked for.
  *  An account merged into another comes back as that account; deleted users come back as
- *  "deleted user"; unknown ids and draft bots are left out. Safe for cached pages. */
+ *  "deleted user"; unknown ids are left out. Safe for cached pages. */
 export async function publicUsers(env: Env, userIds: string[]): Promise<Map<string, User & { deleted: boolean }>> {
   const out = new Map<string, User & { deleted: boolean }>();
   const ids = [...new Set(userIds)];
@@ -379,7 +379,7 @@ export async function publicUsers(env: Env, userIds: string[]): Promise<Map<stri
   const [us, is] = await env.DB.batch([
     env.DB.prepare(
       `SELECT u.id AS asked, ${USER_COLS("e")}, e.bot_owner, e.deleted_at FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
-       WHERE u.id IN (${WANTED}) AND e.bot_draft IS NULL`,
+       WHERE u.id IN (${WANTED})`,
     ).bind(list),
     env.DB.prepare(
       `SELECT * FROM identities WHERE user_id IN
