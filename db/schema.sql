@@ -745,7 +745,7 @@ CREATE TABLE IF NOT EXISTS browser_reports (
   page       TEXT NOT NULL,                  -- path only
   browser    TEXT NOT NULL,                  -- user-agent
   detail     TEXT NOT NULL,                  -- a script error's message, in this browser's words; else ''
-  emailed_at TEXT,                           -- when the maintainer was told about the problem
+  emailed_at TEXT,                           -- when the problem was logged as an error (until 2026-12-22: emailed)
   PRIMARY KEY (problem, visitor)
 );
 CREATE INDEX IF NOT EXISTS browser_reports_at ON browser_reports(at);
