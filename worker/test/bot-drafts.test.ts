@@ -126,3 +126,20 @@ test("bots follow their owner's account when it is merged, and go to the maintai
   await deleteAccount(t.env, kept.id);
   assert.equal(owner(), null);
 });
+
+test("a bot's page says who runs it, and the owner's page lists its visible bots", async () => {
+  const { t, post, add } = await setup(3);
+  await add("reader", "Quiet Reader");
+  await add("hidden", "Hidden Bot");
+  assert.doesNotMatch(await t.text(`/u/${ORG}`), /id="bots"/, "drafts only: no list");
+  assert.doesNotMatch(await t.text("/api/people?q=artemis"), new RegExp(ORG));
+  await post({ action: "edit", id: "bot-reader", name: "Quiet Reader", bio: "Reads **proofs**.", website: "" });
+  await post({ action: "visible", id: "bot-reader" });
+  assert.match(await t.text("/u/bot-reader"), new RegExp(`Run by <a href="/u/${ORG}">.*?Artemis</a>`, "s"));
+  const page = await t.text(`/u/${ORG}`);
+  assert.match(page, /id="bots"[^]*href="\/u\/bot-reader"[^]*Quiet Reader[^]*Reads proofs\./);
+  assert.doesNotMatch(page, /Hidden Bot/);
+  assert.match(await t.text("/api/people?q=artemis"), new RegExp(ORG));
+  t.d1.run("UPDATE users SET suspended_at = ?1 WHERE id = ?2", new Date().toISOString(), ORG);
+  assert.doesNotMatch(await t.text("/u/bot-reader"), /Run by/);
+});
