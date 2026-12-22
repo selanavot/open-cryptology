@@ -35,7 +35,7 @@ import { avatar } from "./account";
 import { err, json, tokenActor } from "./agentapi";
 import { currentUser, isAuthFailure, publicUsers, requireUser, type User } from "./auth";
 import { commentCard, commentsByIdQuery, findVersion, loadThread, readFields, targetVersions, type CommentRow, type PaperVersion, type Thread } from "./comments";
-import { APPROVED, AWAY_MS, live, QUIET_MS, type State } from "./counts";
+import { ACTIVE, APPROVED, AWAY_MS, live, QUIET_MS, type State } from "./counts";
 import { canonicalId, type Env } from "./db";
 import { isManuscriptId } from "./follows";
 import { html, raw, safeUrl, type Html } from "./html";
@@ -160,7 +160,7 @@ const rank = (sev: string | null): number => {
   return i < 0 ? SEVERITY.length : i;
 };
 
-/** The box for a paper: every approved bot that scanned it, posted on it, or takes requests.
+/** The box for a paper: every approved bot, not retired, that scanned it, posted on it, or takes requests.
  *  `runnable` is false where a run makes no sense (a withdrawn paper). */
 export async function loadScans(env: Env, t: Thread, runnable = true): Promise<Scans> {
   const now = Date.now();
@@ -180,7 +180,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
     env.DB.prepare(
       `SELECT u.id, (SELECT listening_at FROM scan_bots b WHERE b.bot_id = u.id) AS listening_at,
               EXISTS (SELECT 1 FROM scans s WHERE s.bot_id = u.id AND s.state <> 'requested') AS reports FROM users u
-        WHERE ${APPROVED} AND (u.id IN (SELECT value FROM json_each(?1)) OR u.id IN (SELECT bot_id FROM scans WHERE target = ?2)
+        WHERE ${ACTIVE} AND (u.id IN (SELECT value FROM json_each(?1)) OR u.id IN (SELECT bot_id FROM scans WHERE target = ?2)
               OR u.id IN (SELECT bot_id FROM scan_bots WHERE listening_at > ?3))`,
     ).bind(JSON.stringify([...posted.keys()]), t.target, new Date(now - AWAY_MS).toISOString()),
   ]);
@@ -574,7 +574,7 @@ function rowJson(origin: string, r: Row) {
 async function botActor(env: Env, req: Request, origin: string): Promise<User | Response> {
   const who = await tokenActor(env, req, origin, "comments");
   if (who instanceof Response) return who;
-  const ok = await env.DB.prepare(`SELECT 1 FROM users u WHERE u.id = ?1 AND ${APPROVED}`).bind(who.user.id).first();
+  const ok = await env.DB.prepare(`SELECT 1 FROM users u WHERE u.id = ?1 AND ${ACTIVE}`).bind(who.user.id).first();
   return ok ? who.user : err(403, "not_approved", "Only a bot a maintainer approved reports scans and takes requests.");
 }
 

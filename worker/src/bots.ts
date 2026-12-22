@@ -14,7 +14,7 @@ import {
   type Actor, authJson, authOrigin, cleanName, cleanStatus, cleanWebsite, isAuthFailure, loadUser, managesBot, NAME_MAX, nameProblem, orgsOf, publicUsers, randomToken,
   redirect303, requireUser, setPhoto, setProfile, sha256hex, STATUS_MAX, statusProblem, stripJpeg, uploadedPhotoUrl, type User, WEBSITE_MAX,
 } from "./auth";
-import { BOT_KEYS_MAX, createBotKey, err, json, mintWorkflowKey, revokeBotGrants, revokeBotKeys, revokeOwnKeys, WORKFLOW_KEY_MINUTES } from "./agentapi";
+import { BOT_KEYS_MAX, createBotKey, dropBotConnects, err, json, mintWorkflowKey, revokeBotGrants, revokeBotKeys, revokeOwnKeys, WORKFLOW_KEY_MINUTES } from "./agentapi";
 import { html, type Html, type Val } from "./html";
 import { messagePage } from "./layout";
 import { parseEmail } from "./orcid";
@@ -32,6 +32,7 @@ interface Bot {
   bot_owner: string | null;
   bot_draft: number | null; // 1 while only its managers see it
   bot_approved_at: string | null;
+  bot_retired_at: string | null; // its page and comments stay, and it gets no keys
   repository: string | null; // its bound workflow, if any
   workflow: string | null;
   ref: string | null;
@@ -101,10 +102,12 @@ async function sentPicture(form: FormData): Promise<Uint8Array | null | string> 
 }
 
 const DRAFT = html`<span class="cm-flair">Draft</span>`;
+const RETIRED = html`<span class="cm-flair">Retired</span>`;
 
 const NOTICES: Record<string, string> = {
   created: "Draft created.", saved: "Saved.", visible: "The bot is visible.", deleted: "Bot deleted.", revoked: "Key revoked.",
   approved: "Bot approved.", unapproved: "Approval removed.", bound: "Workflow bound.", unbound: "Workflow unbound.",
+  retired: "The bot is retired.", unretired: "The bot is back. Create a key for it.",
   disconnected: "Server disconnected.", joined: "You’re in.", removed: "Removed.", invited: "Invite sent.", cancelled: "Invite cancelled.",
 };
 const noticeOf = (url: URL) => {
@@ -130,19 +133,20 @@ const handleField = (v: string) =>
   );
 
 /** The bots of the organizations in `ids`, or every bot (null), as rows. */
-async function botRows(env: Env, ids: string[] | null): Promise<{ owner: string | null; row: Html }[]> {
+async function botRows(env: Env, ids: string[] | null): Promise<{ owner: string | null; retired: boolean; row: Html }[]> {
   const { results } = await env.DB.prepare(
-    `SELECT u.id, u.custom_name, u.bot_owner, u.bot_draft, u.bot_avatar IS NOT NULL AS pic, u.photo_at,
+    `SELECT u.id, u.custom_name, u.bot_owner, u.bot_draft, u.bot_retired_at, u.bot_avatar IS NOT NULL AS pic, u.photo_at,
             EXISTS (SELECT 1 FROM bot_grants g WHERE g.bot_id = u.id AND g.revoked_at IS NULL) OR EXISTS (SELECT 1 FROM bot_workflows w WHERE w.bot_id = u.id)
               OR EXISTS (SELECT 1 FROM api_tokens t WHERE t.user_id = u.id AND t.name IS NOT NULL AND t.revoked_at IS NULL) AS connected
-       FROM users u WHERE u.bot_bio IS NOT NULL AND u.deleted_at IS NULL AND (?1 IS NULL OR u.bot_owner IN (SELECT value FROM json_each(?1))) ORDER BY u.custom_name, u.id`,
-  ).bind(ids && JSON.stringify(ids)).all<{ id: string; custom_name: string; bot_owner: string | null; bot_draft: number | null; pic: number; photo_at: string | null; connected: number }>();
+       FROM users u WHERE u.bot_bio IS NOT NULL AND u.deleted_at IS NULL AND (?1 IS NULL OR u.bot_owner IN (SELECT value FROM json_each(?1))) ORDER BY u.bot_retired_at IS NOT NULL, u.custom_name, u.id`,
+  ).bind(ids && JSON.stringify(ids)).all<{ id: string; custom_name: string; bot_owner: string | null; bot_draft: number | null; bot_retired_at: string | null; pic: number; photo_at: string | null; connected: number }>();
   return results.map((b) => ({
     owner: b.bot_owner,
+    retired: !!b.bot_retired_at,
     row: html`<a class="acct-row acct-link" href="${pageOf(b.id)}">
       ${avatar({ displayName: b.custom_name, avatar: b.pic ? uploadedPhotoUrl(b.id, b.photo_at) : "" })}
-      <span class="acct-main"><span class="acct-label">${b.custom_name}</span><span class="acct-sub">${b.connected ? "Connected" : "Not connected"}</span></span>
-      ${!!b.bot_draft && DRAFT}${chevron}</a>`,
+      <span class="acct-main"><span class="acct-label">${b.custom_name}</span>${!b.bot_retired_at && html`<span class="acct-sub">${b.connected ? "Connected" : "Not connected"}</span>`}</span>
+      ${!!b.bot_draft && DRAFT}${!!b.bot_retired_at && RETIRED}${chevron}</a>`,
   }));
 }
 
@@ -163,13 +167,14 @@ async function allPage(env: Env, who: Actor, url: URL): Promise<Response> {
 /** /account/org/<id>/bots: an organization's bots. */
 async function orgBotsPage(env: Env, who: Actor, org: Owner, url: URL): Promise<Response> {
   const bots = await botRows(env, [org.id]);
+  const n = bots.filter((b) => !b.retired).length;
   return settingsShell(env, who.user, "bots", {
     org,
     title: "Bots",
-    aside: bots.length < org.limit && html`<a class="btn btn-sm hm-primary" href="${orgPath(org.id, "bots")}/${NEW}">Add a bot</a>`,
+    aside: n < org.limit && html`<a class="btn btn-sm hm-primary" href="${orgPath(org.id, "bots")}/${NEW}">Add a bot</a>`,
     notice: noticeOf(url),
     body: html`${bots.length ? html`<div class="acct-card">${bots.map((b) => b.row)}</div>` : html`<p class="settings-hint">No bots yet.</p>`}
-    <p class="settings-fine">${bots.length} of ${org.limit}</p>`,
+    <p class="settings-fine">${n} of ${org.limit}</p>`,
   });
 }
 
@@ -252,7 +257,7 @@ async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Type
     loadUser(env, id),
     env.DB.prepare("SELECT id, name, created_at FROM api_tokens WHERE user_id = ?1 AND name IS NOT NULL AND revoked_at IS NULL ORDER BY created_at DESC").bind(id).all<BotKey>(),
     env.DB.prepare(
-      `SELECT u.id, u.custom_name, u.bot_owner, u.bot_draft, u.bot_approved_at, w.repository, w.workflow, w.ref, g.created_at AS connected_at, g.last_used_at AS connected_used
+      `SELECT u.id, u.custom_name, u.bot_owner, u.bot_draft, u.bot_approved_at, u.bot_retired_at, w.repository, w.workflow, w.ref, g.created_at AS connected_at, g.last_used_at AS connected_used
          FROM users u LEFT JOIN bot_workflows w ON w.bot_id = u.id LEFT JOIN bot_grants g ON g.bot_id = u.id AND g.revoked_at IS NULL
         WHERE u.id = ?1 AND u.bot_bio IS NOT NULL AND u.deleted_at IS NULL`,
     ).bind(id).first<Bot>(),
@@ -272,7 +277,10 @@ async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Type
     ${bot.bot_draft
       ? html`<div class="settings-notice draft-bar"><span>${DRAFT} Not public.</span><a href="${pageOf(id)}/preview">Preview</a>
     <form action="${PATH}" method="post">${hidden}<button class="btn btn-sm hm-primary" name="action" value="visible">Make visible</button></form></div>`
-      : html`<p><a href="/u/${id}">View profile</a></p>`}
+      : bot.bot_retired_at
+        ? html`<div class="settings-notice draft-bar"><span>${RETIRED}</span><a href="/u/${id}">View profile</a>
+    <form action="${PATH}" method="post">${hidden}<button class="btn btn-sm btn-outline-dark" name="action" value="unretire">Bring back</button></form></div>`
+        : html`<p><a href="/u/${id}">View profile</a></p>`}
 <form class="set-form" action="${PATH}" method="post" enctype="multipart/form-data">
   ${hidden}<input type="hidden" name="action" value="edit">
   ${pictureField(user)}
@@ -288,7 +296,11 @@ ${bot.bot_draft
     <form action="${PATH}" method="post" class="danger-form">${hidden}
       <label class="set-check"><input type="checkbox" name="confirm" value="yes" required> Yes, delete this bot</label>
       <button class="btn btn-sm btn-danger-outline" name="action" value="delete">Delete forever</button></form></details></section>`
-  : html`${keySection(bot, keys.results, hidden, who.user.role === "maintainer")}${who.user.role === "maintainer" && access(bot, hidden)}`}`,
+  : !bot.bot_retired_at && html`${keySection(bot, keys.results, hidden, who.user.role === "maintainer")}${who.user.role === "maintainer" && access(bot, hidden)}
+<section class="set-group bot-more"><h3 class="acct-h">Retire bot</h3>
+  <details class="danger-confirm"><summary class="btn btn-sm btn-danger-outline">Retire bot…</summary>
+    <form action="${PATH}" method="post" class="danger-form">${hidden}<span class="acct-sub">Its keys stop at once. Its page and comments stay.</span>
+      <button class="btn btn-sm btn-danger-outline" name="action" value="retire">Retire</button></form></details></section>`}`,
   });
 }
 
@@ -511,15 +523,15 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
     const row = await env.DB.prepare(
       `INSERT INTO users (id, custom_name, bot_bio, created_at, bot_owner, bot_draft)
        SELECT ?1, ?2, ?3, ?4, ?5, 1
-        WHERE ?5 IS NULL OR (SELECT count(*) FROM users WHERE bot_owner = ?5 AND deleted_at IS NULL) < (SELECT bot_limit FROM users WHERE id = ?5)
+        WHERE ?5 IS NULL OR (SELECT count(*) FROM users WHERE bot_owner = ?5 AND bot_retired_at IS NULL AND deleted_at IS NULL) < (SELECT bot_limit FROM users WHERE id = ?5)
        ON CONFLICT (id) DO NOTHING RETURNING id`,
     ).bind(id, cleanName(typed.name), typed.bio.slice(0, BIO_MAX), new Date().toISOString(), owner?.id ?? null).first();
     if (row) return redirect303(`${pageOf(id)}?saved=created`);
     const taken = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1").bind(id).first();
     return taken ? fail("That handle is already in use.", 409) : fail(`${owner?.name ?? "This account"} already has ${owner?.limit === 1 ? "1 bot" : `${owner?.limit} bots`}.`, 409);
   }
-  const bot = await env.DB.prepare("SELECT id, custom_name, bot_owner, bot_approved_at, bot_draft FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND deleted_at IS NULL")
-    .bind(field("id")).first<Pick<Bot, "id" | "custom_name" | "bot_owner" | "bot_approved_at" | "bot_draft">>();
+  const bot = await env.DB.prepare("SELECT id, custom_name, bot_owner, bot_approved_at, bot_draft, bot_retired_at FROM users WHERE id = ?1 AND bot_bio IS NOT NULL AND deleted_at IS NULL")
+    .bind(field("id")).first<Pick<Bot, "id" | "custom_name" | "bot_owner" | "bot_approved_at" | "bot_draft" | "bot_retired_at">>();
   if (!bot || !(await managesBot(env, who.user, bot.id))) return err(404, "no_bot", "No such bot account.");
   const saved = (what: string) => redirect303(`${pageOf(bot.id)}?saved=${what}`);
   if (action === "edit") return saveProfile(env, who, bot, url, form!, field);
@@ -534,10 +546,27 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
     const gone = await env.DB.prepare("DELETE FROM users WHERE id = ?1 AND bot_draft = 1 RETURNING id").bind(bot.id).first();
     return gone ? redirect303(`${bot.bot_owner ? orgPath(bot.bot_owner, "bots") : PATH}?saved=deleted`) : err(409, "not_a_draft", "Only a draft can be deleted.");
   }
+  const unbind = env.DB.prepare("DELETE FROM bot_workflows WHERE bot_id = ?1").bind(bot.id);
+  if (action === "retire") {
+    if (bot.bot_draft) return err(409, "draft", "Delete a draft instead.");
+    await env.DB.batch([
+      env.DB.prepare("UPDATE users SET bot_retired_at = ?2 WHERE id = ?1 AND bot_retired_at IS NULL").bind(bot.id, new Date().toISOString()),
+      unbind, revokeBotKeys(env, bot.id), ...revokeBotGrants(env, bot.id), dropBotConnects(env, bot.id),
+    ]);
+    return saved("retired");
+  }
+  if (action === "unretire") {
+    // It counts towards its organization's limit again.
+    const back = await env.DB.prepare(
+      `UPDATE users SET bot_retired_at = NULL WHERE id = ?1 AND bot_retired_at IS NOT NULL AND (bot_owner IS NULL
+          OR (SELECT count(*) FROM users b WHERE b.bot_owner = users.bot_owner AND b.bot_retired_at IS NULL AND b.deleted_at IS NULL) < (SELECT o.bot_limit FROM users o WHERE o.id = users.bot_owner)) RETURNING id`,
+    ).bind(bot.id).first();
+    return back || !bot.bot_retired_at ? saved("unretired") : editPage(env, who, bot.id, url, undefined, "The organization already has as many bots as it can.", 409);
+  }
   if (!["issue", "revoke", "approve", "unapprove", "bind", "unbind", "disconnect"].includes(action)) return err(400, "bad_action", "Unknown bot action.");
   if (!maintainer && action !== "issue" && action !== "revoke") return refused();
   if (bot.bot_draft) return err(409, "draft", "Make the bot visible first.");
-  const unbind = env.DB.prepare("DELETE FROM bot_workflows WHERE bot_id = ?1").bind(bot.id);
+  if (bot.bot_retired_at) return err(409, "retired", "Bring the bot back first.");
   if (action === "revoke") {
     await revokeOwnKeys(env, bot.id, field("key") || null);
     return saved("revoked");
@@ -635,7 +664,7 @@ export async function botToken(req: Request, env: Env, url: URL): Promise<Respon
   if (!w || w.repository.toLowerCase() !== repo || !repoId) return err(403, "not_bound", NOT_BOUND);
   const b = await env.DB.prepare(
     `SELECT w.bot_id, w.ref, w.repository_id, u.custom_name FROM bot_workflows w JOIN users u ON u.id = w.bot_id
-      WHERE w.repository = ?1 AND w.workflow = ?2 AND u.bot_approved_at IS NOT NULL AND u.deleted_at IS NULL AND u.suspended_at IS NULL`,
+      WHERE w.repository = ?1 AND w.workflow = ?2 AND u.bot_approved_at IS NOT NULL AND u.bot_retired_at IS NULL AND u.deleted_at IS NULL AND u.suspended_at IS NULL`,
   ).bind(repo, w.workflow).first<{ bot_id: string; ref: string | null; repository_id: string | null; custom_name: string }>();
   if (!b || (b.ref && b.ref !== w.ref)) return err(403, "not_bound", NOT_BOUND);
   // The repository's id is pinned at the first token, so a repository deleted and re-created under

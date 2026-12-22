@@ -587,17 +587,17 @@ async function uploadedPhoto(env: Env, req: Request, url: URL, userId: string): 
   });
 }
 
-/** The account that runs a bot, unless it is gone or suspended. */
-async function botOwner(env: Env, botId: string): Promise<User | null> {
-  const id = await env.DB.prepare("SELECT bot_owner FROM users WHERE id = ?1").bind(botId).first<string>("bot_owner");
-  const o = id ? (await publicUsers(env, [id])).get(id) : undefined;
-  return o && !o.deleted && !o.suspended ? o : null;
+/** The account that runs a bot, unless it is gone or suspended, and whether the bot is retired. */
+async function botStanding(env: Env, botId: string): Promise<{ owner: User | null; retired: boolean }> {
+  const r = await env.DB.prepare("SELECT bot_owner, bot_retired_at FROM users WHERE id = ?1").bind(botId).first<{ bot_owner: string | null; bot_retired_at: string | null }>();
+  const o = r?.bot_owner ? (await publicUsers(env, [r.bot_owner])).get(r.bot_owner) : undefined;
+  return { owner: o && !o.deleted && !o.suspended ? o : null, retired: !!r?.bot_retired_at };
 }
 
-/** The bots an account runs, by name, on its profile. Bots' ids start with "bot-", so only those rows are read. */
+/** The bots an account runs, but for retired ones, by name, on its profile. Bots' ids start with "bot-", so only those rows are read. */
 async function ownedBots(env: Env, ownerId: string): Promise<Html | null> {
   const r = await env.DB.prepare(
-    "SELECT id FROM users WHERE id >= 'bot-' AND id < 'bot.' AND bot_owner = ?1 AND bot_bio IS NOT NULL AND bot_draft IS NULL AND deleted_at IS NULL AND suspended_at IS NULL ORDER BY lower(custom_name), id",
+    "SELECT id FROM users WHERE id >= 'bot-' AND id < 'bot.' AND bot_owner = ?1 AND bot_bio IS NOT NULL AND bot_draft IS NULL AND bot_retired_at IS NULL AND deleted_at IS NULL AND suspended_at IS NULL ORDER BY lower(custom_name), id",
   ).bind(ownerId).all<{ id: string }>();
   if (!r.results.length) return null;
   const people = await publicUsers(env, r.results.map((b) => b.id));
@@ -614,8 +614,8 @@ export async function profilePage(env: Env, userId: string, url: URL, draft?: { 
   if (u.deleted) return messagePage(env, 410, "Deleted account", html`<p>This account was deleted.</p>`);
   if (u.botBio !== null) {
     const bio = botBio(u.botBio);
-    const [owner, scanned, venues, feed] = await Promise.all([
-      botOwner(env, userId),
+    const [{ owner, retired }, scanned, venues, feed] = await Promise.all([
+      botStanding(env, userId),
       scannedCard(env, url.origin, userId, Number(url.searchParams.get("year"))),
       venuesCard(env, url.origin, userId),
       botCommentFeed(env, userId, url),
@@ -623,7 +623,7 @@ export async function profilePage(env: Env, userId: string, url: URL, draft?: { 
     const about = html`${draft?.bar}<header class="ms-profile-head">
     <div class="bot-pic">${avatar(u, "avatar-lg")}${owner?.avatar && html`<a class="bot-org" href="/u/${owner.id}" tabindex="-1" aria-hidden="true">${avatar(owner)}</a>`}</div>
     <div class="bot-who">
-      <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
+      <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span>${retired && html`<span class="cm-flair bot-retired">Retired</span>`}</div>
       ${(owner || u.website) && html`<div class="bot-sub">${owner && html`<span class="bot-by">Run by <a href="/u/${owner.id}">${owner.displayName}</a></span>`}${u.website && botSiteLink(u.website)}</div>`}
     </div>
     ${!draft && reportUser(u.id)}
