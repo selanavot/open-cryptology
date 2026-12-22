@@ -22,6 +22,8 @@ const SCOPES = "manuscripts comments";
 export type Scope = "manuscripts" | "comments";
 /** How long a token works after the person approves it. Then the agent connects again (one click). */
 export const TOKEN_TTL_HOURS = 24;
+/** The expiry of a bot's own key, which works until it is replaced or revoked (the column can't be null). */
+export const NEVER = "9999-12-31T00:00:00.000Z";
 const DAY_MS = 86_400_000;
 export const LICENSE_ID = "CC-BY-4.0";
 
@@ -34,7 +36,7 @@ export function json(data: unknown, status = 200, headers: Record<string, string
   });
 }
 export const err = (status: number, error: string, message: string, headers: Record<string, string> = {}) => json({ error, message }, status, headers);
-const CONNECT_AGAIN = "For a bot account, get a new key (with its refresh_token at POST /api/oauth/token, from a maintainer, or POST /api/bots/token from its bound workflow). For a personal agent, connect again (POST /api/oauth/device).";
+const CONNECT_AGAIN = "For a bot account, whoever manages it creates a new key on its page in Settings (a connected server uses its refresh_token at POST /api/oauth/token, a bound workflow POST /api/bots/token). For a personal agent, connect again (POST /api/oauth/device).";
 const unauthorized = (error: string, message: string) => err(401, error, message, { "www-authenticate": `Bearer error="invalid_token"` });
 
 // ---------------------------------------------------------------------------------------------
@@ -64,10 +66,10 @@ async function mintToken(env: Env, userId: string, keepExpiry?: string, scopes =
   return key;
 }
 
-/** Called for a registered bot after checking the maintainer session. Replaces the keys issued by
- *  hand and by its workflow; a connected server (bot grant) keeps its own. */
+/** A bot's own key, for whoever manages it (bots.ts checks): it works until replaced or revoked. It
+ *  replaces the one before and its workflow's; a connected server (bot grant) keeps its own. */
 export async function replaceBotKey(env: Env, userId: string) {
-  const { insert, key } = await prepareToken(env, userId, "comments");
+  const { insert, key } = await prepareToken(env, userId, "comments", NEVER);
   await env.DB.batch([revokeBotKeys(env, userId, { grants: false }), insert]);
   return key;
 }
@@ -282,7 +284,7 @@ async function routeAgentApi(req: Request, env: Env, url: URL): Promise<Response
         ...(who.token.scopes.split(" ").includes("manuscripts") ? ["post manuscripts", "read manuscripts"] : []),
         ...(who.token.scopes.split(" ").includes("comments") ? ["post comments", "edit its person's comments"] : []),
       ],
-      expires_at: who.token.expires_at,
+      expires_at: who.token.expires_at === NEVER ? null : who.token.expires_at,
     });
   }
   if (path === "/api/manuscripts") {

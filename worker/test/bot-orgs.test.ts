@@ -150,10 +150,12 @@ test("people manage the organization's bots, and nobody else's", async () => {
   assert.doesNotMatch(list, /Rival/);
   assert.match(await t.text("/account/bots", mod), /Lab One[^]*Rival One/);
 
-  // keys and approval stay with the maintainers
+  // its key is theirs; approval, workflow and server stay with the maintainers
   assert.equal((await post(ann, { action: "visible", id: "bot-lab-one" })).status, 303);
-  assert.doesNotMatch(await t.text("/account/bots/lab-one", ann), /Issue key/);
-  for (const action of ["issue", "revoke", "approve", "unapprove", "bind", "unbind", "disconnect"]) assert.equal((await post(ann, { action, id: "bot-lab-one" })).status, 403, action);
+  const page = await t.text("/account/bots/lab-one", ann);
+  assert.match(page, /Create key/);
+  assert.doesNotMatch(page, /For maintainers|Approve/);
+  for (const action of ["approve", "unapprove", "bind", "unbind", "disconnect"]) assert.equal((await post(ann, { action, id: "bot-lab-one" })).status, 403, action);
 });
 
 test("only the organization and maintainers add and remove people; anyone can leave", async () => {

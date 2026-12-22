@@ -102,7 +102,7 @@ test("collecting again within 15 minutes replaces the grant; the old one stops w
   assert.equal(((await (await collect(t, d.device_code)).json()) as { error: string }).error, "access_denied");
 });
 
-test("Issue key and Unbind leave the server alone; Revoke key, Remove approval and suspension cut it off", async () => {
+test("the bot's own key and Unbind leave the server alone; Disconnect, Remove approval and suspension cut it off", async () => {
   const { t, mod, bot } = await setup();
   await act(t, mod, bot, "approve");
   let g = await connect(t, mod, bot);
@@ -110,6 +110,8 @@ test("Issue key and Unbind leave the server alone; Revoke key, Remove approval a
   await act(t, mod, bot, "unbind");
   assert.equal((await comment(t, { id: bot.id, token: g.access_token })).status, 201);
   assert.equal((await act(t, mod, bot, "revoke")).status, 303);
+  assert.equal((await comment(t, { id: bot.id, token: g.access_token })).status, 201, "only its own key");
+  assert.equal((await act(t, mod, bot, "disconnect")).status, 303);
   assert.equal((await refresh(t, g.refresh_token!)).status, 400);
   assert.equal((await comment(t, { id: bot.id, token: g.access_token })).status, 401);
   g = await connect(t, mod, bot);
