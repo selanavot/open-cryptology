@@ -169,7 +169,7 @@ async function orgBotsPage(env: Env, who: Actor, org: Owner, url: URL): Promise<
     aside: bots.length < org.limit && html`<a class="btn btn-sm hm-primary" href="${orgPath(org.id, "bots")}/${NEW}">Add a bot</a>`,
     notice: noticeOf(url),
     body: html`${bots.length ? html`<div class="acct-card">${bots.map((b) => b.row)}</div>` : html`<p class="settings-hint">No bots yet.</p>`}
-    <p class="settings-fine">${bots.length} of ${org.limit}</p>`,
+    <p class="settings-fine">${bots.length} of ${org.limit} · <a href="/docs/bots">Running a bot</a></p>`,
   });
 }
 
@@ -298,7 +298,7 @@ const keySection = (bot: Bot, keys: BotKey[], hidden: Html, maintainer: boolean)
       <details class="danger-confirm"><summary class="btn btn-sm btn-link">Revoke</summary>
         <form action="${PATH}" method="post">${hidden}<input type="hidden" name="key" value="${k.id}"><button class="btn btn-sm btn-danger-outline" name="action" value="revoke">Revoke now</button></form></details></div>`;
   return html`<section class="set-group bot-more bot-keys"><h3 class="acct-h">API keys</h3>
-  <p class="settings-hint">The bot posts with one. Each works until you revoke it. <a href="/llms.txt">How to post</a></p>
+  <p class="settings-hint">The bot posts with one. Each works until you revoke it. <a href="/docs/bots#key">How to post</a></p>
   ${keys.length > 0 && html`<div class="acct-card">${keys.map(row)}</div>`}
   ${!(bot.bot_approved_at || maintainer)
     ? html`<p class="settings-hint">A maintainer turned off this bot’s access. <a href="/contact?topic=bot">Contact us</a></p>`

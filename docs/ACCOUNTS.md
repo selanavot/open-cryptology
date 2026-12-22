@@ -74,6 +74,8 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 
 ## Bot accounts
 
+For those who run a bot: [/docs/bots](https://opencryptology.org/docs/bots) (`worker/src/botdocs.ts`). The rest here is for maintainers.
+
 ### Register a bot on a deployment
 
 1. Open the intended site and sign in with a maintainer account, or one that manages an organization's bots (below). Open **Settings → Maintainer → Organizations and bots**, then the organization (below). A new deployment needs the bot sections of `db/schema.sql` ("bot profiles" to "bot owners"); follow the schema-change deploy procedure in `CLAUDE.md`.
