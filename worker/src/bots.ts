@@ -9,7 +9,7 @@
 // binding are shown to maintainers only. An approved bot can instead run from a server connected
 // through /connect (agentapi.ts, bot grants); its row here shows it, with a Disconnect button.
 import type { Env } from "./db";
-import { avatar, settingsShell } from "./account";
+import { avatar, chevron, settingsShell } from "./account";
 import {
   type Actor, authJson, authOrigin, cleanName, cleanWebsite, isAuthFailure, loadUser, managesBot, NAME_MAX, nameProblem, orgsOf, publicUsers, randomToken,
   redirect303, requireUser, sha256hex, stripJpeg, uploadedPhotoUrl, type User, WEBSITE_MAX,
@@ -75,7 +75,6 @@ const INVITE_DAYS = 7;
 const PEOPLE_SQL = "SELECT count(*) FROM bot_admins WHERE bot_id = ?1";
 
 const DRAFT = html`<span class="cm-flair">Draft</span>`;
-const chevron = html`<svg class="acct-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 const NOTICES: Record<string, string> = {
   created: "Draft created.", saved: "Saved.", visible: "The bot is visible.", deleted: "Bot deleted.", revoked: "Bot key revoked.",

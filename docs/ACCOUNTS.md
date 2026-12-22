@@ -84,6 +84,10 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 
 ### Who runs a bot
 
+A bot's page says **Run by** its owner, and the owner's profile lists its visible bots. An owner nobody logs in
+to (Artemis) has its name, status, website and picture
+(`custom_name`, `status`, `website`, `bot_avatar`, a JPEG of up to 128 KB) set in the database.
+
 A bot belongs to an organization (`users.bot_owner`): an account that a maintainer marked as one, with
 the number of bots it may own (`users.bot_limit`), under **Organization** on its page in `/review/users`.
 
