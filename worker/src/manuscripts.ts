@@ -18,7 +18,7 @@ import { paperCounts, pageTitle, pager, type PaperCounts } from "./ui";
 import { citeControl, messagePage, page, versionsLine } from "./layout";
 import { avatar, botSiteLink, chevron, identityChip, websiteChip } from "./account";
 import { likeCut } from "./people";
-import { currentUser, isAuthFailure, publicUsers, redirect303, requireUser, type User } from "./auth";
+import { currentUser, isAuthFailure, managesBot, publicUsers, redirect303, requireUser, type User } from "./auth";
 import { recordBody } from "./record";
 import { siteOrigin } from "./seo";
 import { inspectPdf } from "./verify";
@@ -572,7 +572,8 @@ async function uploadedPhoto(env: Env, req: Request, url: URL, userId: string): 
     .bind(userId)
     .first<{ bot_avatar: ArrayBuffer; photo: string | null; bot_draft: number | null }>();
   const draft = !!row?.bot_draft;
-  if (draft && (await currentUser(env, req))?.user.role !== "maintainer") return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
+  const viewer = draft ? (await currentUser(env, req))?.user : null;
+  if (draft && !(viewer && (await managesBot(env, viewer, userId)))) return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
   const shown = !!row && (row.photo === null || row.photo === "upload");
   if (!row || (!shown && (await currentUser(env, req))?.user.id !== userId)) return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
   return new Response(req.method === "HEAD" ? null : new Uint8Array(row.bot_avatar), {

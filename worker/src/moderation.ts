@@ -180,6 +180,21 @@ async function clearProfile(env: Env, by: string, userId: string, note: string):
   return true;
 }
 
+const BOT_LIMIT_MAX = 100;
+/** Make a person's account an organization, which may own up to `limit` bots and add people who manage
+ *  them (bots.ts); or, with null, an ordinary account again: its bots stay, for maintainers to manage. */
+async function setOrganization(env: Env, by: string, userId: string, limit: number | null, note: string): Promise<boolean> {
+  if (limit !== null && !(Number.isInteger(limit) && limit >= 1 && limit <= BOT_LIMIT_MAX)) return false;
+  const u = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?1 AND deleted_at IS NULL AND bot_bio IS NULL AND bot_limit IS NOT ?2").bind(userId, limit).first();
+  if (!u) return false;
+  await env.DB.batch([
+    env.DB.prepare("UPDATE users SET bot_limit = ?2 WHERE id = ?1").bind(userId, limit),
+    ...(limit === null ? ["bot_admins", "bot_invites"].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE bot_id = ?1`).bind(userId)) : []),
+    log(env, by, limit === null ? "not_organization" : "organization", "user", userId, userId, note || (limit === null ? "" : `up to ${limit} bots`)),
+  ]);
+  return true;
+}
+
 /** Hide every visible comment the account posted (each can be restored on its own). */
 async function hideAllComments(env: Env, by: string, userId: string, note: string): Promise<number> {
   const ids = await env.DB.prepare(`SELECT id FROM comments WHERE user_id IN ${ACCOUNT_IDS} AND state = 'visible'`).bind(userId).all<{ id: number }>();
@@ -547,10 +562,10 @@ type UserList = keyof typeof USER_LISTS;
 
 async function userPage(env: Env, id: string, url: URL): Promise<Response> {
   const u = await env.DB.prepare(
-    "SELECT id, custom_name, bot_bio, created_at, deleted_at, merged_into, suspended_at, (status IS NOT NULL OR website IS NOT NULL OR bot_avatar IS NOT NULL) AS has_profile FROM users WHERE id = ?1",
+    "SELECT id, custom_name, bot_bio, created_at, deleted_at, merged_into, suspended_at, (status IS NOT NULL OR website IS NOT NULL OR bot_avatar IS NOT NULL) AS has_profile, bot_limit FROM users WHERE id = ?1",
   )
     .bind(id)
-    .first<{ id: string; custom_name: string | null; bot_bio: string | null; created_at: string; deleted_at: string | null; merged_into: string | null; suspended_at: string | null; has_profile: number }>();
+    .first<{ id: string; custom_name: string | null; bot_bio: string | null; created_at: string; deleted_at: string | null; merged_into: string | null; suspended_at: string | null; has_profile: number; bot_limit: number | null }>();
   if (!u) return messagePage(env, 404, "No such account", html`${reviewNav()}<p>There’s no account ${id}.</p>`, NO_STORE);
   if (u.merged_into) return redirect303(`/review/users/${u.merged_into}`);
   const listParam = url.searchParams.get("list") ?? "";
@@ -638,13 +653,17 @@ async function userPage(env: Env, id: string, url: URL): Promise<Response> {
     body: html`${pageTitle(display)}
     ${reviewNav()}
     ${doneNotice(url)}
-    <p class="mod-meta">${live ? html`<a href="/u/${id}">Public profile</a> · ` : html`<strong>Deleted ${when(u.deleted_at)}</strong> · `}created ${when(u.created_at)}${u.bot_bio !== null ? " · bot" : ""}${
+    <p class="mod-meta">${live ? html`<a href="/u/${id}">Public profile</a> · ` : html`<strong>Deleted ${when(u.deleted_at)}</strong> · `}created ${when(u.created_at)}${u.bot_bio !== null ? " · bot" : ""}${u.bot_limit !== null && html` · <strong>organization</strong>`}${
       u.suspended_at && html` · <strong>suspended since ${when(u.suspended_at)}</strong>`
     }<br>Sign-ins: ${signIns.length ? signIns : "none"} · reports filed: ${f.n}${f.dismissed ? ` (${f.dismissed} dismissed)` : ""}</p>
     ${live && html`<div class="mod-actions">
       ${u.suspended_at ? act("user", id, "unsuspend", "Unsuspend", back, { note: true }) : act("user", id, "suspend", "Suspend", back, { note: true })}
       ${u.custom_name && u.bot_bio === null && act("user", id, "reset_name", "Reset name", back)}
       ${!!u.has_profile && u.bot_bio === null && act("user", id, "clear_profile", "Clear status, website and photo", back)}
+      ${u.bot_bio === null && act("user", id, "organization", u.bot_limit === null ? "Make organization" : "Save", back, {
+        extra: html`<label class="small">Bots it may own <input class="form-control form-control-sm bot-limit" type="number" name="limit" min="1" max="${BOT_LIMIT_MAX}" value="${u.bot_limit ?? 10}" required></label>`,
+      })}
+      ${u.bot_limit !== null && act("user", id, "not_organization", "No longer an organization", back, { confirm: "Its people lose access; its bots stay" })}
       ${n.visible > 0 && act("user", id, "hide_all", "Hide all comments", back, { confirm: "Every visible comment" })}
     </div>`}
     ${pills(
@@ -742,6 +761,8 @@ async function actRoute(env: Env, req: Request, a: Actor): Promise<Response> {
     if (action === "unsuspend") result = (await unsuspend(env, by, target, note)) ? "account unsuspended" : null;
     if (action === "reset_name") result = (await resetName(env, by, target, note)) ? "name reset" : null;
     if (action === "clear_profile") result = (await clearProfile(env, by, target, note)) ? "profile cleared" : null;
+    if (action === "organization") result = (await setOrganization(env, by, target, Number(field("limit")), note)) ? "organization saved" : null;
+    if (action === "not_organization" && confirmed) result = (await setOrganization(env, by, target, null, note)) ? "no longer an organization" : null;
     if (action === "hide_all" && confirmed) {
       const n = await hideAllComments(env, by, target, note);
       result = n ? `${n} comment${n === 1 ? "" : "s"} hidden` : null;

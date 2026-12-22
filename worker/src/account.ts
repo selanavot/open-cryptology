@@ -60,7 +60,7 @@ const SECTIONS: { key: Section; path: string; label: string; show: (u: User) => 
   { key: "login", path: "/account/login", label: "Account", show: () => true },
   { key: "notifications", path: "/account/notifications", label: "Notifications", show: (u) => u.botBio === null },
   { key: "papers", path: "/account/papers", label: "Your papers", show: (u) => u.botBio === null },
-  { key: "bots", path: "/account/bots", label: "Bots", show: (u) => u.role === "maintainer" }, // bots.ts
+  { key: "bots", path: "/account/bots", label: "Bots", show: (u) => u.managesBots }, // bots.ts
   { key: "maintainer", path: "/account/maintainer", label: "Maintainer", show: (u) => u.role === "maintainer" },
 ];
 
