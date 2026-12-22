@@ -75,8 +75,10 @@ test("a bot has several keys, each revoked on its own", async () => {
 
   assert.equal((await post(ann, "issue", { name: " " })).status, 400);
   assert.equal((await post(ann, "issue", { name: "x".repeat(61) })).status, 400);
-  for (let i = 0; i < 9; i++) await create(`Key ${i}`);
-  assert.equal((await post(ann, "issue", { name: "One more" })).status, 409, "ten at most");
+  for (let i = 0; i < 49; i++) await create(`Key ${i}`);
+  assert.equal((await post(ann, "issue", { name: "One more" })).status, 409, "fifty at most");
+  await post(ann, "revoke", { key: t.d1.rows<{ id: string }>("SELECT id FROM api_tokens WHERE name = 'Key 0'")[0].id });
+  await create("One more");
   await post(ann, "revoke");
   assert.equal((await comment(b)).status, 401);
   assert.match(await t.text(`/account/org/${org.id}/bots`, ann), /Not connected/);

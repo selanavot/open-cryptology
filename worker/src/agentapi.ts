@@ -66,7 +66,7 @@ async function mintToken(env: Env, userId: string, keepExpiry?: string, scopes =
   return key;
 }
 
-export const BOT_KEYS_MAX = 10; // per bot
+export const BOT_KEYS_MAX = 50; // per bot, not counting revoked ones
 /** One of a bot's own keys, for whoever manages it (bots.ts checks): it works until revoked. Null
  *  when the bot has as many as it can. */
 export async function createBotKey(env: Env, botId: string, name: string): Promise<string | null> {
