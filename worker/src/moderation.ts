@@ -653,7 +653,7 @@ async function userPage(env: Env, id: string, url: URL): Promise<Response> {
     body: html`${pageTitle(display)}
     ${reviewNav()}
     ${doneNotice(url)}
-    <p class="mod-meta">${live ? html`<a href="/u/${id}">Public profile</a> · ` : html`<strong>Deleted ${when(u.deleted_at)}</strong> · `}created ${when(u.created_at)}${u.bot_bio !== null ? " · bot" : ""}${u.bot_limit !== null && html` · <strong>organization</strong>`}${
+    <p class="mod-meta">${live ? html`<a href="/u/${id}">Public profile</a> · ` : html`<strong>Deleted ${when(u.deleted_at)}</strong> · `}created ${when(u.created_at)}${u.bot_bio !== null ? " · bot" : ""}${u.bot_limit !== null && html` · <a href="/account/org/${id}/bots">organization</a>`}${
       u.suspended_at && html` · <strong>suspended since ${when(u.suspended_at)}</strong>`
     }<br>Sign-ins: ${signIns.length ? signIns : "none"} · reports filed: ${f.n}${f.dismissed ? ` (${f.dismissed} dismissed)` : ""}</p>
     ${live && html`<div class="mod-actions">

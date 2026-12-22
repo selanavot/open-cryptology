@@ -39,6 +39,7 @@ export function privacyPage(env: Env): Response {
   </ul>
   <p>Your email addresses are shown only to you, on your account page, and to the maintainers when you ask to be linked to a paper.
   We use one of them to email you about new notifications; you choose how often, or turn that off, in your <a href="/account/notifications">settings</a>.</p>
+  <p>If someone invites you to an organization, we keep the address they typed until you join, they cancel, or the invite is a week old.</p>
   <p>If you sign in with ORCID, we read your record's public works to link you to your papers. Which
   papers you're linked to, and how, is public; requests to the maintainers and their notes are not.</p>
   <p>Your name here comes from those accounts unless you set your own, and we keep when you joined.

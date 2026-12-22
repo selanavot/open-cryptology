@@ -1,14 +1,15 @@
-// Organizations: an account a maintainer marks as one owns bots and adds people, by one-use link, who
+// Organizations: an account a maintainer marks as one owns bots and adds people, by emailed invite, who
 // manage them (bots.ts, moderation.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deleteAccount, mergeAccounts } from "../src/auth";
+import { pruneInvites } from "../src/bots";
 import { ORIGIN, testWorker, type Who } from "./harness";
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0x00, 0x02, 0x11, 0x22, 0xff, 0xd9]);
 
 async function setup(limit = "2") {
-  const t = await testWorker();
+  const t = await testWorker({ NOTIFY_FROM: "notifications@example.test" });
   const mod = await t.person({ maintainer: true });
   const org = await t.person({ name: "Lab" });
   const other = await t.person({ name: "Rival" });
@@ -19,51 +20,113 @@ async function setup(limit = "2") {
   await mark(mod, org);
   await mark(mod, other);
   const post = (who: Who | undefined, fields: Record<string, string>) => t.form("/account/bots", fields, who);
-  const invite = async (who: Who, o = org) => {
-    const r = await post(who, { action: "invite", org: o.id });
-    return new RegExp(`${ORIGIN}(/account/bots/join\\?token=([\\w-]+))`).exec(await r.text())?.slice(1) as [string, string] | undefined;
+  const mailOf = (who: Who) => `${who.id}@example.org`;
+  for (const w of [org, other, ann, bob]) t.d1.run("INSERT INTO identity_emails (provider, provider_user_id, email, updated_at) VALUES ('google', ?1, ?2, 'x')", `g-${w.id}`, mailOf(w));
+  /** Invite `to`; the link's path and its token, from the email. */
+  const invite = async (by: Who, to: Who, o = org) => {
+    const n = t.mail.length;
+    await post(by, { action: "invite", org: o.id, email: mailOf(to) });
+    return t.mail.length > n ? (new RegExp(`${ORIGIN}(/account/bots/join\\?token=([\\w-]+))`).exec(t.mail.at(-1)!.text)!.slice(1) as [string, string]) : undefined;
   };
-  const add = async (who: Who) => post(who, { action: "join", token: (await invite(org))![1] });
+  const add = async (who: Who) => post(who, { action: "join", token: (await invite(org, who))![1] });
   const people = (o = org) => t.d1.rows<{ u: string }>("SELECT user_id AS u FROM bot_admins WHERE bot_id = ?1", o.id).map((r) => r.u);
-  return { t, mod, org, other, ann, bob, mark, post, invite, add, people };
+  return { t, mod, org, other, ann, bob, mark, post, invite, add, people, mailOf };
 }
 
 test("only a maintainer makes an organization, which then sees Settings > Bots", async () => {
   const { t, mod, org, ann, mark } = await setup();
-  assert.match(await t.text("/account", org), /href="\/account\/bots"/);
-  assert.doesNotMatch(await t.text("/account", ann), /href="\/account\/bots"/);
+  assert.match(await t.text("/account", org), new RegExp(`/account/org/${org.id}/bots"[^]*/account/org/${org.id}/people"`));
+  assert.doesNotMatch(await t.text("/account", org), /class="set-who"/, "its own settings are the organization's");
+  assert.doesNotMatch(await t.text("/account", ann), /account\/org|set-who/);
+  assert.equal((await t.get(`/account/org/${org.id}/bots`, ann)).headers.get("location"), "/account");
   assert.equal((await t.get("/account/bots", ann)).headers.get("location"), "/account");
   await mark(ann, ann);
   await mark(mod, ann, { action: "organization", limit: "0" });
   await mark(mod, ann, { action: "organization", limit: "x" });
   assert.equal(t.d1.rows<{ n: number }>("SELECT count(*) AS n FROM users WHERE bot_limit IS NOT NULL")[0].n, 2);
-  assert.match(await t.text(`/review/users/${org.id}`, mod), /<strong>organization<\/strong>/);
+  assert.match(await t.text(`/review/users/${org.id}`, mod), />organization<\/a>/);
   assert.equal(t.d1.rows("SELECT 1 FROM mod_log WHERE action = 'organization' AND target = ?1", org.id).length, 1);
 });
 
-test("an invite link adds one person, once", async () => {
-  const { t, org, ann, bob, post, invite, people } = await setup();
-  const [path, token] = (await invite(org))!;
+test("an invite is emailed, and only that address can use it, once", async () => {
+  const { t, org, ann, bob, post, invite, people, mailOf } = await setup();
+  const [path, token] = (await invite(org, ann))!;
+  const sent = t.mail.at(-1)!;
+  assert.equal(sent.to, mailOf(ann));
+  assert.match(sent.subject, /^Join Lab/);
+  assert.match(sent.html, /Lab invited you to manage its bots/);
   assert.equal(t.d1.rows("SELECT 1 FROM bot_invites WHERE hash = ?1", token).length, 0, "only its hash is kept");
-  const out = await t.get(path);
-  assert.equal(out.headers.get("location"), `/account?next=${encodeURIComponent(path)}`, "log in, then come back");
+  assert.match(await t.text(`/account/org/${org.id}/people`, org), new RegExp(`${mailOf(ann)}[^]*Invited`));
+
+  assert.equal((await t.get(path)).headers.get("location"), `/account?next=${encodeURIComponent(path)}`, "log in, then come back");
+  const wrong = await t.get(path, bob);
+  assert.equal(wrong.status, 403);
+  assert.match(await wrong.text(), new RegExp(`for ${mailOf(ann)}[^]*Log out`));
+  assert.equal((await post(bob, { action: "join", token })).status, 403, "someone else's");
+  assert.equal((await post(undefined, { action: "join", token })).status, 401);
   assert.match(await t.text(path, ann), /Join Lab[^]*as Ann/);
   assert.deepEqual(people(), [], "opening the link adds nobody");
-  assert.equal((await post(undefined, { action: "join", token })).status, 401);
-  assert.equal((await post(ann, { action: "join", token })).headers.get("location"), "/account/bots?saved=joined");
+  assert.equal((await post(ann, { action: "join", token })).headers.get("location"), `/account/org/${org.id}/bots?saved=joined`);
   assert.deepEqual(people(), [ann.id]);
+  assert.equal(t.d1.rows("SELECT 1 FROM bot_invites WHERE email IS NOT NULL").length, 0, "the address isn't kept");
   assert.equal((await post(bob, { action: "join", token })).status, 410);
-  assert.equal((await t.get(path, bob)).status, 410);
   assert.equal((await post(bob, { action: "join", token: "nonsense" })).status, 410);
+  assert.equal((await post(org, { action: "invite", org: org.id, email: mailOf(ann).toUpperCase() })).status, 409, "already in");
+});
 
-  const old = (await invite(org))![1];
-  t.d1.run("UPDATE bot_invites SET expires_at = '2020-01-01T00:00:00.000Z' WHERE used_at IS NULL");
-  assert.equal((await post(bob, { action: "join", token: old })).status, 410, "too old");
-  const cancelled = (await invite(org))![1];
-  await post(org, { action: "uninvite", org: org.id });
-  assert.equal((await post(bob, { action: "join", token: cancelled })).status, 410);
-  await post(org, { action: "join", token: (await invite(org))![1] });
-  assert.deepEqual(people(), [ann.id], "an organization doesn't join itself");
+test("invites run out, are replaced, cancelled and cleaned up", async () => {
+  const { t, org, bob, post, invite, people, mailOf } = await setup();
+  const old = (await invite(org, bob))![1];
+  const newer = (await invite(org, bob))![1];
+  assert.equal((await post(bob, { action: "join", token: old })).status, 410, "replaced");
+  const page = await t.text(`/account/org/${org.id}/people`, org);
+  assert.equal(page.split(mailOf(bob)).length, 2, "listed once");
+  await post(org, { action: "uninvite", org: org.id, invite: /name="invite" value="(\w+)"/.exec(page)![1] });
+  assert.equal((await post(bob, { action: "join", token: newer })).status, 410, "cancelled");
+  assert.doesNotMatch(await t.text(`/account/org/${org.id}/people`, org), new RegExp(mailOf(bob)));
+  const late = (await invite(org, bob))![1];
+  t.d1.run("UPDATE bot_invites SET expires_at = '2020-01-01T00:00:00.000Z', created_at = '2020-01-01T00:00:00.000Z' WHERE email IS NOT NULL");
+  assert.equal((await post(bob, { action: "join", token: late })).status, 410, "too old");
+  await pruneInvites(t.env);
+  assert.equal(t.d1.rows("SELECT 1 FROM bot_invites WHERE email IS NOT NULL").length, 0);
+  assert.deepEqual(people(), []);
+
+  assert.equal((await post(org, { action: "invite", org: org.id, email: "not an address" })).status, 400);
+  for (let i = 0; i < 20; i++) await post(org, { action: "invite", org: org.id, email: "same@example.org" });
+  const n = t.mail.length;
+  assert.equal((await post(org, { action: "invite", org: org.id, email: "same@example.org" })).status, 409, "twenty a day");
+  assert.equal(t.mail.length, n);
+});
+
+test("an email that can't be sent leaves no invite", async () => {
+  const { t, org, post } = await setup();
+  t.env.MAILER = { send: async () => { throw new Error("no"); } } as unknown as SendEmail;
+  assert.equal((await post(org, { action: "invite", org: org.id, email: "x@example.org" })).status, 502);
+  assert.doesNotMatch(await t.text(`/account/org/${org.id}/people`, org), /Invited/);
+});
+
+test("someone in an organization switches between their settings and its own", async () => {
+  const { t, mod, org, other, ann, add, post } = await setup();
+  await add(ann);
+  const mine = await t.text("/account", ann);
+  assert.match(mine, new RegExp(`class="set-who"[^]*aria-current="true"[^]*Ann[^]*/account/org/${org.id}/bots[^]*Lab`));
+  const theirs = await t.text(`/account/org/${org.id}/bots`, ann);
+  assert.doesNotMatch(theirs, /Notifications<\/a>|Your papers/, "its menu, not hers");
+  assert.equal((await t.get("/account/bots", ann)).headers.get("location"), `/account/org/${org.id}/bots`);
+  assert.doesNotMatch(await t.text("/account", mod), /set-who/, "a maintainer isn't in every organization");
+  assert.match(await t.text("/account/maintainer", mod), /Organizations and bots/);
+  assert.match(await t.text("/account/bots", mod), /Lab[^]*Rival/);
+  assert.equal((await t.get(`/account/org/${other.id}/people`, mod)).status, 200);
+
+  // the profile: only of an organization nobody logs in to
+  assert.equal((await post(ann, { action: "org-profile", org: org.id, name: "Hers" })).status, 403);
+  t.d1.run("INSERT INTO users (id, custom_name, created_at, bot_limit) VALUES ('nologinworks', 'Works', 'x', 2)");
+  assert.equal((await t.get("/account/org/nologinworks", ann)).status, 303);
+  assert.equal((await post(ann, { action: "org-profile", org: "nologinworks", name: "Hers" })).status, 404);
+  t.d1.run("INSERT INTO bot_admins VALUES ('nologinworks', ?1, 'x', 'x')", ann.id);
+  assert.equal((await post(ann, { action: "org-profile", org: "nologinworks", name: "New Works", status: "We build", website: "example.org" })).status, 303);
+  assert.equal((await post(ann, { action: "org-profile", org: "nologinworks", name: "" })).status, 400);
+  assert.match(await t.text("/u/nologinworks", undefined), /New Works[^]*We build[^]*example\.org/);
 });
 
 test("people manage the organization's bots, and nobody else's", async () => {
@@ -82,7 +145,7 @@ test("people manage the organization's bots, and nobody else's", async () => {
   for (const path of ["/account/bots/rival", "/account/bots/rival/preview", "/u/bot-rival/avatar.jpg"]) assert.equal((await t.get(path, ann)).status, 404, path);
   for (const action of ["edit", "visible", "delete"]) assert.equal((await post(ann, { action, id: "bot-rival", name: "Mine", confirm: "yes" })).status, 404, action);
   assert.equal((await t.get("/u/bot-lab-one/avatar.jpg", bob)).status, 404);
-  const list = await t.text("/account/bots", ann);
+  const list = await t.text(`/account/org/${org.id}/bots`, ann);
   assert.match(list, /Lab One/);
   assert.doesNotMatch(list, /Rival/);
   assert.match(await t.text("/account/bots", mod), /Lab One[^]*Rival One/);
@@ -101,33 +164,34 @@ test("only the organization and maintainers add and remove people; anyone can le
   assert.equal((await post(ann, { action: "uninvite", org: org.id })).status, 403);
   assert.equal((await post(ann, { action: "remove", org: org.id, user: bob.id })).status, 403);
   assert.equal((await post(other, { action: "remove", org: org.id, user: bob.id })).status, 404);
-  const seen = await t.text("/account/bots", ann);
+  await invite(org, other);
+  const seen = await t.text(`/account/org/${org.id}/people`, ann);
   assert.match(seen, /Leave/);
-  assert.doesNotMatch(seen, />Remove<|Invite someone/);
+  assert.doesNotMatch(seen, />Remove<|value="invite"|Invited/);
   assert.doesNotMatch(await t.text(`/u/${org.id}`), /Ann|Bob/, "not public");
   assert.equal((await post(ann, { action: "remove", org: org.id, user: ann.id })).status, 303);
   assert.equal((await t.get("/account/bots", ann)).headers.get("location"), "/account");
   assert.equal((await post(org, { action: "remove", org: org.id, user: bob.id })).status, 303);
   assert.deepEqual(people(), []);
-  assert.ok(await invite(mod), "a maintainer invites for it");
+  assert.ok(await invite(mod, ann), "a maintainer invites for it");
 });
 
-test("at most ten people, counting unused links", async () => {
-  const { t, org, ann, post, invite } = await setup();
-  const last = (await invite(org))!;
+test("at most ten people, counting invites", async () => {
+  const { t, org, ann, bob, post, invite } = await setup();
+  const last = (await invite(org, ann))!;
   for (let i = 0; i < 9; i++) t.d1.run("INSERT INTO bot_admins VALUES (?1, ?2, 'x', 'x')", org.id, `person${i}`);
-  assert.equal((await post(org, { action: "invite", org: org.id })).status, 409);
+  assert.equal(await invite(org, bob), undefined);
   t.d1.run("INSERT INTO bot_admins VALUES (?1, 'person9', 'x', 'x')", org.id);
   assert.equal((await post(ann, { action: "join", token: last[1] })).status, 409);
   t.d1.run("DELETE FROM bot_admins WHERE user_id = 'person9'");
-  assert.equal((await post(ann, { action: "join", token: last[1] })).status, 303, "a refused try doesn't use the link up");
+  assert.equal((await post(ann, { action: "join", token: last[1] })).status, 303, "a refused try doesn't use the invite up");
 });
 
 test("suspending, unmarking, merging and deleting", async () => {
   const { t, mod, org, ann, bob, mark, post, add, invite, people } = await setup();
   await add(ann);
   await post(org, { action: "create", owner: org.id, handle: "lab-one", name: "Lab One" });
-  const token = (await invite(org))![1];
+  const token = (await invite(org, bob))![1];
   const sees = async (who: Who) => (await t.get("/account/bots/lab-one", who)).status === 200;
 
   t.d1.run("UPDATE users SET suspended_at = 'x' WHERE id = ?1", bob.id);

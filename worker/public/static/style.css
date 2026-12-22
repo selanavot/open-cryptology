@@ -611,6 +611,14 @@ ul.versions small { display: block; }
 /* the settings (account.ts): their menu down the left, one section beside it; on a phone the menu
    is one line along the top. The menu is .pills (ui.ts). */
 .set { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 1.5rem; }
+/* whose settings: yours, or an organization's you are in */
+.set-who { display: flex; gap: 1.5rem; overflow-x: auto; margin-top: .25rem; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+.set-who a { display: flex; align-items: center; gap: .5rem; flex: none; padding: .5rem 0 .6rem; border-bottom: 3px solid transparent; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.set-who a:hover { color: var(--text); border-color: var(--line); }
+.set-who a[aria-current] { color: var(--text); border-color: var(--nav); font-weight: 600; }
+.set-who + .set { margin-top: 0; border-top: 0; }
+.set-head form { margin: 0; }
+.set-main .acct-card + .settings-fine { margin-top: .6rem; }
 .set-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin: 0 0 1.1rem; font-size: .9rem; }
 .set-head h2 { font-size: 1.25rem; font-weight: 650; margin: 0; }
 .set-form { max-width: 30rem; }
@@ -638,11 +646,9 @@ ul.versions small { display: block; }
 .draft-bar > span { margin-right: auto; }
 .draft-bar form { margin: 0; }
 .draft-bar .btn { white-space: nowrap; }
-.org-people { margin-top: 1rem; }
 .org-people .acct-row form { margin: 0; }
-.org-people #invite-link { overflow-wrap: anywhere; }
-.org-people .settings-notice { margin: .75rem 0; }
-.org-invite { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: .75rem; }
+.org-invite { display: flex; gap: .5rem; max-width: 30rem; margin: 0 0 1rem; }
+.org-people .acct-label { overflow-wrap: anywhere; }
 /* an on/off switch: a checkbox, drawn as one */
 .switch {
   appearance: none; flex: none; position: relative; width: 2.6rem; height: 1.5rem; margin: 0; border-radius: 1rem;
