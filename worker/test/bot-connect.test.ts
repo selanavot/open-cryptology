@@ -106,7 +106,7 @@ test("the bot's own key and Unbind leave the server alone; Disconnect, Remove ap
   const { t, mod, bot } = await setup();
   await act(t, mod, bot, "approve");
   let g = await connect(t, mod, bot);
-  await act(t, mod, bot, "issue");
+  assert.equal((await t.form("/account/bots", { id: bot.id, action: "issue", name: "own" }, mod)).status, 200);
   await act(t, mod, bot, "unbind");
   assert.equal((await comment(t, { id: bot.id, token: g.access_token })).status, 201);
   assert.equal((await act(t, mod, bot, "revoke")).status, 303);

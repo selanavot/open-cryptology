@@ -617,7 +617,8 @@ ul.versions small { display: block; }
 .set-who a:hover { color: var(--text); border-color: var(--line); }
 .set-who a[aria-current] { color: var(--text); border-color: var(--nav); font-weight: 600; }
 .bot-key code { overflow-wrap: anywhere; }
-.bot-key-acts { display: flex; flex-wrap: wrap; gap: .5rem; }
+.bot-keys .org-invite { margin: .75rem 0 0; }
+.bot-keys .acct-label { overflow-wrap: anywhere; }
 .set-who + .set { margin-top: 0; border-top: 0; }
 .set-head form { margin: 0; }
 .set-main .acct-card + .settings-fine { margin-top: .6rem; }
@@ -650,6 +651,7 @@ ul.versions small { display: block; }
 .draft-bar .btn { white-space: nowrap; }
 .org-people .acct-row form { margin: 0; }
 .org-invite { display: flex; gap: .5rem; max-width: 30rem; margin: 0 0 1rem; }
+.org-invite .btn { flex: none; white-space: nowrap; }
 .org-people .acct-label { overflow-wrap: anywhere; }
 /* an on/off switch: a checkbox, drawn as one */
 .switch {

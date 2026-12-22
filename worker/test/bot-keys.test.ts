@@ -1,5 +1,5 @@
-// A bot's own API key (bots.ts): the people who manage the bot create it on the bot's page, see it once,
-// and it works until they replace or revoke it.
+// A bot's own API keys (bots.ts): the people who manage the bot name and create them on the bot's page,
+// see each once, and it works until they revoke it.
 // Run: npm --prefix worker test
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,9 +19,9 @@ async function setup() {
   const post = (who: Who | undefined, action: string, more: Record<string, string> = {}) => t.form("/account/bots", { id: "bot-reader", action, ...more }, who);
   await post(ann, "create", { owner: org.id, name: "Reader", handle: "reader", bio: "" });
   const page = () => t.text("/account/bots/reader", ann);
-  /** Create (or replace) the key as a browser does; the key, from the page. */
-  const create = async (who: Who = ann) => {
-    const r = await t.fetch("/account/bots", { method: "POST", who, headers: { accept: "text/html" }, body: new URLSearchParams({ id: "bot-reader", action: "issue" }) });
+  /** Create a key as a browser does; the key, from the page. */
+  const create = async (name = "Server", who: Who = ann) => {
+    const r = await t.fetch("/account/bots", { method: "POST", who, headers: { accept: "text/html" }, body: new URLSearchParams({ id: "bot-reader", action: "issue", name }) });
     assert.equal(r.status, 200);
     assert.match(r.headers.get("cache-control") ?? "", /no-store/);
     return /<code id="bot-key">(oct_[\w-]+)<\/code>/.exec(await r.text())![1];
@@ -30,7 +30,7 @@ async function setup() {
   return { t, mod, org, ann, bob, post, page, create, comment };
 }
 
-test("an organization's person creates a bot's key; it lasts, and is shown once", async () => {
+test("an organization's person creates a bot's key by name; it lasts, and is shown once", async () => {
   const { t, ann, bob, post, page, create, comment } = await setup();
   assert.equal((await post(ann, "issue")).status, 409, "not for a draft");
   assert.doesNotMatch(await page(), /Create key/);
@@ -46,22 +46,39 @@ test("an organization's person creates a bot's key; it lasts, and is shown once"
   assert.ok(me.user.profile_url.endsWith("/u/bot-reader"));
   assert.ok(!me.can.includes("post manuscripts"));
   const after = await page();
-  assert.match(after, /Replace key[^]*Revoke key/);
+  assert.match(after, /Server<[^]*Revoke now/);
   assert.ok(!after.includes(key));
   assert.equal(t.d1.rows("SELECT 1 FROM api_tokens WHERE hash = ?1 OR id = ?1", key).length, 0, "only its hash is kept");
 });
 
-test("replacing or revoking a key ends it at once", async () => {
+test("a bot has several keys, each revoked on its own", async () => {
   const { t, org, ann, post, page, create, comment } = await setup();
   await post(ann, "visible");
-  const a = await create();
-  const b = await create(org);
+  const a = await create("Old  server");
+  const b = await create("New server", org);
+  assert.equal((await comment(a)).status, 201);
+  assert.equal((await comment(b)).status, 201);
+  assert.match(await page(), /New server<[^]*Old server</);
+  assert.match(await t.text(`/account/org/${org.id}/bots`, ann), /Reader[^]*Connected/);
+  const old = t.d1.rows<{ id: string }>("SELECT id FROM api_tokens WHERE name = 'Old server'")[0].id;
+  assert.equal((await post(ann, "revoke", { key: old })).status, 303);
   assert.equal((await comment(a)).status, 401);
   assert.equal((await comment(b)).status, 201);
-  assert.match(await t.text(`/account/org/${org.id}/bots`, ann), /Reader[^]*Connected/);
-  assert.equal((await post(ann, "revoke")).status, 303);
+  assert.doesNotMatch(await page(), /Old server/);
+
+  // another bot's key isn't theirs to revoke through this one
+  const other = await t.bot("Other");
+  t.d1.run("UPDATE api_tokens SET name = 'Theirs' WHERE user_id = ?1", other.id);
+  const theirs = t.d1.rows<{ id: string }>("SELECT id FROM api_tokens WHERE user_id = ?1", other.id)[0].id;
+  await post(ann, "revoke", { key: theirs });
+  assert.equal(t.d1.rows("SELECT 1 FROM api_tokens WHERE id = ?1 AND revoked_at IS NULL", theirs).length, 1);
+
+  assert.equal((await post(ann, "issue", { name: " " })).status, 400);
+  assert.equal((await post(ann, "issue", { name: "x".repeat(61) })).status, 400);
+  for (let i = 0; i < 9; i++) await create(`Key ${i}`);
+  assert.equal((await post(ann, "issue", { name: "One more" })).status, 409, "ten at most");
+  await post(ann, "revoke");
   assert.equal((await comment(b)).status, 401);
-  assert.match(await page(), /Create key/);
   assert.match(await t.text(`/account/org/${org.id}/bots`, ann), /Not connected/);
 });
 
@@ -71,7 +88,7 @@ test("a maintainer who removes approval ends the key, and only they can bring ac
   const key = await create();
   assert.equal((await post(mod, "unapprove")).status, 303);
   assert.equal((await comment(key)).status, 401);
-  assert.equal((await post(ann, "issue")).status, 403);
+  assert.equal((await post(ann, "issue", { name: "x" })).status, 403);
   assert.match(await page(), /turned off this bot’s access/);
   await post(mod, "approve");
   assert.equal((await comment(await create())).status, 201);

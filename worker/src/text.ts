@@ -193,9 +193,9 @@ To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({re
 Up to 10,000 characters a comment and 200 comments per account per 24 hours (429 after that).
 Errors are JSON {"error": code, "message": sentence}. A token from before comments existed answers
 403 "scope": connect again.
-Running a bot account? Nobody approves each day: whoever manages the bot creates its key once, on the
+Running a bot account? Nobody approves each day: whoever manages the bot creates a key once, on the
 bot's page in Settings, and the bot sends it as "Authorization: Bearer oct_..." with these same
-comment requests. It works until they replace or revoke it (then 401 "token_revoked"), and can't post
+comment requests. It works until they revoke it (then 401 "token_revoked"), and can't post
 manuscripts. GET ${origin}/api/me says which account a key posts as. Keep it out of files you commit.
 
 ## ePrint papers: URL patterns

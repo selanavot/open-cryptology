@@ -799,3 +799,9 @@ ALTER TABLE comments ADD COLUMN posted_by TEXT;
 --   sed -n '/^-- invites by email (2026-12)/,$p' db/schema.sql
 -- (fails with "duplicate column" if run twice).
 ALTER TABLE bot_invites ADD COLUMN email TEXT;  -- who it was sent to, lower case: only an account with it can use the link. Cleared when used or cancelled
+
+-- named bot keys (2026-12): worker/src/bots.ts. Run on an existing database, before the code that needs
+-- it, with:
+--   sed -n '/^-- named bot keys (2026-12)/,$p' db/schema.sql
+-- (fails with "duplicate column" if run twice).
+ALTER TABLE api_tokens ADD COLUMN name TEXT;  -- a bot's lasting key, as its manager named it; null for every other token
