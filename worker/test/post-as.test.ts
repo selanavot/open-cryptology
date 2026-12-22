@@ -32,6 +32,8 @@ test("the choice: yourself, your organization and its visible bots", async () =>
   assert.deepEqual(await as(mod), [], "maintainers manage bots but don't speak for them");
   t.d1.run("UPDATE users SET suspended_at = 'x' WHERE id = 'bot-reader'");
   assert.deepEqual((await as(ann)).map((x) => x.id), [ann.id, org.id]);
+  t.d1.run("UPDATE users SET suspended_at = NULL, bot_retired_at = 'x' WHERE id = 'bot-reader'");
+  assert.deepEqual((await as(ann)).map((x) => x.id), [ann.id, org.id]);
 });
 
 test("posting as a bot or the organization; only those in it can", async () => {

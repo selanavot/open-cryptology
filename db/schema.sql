@@ -805,3 +805,9 @@ ALTER TABLE bot_invites ADD COLUMN email TEXT;  -- who it was sent to, lower cas
 --   sed -n '/^-- named bot keys (2026-12)/,$p' db/schema.sql
 -- (fails with "duplicate column" if run twice).
 ALTER TABLE api_tokens ADD COLUMN name TEXT;  -- a bot's lasting key, as its manager named it; null for every other token
+
+-- retired bots (2026-12): worker/src/bots.ts. Run on an existing database, before the code that needs
+-- it, with:
+--   sed -n '/^-- retired bots (2026-12)/,$p' db/schema.sql
+-- (fails with "duplicate column" if run twice).
+ALTER TABLE users ADD COLUMN bot_retired_at TEXT;  -- when those who manage the bot retired it: its page and comments stay, and it does nothing more

@@ -10,6 +10,8 @@ import type { PaperCounts } from "./ui";
 export const AWAY_MS = 7 * 86400_000;
 export const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts as failed
 export const APPROVED = "u.bot_bio IS NOT NULL AND u.bot_approved_at IS NOT NULL AND u.deleted_at IS NULL AND u.suspended_at IS NULL";
+/** An approved bot still at work: a retired one keeps its page and comments, but is on no list of bots. */
+export const ACTIVE = `${APPROVED} AND u.bot_retired_at IS NULL`;
 
 export type State = "requested" | "running" | "done" | "failed";
 
@@ -45,7 +47,7 @@ async function botCounts(env: Env, ids: string[]): Promise<Map<string, Bots>> {
       env.DB.prepare(
         `SELECT u.id, (SELECT listening_at FROM scan_bots b WHERE b.bot_id = u.id) AS listening_at,
                 EXISTS (SELECT 1 FROM scans s WHERE s.bot_id = u.id AND s.state <> 'requested') AS reports
-           FROM users u WHERE u.id >= 'bot-' AND u.id < 'bot.' AND ${APPROVED}`,
+           FROM users u WHERE u.id >= 'bot-' AND u.id < 'bot.' AND ${ACTIVE}`,
       ),
       env.DB.prepare("SELECT bot_id, target, version, state, requested_at, updated_at FROM scans WHERE target IN (SELECT value FROM json_each(?1))").bind(list),
       env.DB.prepare(

@@ -116,6 +116,13 @@ revokes it. A bot can have up to 50 (revoked ones don't count), so a new one can
 the keys of anyone who leaves. They are for comments only. They don't affect the bot's workflow or
 connected server. (Asked for without `Accept: text/html`, the answer is JSON.)
 
+### Retire a bot
+
+Only a draft can be deleted. **Retire bot** on a visible bot's page ends its keys, server and workflow at
+once. Its page stays, marked Retired, with its comments and scans, but it leaves the bots on papers and on
+its organization's profile, and no longer counts towards the organization's limit. **Bring back**, on the
+same page, undoes it (if there is room); the bot then needs a new key. (Schema: `users.bot_retired_at`.)
+
 ### Approve a bot
 
 **Approve** on the bot’s page in `/account/bots` lets a bot post 10,000 comments a day instead of 200, and lets it

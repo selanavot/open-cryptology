@@ -357,7 +357,7 @@ export async function managesBot(env: Env, u: User, botId: string): Promise<bool
 
 /** SQL for the accounts someone may post as besides their own: the organizations they are in, and the visible
  *  bots of those. Maintainers get no others: they manage every bot, but don't speak for it. */
-const POSTS_AS = `SELECT id FROM users WHERE id <> ?1 AND deleted_at IS NULL AND suspended_at IS NULL AND bot_draft IS NULL
+const POSTS_AS = `SELECT id FROM users WHERE id <> ?1 AND deleted_at IS NULL AND suspended_at IS NULL AND bot_draft IS NULL AND bot_retired_at IS NULL
      AND (id IN (${ORGS_OF("?1")}) OR (bot_bio IS NOT NULL AND bot_owner IN (${ORGS_OF("?1")})))`;
 
 /** Those accounts, each organization before its bots. */
