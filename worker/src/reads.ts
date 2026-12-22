@@ -241,7 +241,7 @@ export interface ChartOpts {
   axes?: boolean;
   /** Fill the last this many windows darker (the paper page's "this week"). */
   recent?: number;
-  /** Calendar week indices. A skipped week leaves an empty interval. */
+  /** Calendar week indices preserve the distance between observations. */
   weeks?: number[];
   label: string;
 }
@@ -253,7 +253,7 @@ export function readsChart(r: Reads, o: ChartOpts): Html {
 }
 
 /** Daily reads and weekly citation totals share the axes, hover targets and recent-period fill.
- *  A citation count changes at the observation, with no interpolation between snapshots. */
+ *  Use steps for consecutive citation snapshots and a straight line over missing weeks. */
 export function activityChart(r: Pick<Reads, "ends" | "counts" | "first">, o: ChartOpts, kind: "reads" | "citations"): Html {
   const citations = kind === "citations";
   const weeks = o.weeks;
@@ -282,28 +282,15 @@ export function activityChart(r: Pick<Reads, "ends" | "counts" | "first">, o: Ch
   // the wave rises from the end of the last window before the paper arrived
   const from = Math.max(0, r.first - 1);
   const base = topPad + h;
-  const gap = (i: number) => weeks && i > 0 && weeks[i] - weeks[i - 1] > 1;
-  const bottomEdge = (a: number, b: number) => `L${x(b).toFixed(1)},${base}L${x(a).toFixed(1)},${base}Z`;
-  let line = "", area = "";
-  if (citations) {
-    // Close every observed run separately. A single observation has only its dot.
-    let start = 0, run = "";
-    for (let i = 0; i < n; i++) {
-      const [px, py] = pts[i];
-      run += i === start ? `M${px.toFixed(1)},${py.toFixed(1)}` : `H${px.toFixed(1)}V${py.toFixed(1)}`;
-      if (i === n - 1 || gap(i + 1)) {
-        if (i > start) {
-          line += run;
-          area += run + bottomEdge(start, i);
-        }
-        start = i + 1;
-        run = "";
-      }
-    }
-  } else {
-    line = wave(pts.slice(from));
-    area = line + bottomEdge(from, n - 1);
-  }
+  const line = citations
+    ? pts.map(([px, py], i) => {
+        const point = `${px.toFixed(1)},${py.toFixed(1)}`;
+        if (!i) return `M${point}`;
+        if (offset(i) - offset(i - 1) > 1) return `L${point}`;
+        return `H${px.toFixed(1)}V${py.toFixed(1)}`;
+      }).join("")
+    : wave(pts.slice(from));
+  const area = `${line}L${x(n - 1).toFixed(1)},${base}L${x(from).toFixed(1)},${base}Z`;
   const before = r.first > 0
     ? `<path class="rc-line rc-before" d="M${x(0).toFixed(1)},${base}H${x(from).toFixed(1)}"/>`
     : "";
@@ -314,7 +301,7 @@ export function activityChart(r: Pick<Reads, "ends" | "counts" | "first">, o: Ch
     const when = citations ? new Date(end).toISOString().slice(0, 10) : windowName(end);
     const unit = citations ? "citation" : "read";
     // A dense series needs one hover target per real observation, with no marks in the gaps.
-    if (citations && span > 25 && !(gap(i) && gap(i + 1)) && i > 0 && i < n - 1) {
+    if (citations && span > 25 && i > 0 && i < n - 1) {
       return `<rect class="rc-hit" x="${x0.toFixed(1)}" width="${(x1 - x0).toFixed(1)}" height="${base}"><title>${when}: ${fmtInt(v)} ${unit}${v === 1 ? "" : "s"}</title></rect>`;
     }
     return `<g class="rc-day"><title>${when}: ${fmtInt(v)} ${unit}${v === 1 ? "" : "s"}</title><rect x="${x0.toFixed(1)}" y="0" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${base}" fill="transparent"/><line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${topPad}" y2="${base}"/><circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${o.axes ? 2.8 : 2}"/></g>`;
@@ -331,7 +318,7 @@ export function activityChart(r: Pick<Reads, "ends" | "counts" | "first">, o: Ch
       (n > 1 ? `<text x="${left + w}" y="${o.height - 2}" text-anchor="end">${day(r.ends[n - 1])}</text>` : "")
     : "";
   // A lone citation snapshot has a date and a total, but no trend or area.
-  const paths = !line ? "" : `${before}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>`;
+  const paths = citations && n === 1 ? "" : `${before}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>`;
   return html`<svg class="reads-chart${o.axes ? "" : " spark"}${citations && span > 25 ? " rc-dense" : ""}" viewBox="0 0 ${o.width} ${o.height}" width="${o.width}" height="${o.height}" role="img" aria-label="${o.label}">${raw(
     `${axes}${paths}${days.join("")}`,
   )}</svg>`;

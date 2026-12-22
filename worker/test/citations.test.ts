@@ -160,7 +160,7 @@ test("paper offers distinct longer ranges without expanding the JSON weekly seri
   assert.ok(!("history" in api));
 });
 
-test("a missing week leaves a real gap in the line, fill and weekly comparison", async () => {
+test("the line and area interpolate missing weeks without inventing totals or comparisons", async () => {
   const t = await testWorker();
   t.paper(id, ["Ada"]);
   for (const i of [0, 2, 3, 5, 6, 18]) add(t, weekAgo(i), 30 - i);
@@ -168,9 +168,10 @@ test("a missing week leaves a real gap in the line, fill and weekly comparison",
   const page = await t.text(`/${id}`);
   assert.doesNotMatch(page, /999 citations|class="rs-key week"|id="range-half"|id="range-year"/);
   const svg = plot(page, "quarter");
-  assert.match(svg, /class="rc-line" d="M[\d.,]+H[\d.]+V[\d.]+M[\d.,]+H[\d.]+V[\d.]+"/);
-  assert.match(svg, /class="rc-area" d="M[^"]+ZM[^"]+Z"/);
-  assert.match(page, /Gaps indicate missing weeks/);
+  assert.match(svg, /class="rc-line" d="M[\d.,]+H[\d.]+V[\d.]+L[\d.,]+H[\d.]+V[\d.]+L[\d.,]+"/);
+  assert.match(svg, /class="rc-area" d="M[^"MZ]+Z"/);
+  assert.equal(svg.match(/<title>/g)?.length, 5);
+  assert.ok(!svg.includes(weekAgo(1)) && !svg.includes(weekAgo(4)));
   const coords = [...svg.matchAll(/<circle cx="([\d.]+)"/g)].map(m => Number(m[1]));
   assert.equal(coords.length, 5);
   assert.ok(Math.abs((coords[2] - coords[1]) - 2 * (coords[1] - coords[0])) < 0.3);
@@ -178,7 +179,7 @@ test("a missing week leaves a real gap in the line, fill and weekly comparison",
   assert.equal((await metadata(t)).citations!.weekly.length, 1);
 });
 
-test("a short series has no range switch and an isolated zero is a dot", async () => {
+test("two nonconsecutive observations connect directly from a measured zero", async () => {
   const t = await testWorker();
   t.paper(id, ["Ada"]);
   add(t, weekAgo(0), 4);
@@ -186,7 +187,8 @@ test("a short series has no range switch and an isolated zero is a dot", async (
   const page = await t.text(`/${id}`);
   assert.doesNotMatch(page, /name="citation-range"/);
   const svg = citationChart(page);
-  assert.doesNotMatch(svg, /<path/);
+  assert.match(svg, /class="rc-line" d="M[\d.,]+L[\d.,]+"/);
   assert.equal(svg.match(/<circle /g)?.length, 2);
+  assert.equal(svg.match(/<title>/g)?.length, 2);
   assert.ok(svg.includes(`${weekAgo(7)}: 0 citations`));
 });

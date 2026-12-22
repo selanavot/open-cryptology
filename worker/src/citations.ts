@@ -71,16 +71,14 @@ function citationPlot(series: Series, id: string): Html {
   const weeks = series.map((s) => Math.floor(Date.parse(s.week) / WEEK_MS));
   const first = series[0].fetched_at.slice(0, 10);
   const last = series.at(-1)!;
-  const gaps = weeks.some((w, i) => i > 0 && w - weeks[i - 1] > 1);
   const label = series.length === 1
     ? `${fmtInt(last.total)} ${last.total === 1 ? "citation" : "citations"} on ${first}`
-    : `Weekly citation totals from ${first} to ${last.fetched_at.slice(0, 10)}: ${counts.join(", ")}${gaps ? ". Gaps indicate missing weeks." : ""}`;
+    : `Weekly citation totals from ${first} to ${last.fetched_at.slice(0, 10)}: ${counts.join(", ")}`;
   const compare = id === "quarter" && weeks.length > 1 && weeks.at(-1)! - weeks.at(-2)! === 1;
   const chart = activityChart({ counts, ends, first: 0 }, {
     width: 260, height: 78, axes: true, label, weeks, recent: compare ? 2 : undefined,
   }, "citations");
-  return html`<div class="citation-plot" id="plot-${id}">${chart}</div>
-    ${gaps && html`<small class="citation-gaps">Gaps indicate missing weeks</small>`}`;
+  return html`<div class="citation-plot" id="plot-${id}">${chart}</div>`;
 }
 
 function citationHistory(c: Citations): Html {
