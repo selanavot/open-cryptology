@@ -638,6 +638,11 @@ ul.versions small { display: block; }
 .draft-bar > span { margin-right: auto; }
 .draft-bar form { margin: 0; }
 .draft-bar .btn { white-space: nowrap; }
+.org-people { margin-top: 1rem; }
+.org-people .acct-row form { margin: 0; }
+.org-people #invite-link { overflow-wrap: anywhere; }
+.org-people .settings-notice { margin: .75rem 0; }
+.org-invite { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: .75rem; }
 /* an on/off switch: a checkbox, drawn as one */
 .switch {
   appearance: none; flex: none; position: relative; width: 2.6rem; height: 1.5rem; margin: 0; border-radius: 1rem;
@@ -1301,6 +1306,7 @@ a.cm-sev:hover { text-decoration: underline; }
 .mod-reports { margin: .2rem 0 .4rem; }
 .mod-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .mod-act { display: inline-flex; gap: .4rem; align-items: center; margin: 0; }
+.bot-limit { display: inline-block; width: 4.5rem; }
 .mod-note { width: 14rem; }
 .mod-card .report-quote { margin: .35rem 0 .45rem; font-size: .92rem; }
 .mod-card .mod-reports { list-style: none; padding: 0; margin: 0; font-size: .85rem; color: var(--muted); }
