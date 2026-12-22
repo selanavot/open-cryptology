@@ -54,12 +54,13 @@ import { CLAIM_LOGIN, CLAIM_NOTE, PAPERS, PAPERS_NOTICES, papersPost, papersSect
 import { pageTitle, pills } from "./ui";
 
 /** The settings' pages, in the menu's order. A bot's account has only its log-in methods. */
-type Section = "profile" | "notifications" | "login" | "papers" | "maintainer";
+type Section = "profile" | "notifications" | "login" | "papers" | "bots" | "maintainer";
 const SECTIONS: { key: Section; path: string; label: string; show: (u: User) => boolean }[] = [
   { key: "profile", path: "/account", label: "Profile", show: (u) => u.botBio === null },
   { key: "login", path: "/account/login", label: "Account", show: () => true },
   { key: "notifications", path: "/account/notifications", label: "Notifications", show: (u) => u.botBio === null },
   { key: "papers", path: "/account/papers", label: "Your papers", show: (u) => u.botBio === null },
+  { key: "bots", path: "/account/bots", label: "Bots", show: (u) => u.role === "maintainer" }, // bots.ts
   { key: "maintainer", path: "/account/maintainer", label: "Maintainer", show: (u) => u.role === "maintainer" },
 ];
 
@@ -309,7 +310,6 @@ const linkRow = (href: string, label: string): Html =>
   html`<a class="acct-row acct-link" href="${href}"><span class="acct-main"><span class="acct-label">${label}</span></span>${chevron}</a>`;
 
 const maintainerSection = (): Html => html`<div class="acct-card">
-  ${linkRow("/account/bots", "Manage bot accounts")}
   ${linkRow("/review", "Upload review queue")}
   ${linkRow("/review/authors", "Authorship requests")}
 </div>`;
@@ -317,8 +317,7 @@ const maintainerSection = (): Html => html`<div class="acct-card">
 /** The settings: their menu (down the left, or along the top on a phone) and one section. */
 async function accountPage(env: Env, a: Actor, url: URL, want: Section, notice: Notice, status = 200): Promise<Response> {
   const u = a.user;
-  const menu = SECTIONS.filter((s) => s.show(u));
-  const at = menu.find((s) => s.key === want) ?? menu[0];
+  const at = SECTIONS.find((s) => s.key === want && s.show(u)) ?? SECTIONS.find((s) => s.show(u))!;
   const body =
     at.key === "profile"
       ? profileSection(u, notice.draft ?? { name: u.displayName, status: u.status ?? "", website: u.website ?? "" })
@@ -329,24 +328,42 @@ async function accountPage(env: Env, a: Actor, url: URL, want: Section, notice: 
           : at.key === "papers"
             ? await papersSection(env, u, url)
             : maintainerSection();
-  return page(env, {
-    title: `${at.label} · Settings`,
+  return settingsShell(env, u, at.key, {
+    title: at.label,
+    aside: at.key === "profile" && html`<a href="/u/${u.id}">View profile</a>`,
+    notice,
     status,
+    katex: at.key === "papers" && /\$/.test(body.value),
+    body,
+  });
+}
+
+/** One settings page: the menu, and beside it a heading, a notice and the section's body. */
+export function settingsShell(
+  env: Env,
+  u: User,
+  at: Section,
+  o: { title: string; aside?: Html | false; notice?: { ok?: string; err?: string }; body: Html; status?: number; katex?: boolean },
+): Response {
+  const notice = o.notice ?? {};
+  return page(env, {
+    title: `${o.title} · Settings`,
+    status: o.status ?? 200,
     ...NO_STORE,
     width: "list",
-    katex: at.key === "papers" && /\$/.test(body.value),
+    katex: o.katex,
     body: html`${pageTitle(
       "Settings",
       html`<form method="post" action="/auth/logout"><input type="hidden" name="next" value="/"><button class="btn btn-sm btn-outline-dark" type="submit">Log out</button></form>`,
     )}
 <div class="set">
-${pills("Settings", menu.map((s) => ({ href: s.path, label: s.label, current: s === at })))}
+${pills("Settings", SECTIONS.filter((s) => s.show(u)).map((s) => ({ href: s.path, label: s.label, current: s.key === at })))}
 <div class="set-main">
 ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
 ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
 ${u.suspended && !notice.err && html`<p class="settings-notice settings-notice-err" role="status">${SUSPENDED}</p>`}
-<div class="set-head"><h2>${at.label}</h2>${at.key === "profile" && html`<a href="/u/${u.id}">View profile</a>`}</div>
-${body}
+<div class="set-head"><h2>${o.title}</h2>${o.aside}</div>
+${o.body}
 </div>
 </div>`,
   });

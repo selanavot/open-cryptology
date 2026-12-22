@@ -70,11 +70,11 @@ test("a maintainer connects a server as an approved bot; its refresh token buys 
   assert.equal((await comment(t, { id: bot.id, token: k2.access_token })).status, 201);
   assert.equal(t.d1.rows<{ approved_by: string }>("SELECT approved_by FROM bot_grants")[0].approved_by, mod.id);
   // the bot page shows it; Disconnect ends the grant and its keys
-  assert.match(await t.text("/account/bots", mod), /Disconnect server/);
+  assert.match(await t.text(`/account/bots/${bot.id.slice(4)}`, mod), /Disconnect server/);
   assert.equal((await act(t, mod, bot, "disconnect")).status, 303);
   assert.equal(((await (await refresh(t, g.refresh_token!)).json()) as { error: string }).error, "invalid_grant");
   assert.equal((await comment(t, { id: bot.id, token: k2.access_token })).status, 401);
-  assert.doesNotMatch(await t.text("/account/bots", mod), /Disconnect server/);
+  assert.doesNotMatch(await t.text(`/account/bots/${bot.id.slice(4)}`, mod), /Disconnect server/);
 });
 
 test("a new connection replaces the bot's earlier one", async () => {

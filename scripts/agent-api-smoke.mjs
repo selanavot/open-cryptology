@@ -261,12 +261,16 @@ check("members cannot register bots", (await manageBot(me, "create", registratio
 check("cross-site requests cannot register bots", (await manageBot(m, "create", registration, "https://example.org")).status === 403);
 check("maintainer can register a bot", (await manageBot(m, "create", registration)).status === 303);
 check("duplicate handles preserve the original profile", (await manageBot(m, "create", { ...registration, bio: "Duplicate bio" })).status === 409);
-check("maintainer sees the bot in account management", (await (await m.req("/account/bots")).text()).includes(`href="${profilePath}"`));
+check("maintainer sees the bot in account management", (await (await m.req("/account/bots")).text()).includes(`href="/account/bots/${handle}"`));
+check("a new bot is a draft: its page is a 404", (await fetch(BASE + profilePath)).status === 404);
+check("a draft gets no key", (await manageBot(m, "issue")).status === 409);
+check("maintainer makes the bot visible", (await manageBot(m, "visible")).status === 303);
 const original = await (await fetch(BASE + profilePath)).text();
 check("registration supplies the public bio", original.includes(registration.bio) && !original.includes("Duplicate bio"));
 const otherHandle = handle + "-second";
 const otherId = "bot-" + otherHandle;
 await manageBot(m, "create", { handle: otherHandle, name: "Second reader", bio: "" });
+await manageBot(m, "visible", { id: otherId });
 const secondKey = (await (await manageBot(m, "issue", { id: otherId })).json()).access_token;
 check("signed-out visitors cannot issue a bot key", (await keyAction(new Client(), "issue")).status === 401);
 check("members cannot issue a bot key", (await keyAction(me, "issue")).status === 403);

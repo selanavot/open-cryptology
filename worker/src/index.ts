@@ -20,7 +20,7 @@ import { apiFulltext, serveText, serveTextPage } from "./fulltext";
 import { indexNowKeyFile, pingIndexNow } from "./indexnow";
 import { siteOrigin, sitemap, textSitemap } from "./seo";
 import { handleAuth, isAuthPath } from "./auth";
-import { botToken, handleBots } from "./bots";
+import { botToken, handleBots, isBotsPath } from "./bots";
 import { handleAccount, isAccountPath } from "./account";
 import { handleManuscripts, isManuscriptPath } from "./manuscripts";
 import { handleAgentApi, isAgentApiPath } from "./agentapi";
@@ -250,7 +250,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext, reach: Reach
   if (isFeedbackPath(path)) return handleFeedback(req, env, url);
   if (path === REPORT_PATH) return handleBrowserReport(req, env, url);
   if (isAuthPath(path)) return handleAuth(req, env, url, ctx);
-  if (path === "/account/bots") return handleBots(req, env, url);
+  if (isBotsPath(path)) return handleBots(req, env, url);
   if (path === "/api/bots/token") return botToken(req, env, url);
   if (isAccountPath(path)) return handleAccount(req, env, url);
   if (isManuscriptPath(path)) return handleManuscripts(req, env, url);

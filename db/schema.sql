@@ -764,3 +764,31 @@ CREATE TABLE IF NOT EXISTS citation_snapshots (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS citation_snapshots_week ON citation_snapshots(week);
 -- End citation snapshots
+
+-- bot owners (2026-12): worker/src/bots.ts, docs/ACCOUNTS.md "Bot accounts". Run on an existing database,
+-- before the code that needs it, with:
+--   sed -n '/^-- bot owners (2026-12)/,$p' db/schema.sql
+-- (the ALTERs fail with "duplicate column" if run twice; the CREATEs are idempotent).
+ALTER TABLE users ADD COLUMN bot_owner TEXT;     -- a bot's: users.id of the account that runs it; NULL = only the maintainers
+ALTER TABLE users ADD COLUMN bot_draft INTEGER;  -- a bot's: 1 = a draft only its managers see; NULL = visible
+ALTER TABLE users ADD COLUMN bot_limit INTEGER;  -- a person's or organization's: how many bots it may own; NULL = none
+-- Other accounts that manage a bot, and the one-use links that add them. Not used yet.
+CREATE TABLE IF NOT EXISTS bot_admins (
+  bot_id      TEXT NOT NULL,                 -- users.id ('bot-<handle>')
+  user_id     TEXT NOT NULL,                 -- users.id
+  added_by    TEXT NOT NULL,                 -- who made the link
+  created_at  TEXT NOT NULL,
+  PRIMARY KEY (bot_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS bot_admins_user ON bot_admins(user_id);
+CREATE TABLE IF NOT EXISTS bot_invites (
+  hash        TEXT PRIMARY KEY,              -- hex SHA-256 of the link's token
+  bot_id      TEXT NOT NULL,
+  created_by  TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  expires_at  TEXT NOT NULL,
+  used_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS bot_invites_bot ON bot_invites(bot_id);
+-- Who wrote a comment posted by hand as a bot (user_id is the bot). Never shown publicly. Not used yet.
+ALTER TABLE comments ADD COLUMN posted_by TEXT;
