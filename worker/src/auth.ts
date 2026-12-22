@@ -37,7 +37,7 @@ export interface User {
   uploaded: string; // the uploaded photo's URL, or ""
   role: Role;
   identities: Identity[];
-  managesBots: boolean; // sees Settings > Bots: a maintainer, an organization, or someone it added. Only loadUser fills it in
+  managesBots: boolean; // has bots to manage in the settings: a maintainer, an organization, or someone it added. Only loadUser fills it in
   suspended: boolean; // a maintainer suspended it (moderation.ts): it can't post, edit, vote or use agents
 }
 export type PhotoChoice = "upload" | "google" | "github" | "none";

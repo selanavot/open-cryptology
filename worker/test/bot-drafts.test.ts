@@ -42,7 +42,7 @@ test("a new bot is a draft: nobody else can find it", async () => {
   assert.equal(preview.status, 200);
   assert.match(preview.headers.get("cache-control") ?? "", /no-store/);
   assert.match(await preview.text(), /Quiet Reader/);
-  assert.match(await t.text("/account/bots", mod), /Artemis[^]*1 of 2[^]*Quiet Reader[^]*Draft/);
+  assert.match(await t.text("/account/bots", mod), /Artemis[^]*Quiet Reader[^]*Draft/);
 });
 
 test("only maintainers reach the pages and the actions", async () => {

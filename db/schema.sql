@@ -772,7 +772,7 @@ CREATE INDEX IF NOT EXISTS citation_snapshots_week ON citation_snapshots(week);
 ALTER TABLE users ADD COLUMN bot_owner TEXT;     -- a bot's: users.id of the account that runs it; NULL = only the maintainers
 ALTER TABLE users ADD COLUMN bot_draft INTEGER;  -- a bot's: 1 = a draft only its managers see; NULL = visible
 ALTER TABLE users ADD COLUMN bot_limit INTEGER;  -- set = the account is an organization, which may own this many bots
--- The people an organization adds, who manage all of its bots, and the one-use links that add them.
+-- The people an organization adds, who manage all of its bots, and the emailed one-use links that add them.
 -- bot_id is the organization's users.id (a bot's own id is kept for people added to one bot: not used yet).
 CREATE TABLE IF NOT EXISTS bot_admins (
   bot_id      TEXT NOT NULL,                 -- see above
@@ -793,3 +793,9 @@ CREATE TABLE IF NOT EXISTS bot_invites (
 CREATE INDEX IF NOT EXISTS bot_invites_bot ON bot_invites(bot_id);
 -- Who wrote a comment posted by hand as a bot (user_id is the bot). Never shown publicly. Not used yet.
 ALTER TABLE comments ADD COLUMN posted_by TEXT;
+
+-- invites by email (2026-12): worker/src/bots.ts. Run on an existing database, before the code that needs
+-- it, with:
+--   sed -n '/^-- invites by email (2026-12)/,$p' db/schema.sql
+-- (fails with "duplicate column" if run twice).
+ALTER TABLE bot_invites ADD COLUMN email TEXT;  -- who it was sent to, lower case: only an account with it can use the link. Cleared when used or cancelled

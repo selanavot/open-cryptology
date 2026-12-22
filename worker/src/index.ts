@@ -20,7 +20,7 @@ import { apiFulltext, serveText, serveTextPage } from "./fulltext";
 import { indexNowKeyFile, pingIndexNow } from "./indexnow";
 import { siteOrigin, sitemap, textSitemap } from "./seo";
 import { handleAuth, isAuthPath } from "./auth";
-import { botToken, handleBots, isBotsPath } from "./bots";
+import { botToken, handleBots, isBotsPath, pruneInvites } from "./bots";
 import { handleAccount, isAccountPath } from "./account";
 import { handleManuscripts, isManuscriptPath } from "./manuscripts";
 import { handleAgentApi, isAgentApiPath } from "./agentapi";
@@ -567,6 +567,7 @@ export default {
     // Review emails are throttled per upload; this sends one for uploads queued since the last.
     if (env.SITE_URL) ctx.waitUntil(notifyReview(env, env.SITE_URL));
     ctx.waitUntil(pruneBrowserReports(env).then(() => {}, (e) => console.error("browser reports prune failed", e instanceof Error ? e.message : String(e))));
+    ctx.waitUntil(pruneInvites(env).then(() => {}, (e) => console.error("invites prune failed", e instanceof Error ? e.message : String(e))));
     // Old read events (the hourly counts are kept for good).
     ctx.waitUntil(
       prunePaperReads(env)
