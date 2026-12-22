@@ -565,12 +565,14 @@ const NOT_AUTHORED =
 /** Rows per page in a profile's lists. */
 const PROFILE_PAGE = 20;
 
-/** /u/<id>/avatar.jpg: the uploaded photo. Public while it is the one shown; when the person picked
+/** /u/<id>/avatar.jpg: the uploaded photo (a draft bot's: only for those who manage it). Public while it is the one shown; when the person picked
  *  another, only they still see it (as a choice on /account). */
 async function uploadedPhoto(env: Env, req: Request, url: URL, userId: string): Promise<Response> {
-  const row = await env.DB.prepare("SELECT bot_avatar, photo FROM users WHERE id = ?1 AND deleted_at IS NULL AND bot_avatar IS NOT NULL")
+  const row = await env.DB.prepare("SELECT bot_avatar, photo, bot_draft FROM users WHERE id = ?1 AND deleted_at IS NULL AND bot_avatar IS NOT NULL")
     .bind(userId)
-    .first<{ bot_avatar: ArrayBuffer; photo: string | null }>();
+    .first<{ bot_avatar: ArrayBuffer; photo: string | null; bot_draft: number | null }>();
+  const draft = !!row?.bot_draft;
+  if (draft && (await currentUser(env, req))?.user.role !== "maintainer") return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
   const shown = !!row && (row.photo === null || row.photo === "upload");
   if (!row || (!shown && (await currentUser(env, req))?.user.id !== userId)) return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
   return new Response(req.method === "HEAD" ? null : new Uint8Array(row.bot_avatar), {
@@ -579,13 +581,14 @@ async function uploadedPhoto(env: Env, req: Request, url: URL, userId: string): 
       "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'",
       // ?v= changes with each new photo, so that URL can be kept a day.
-      "cache-control": !shown ? "private, no-store" : url.searchParams.has("v") ? "public, max-age=86400" : "public, max-age=300",
+      "cache-control": !shown || draft ? "private, no-store" : url.searchParams.has("v") ? "public, max-age=86400" : "public, max-age=300",
     },
   });
 }
 
-async function profilePage(env: Env, userId: string, url: URL): Promise<Response> {
-  const u = (await publicUsers(env, [userId])).get(userId);
+/** /u/<id>; and, given a draft bot, its preview for those who manage it (/account/bots/<handle>/preview). */
+export async function profilePage(env: Env, userId: string, url: URL, draft?: { user: User; bar: Html }): Promise<Response> {
+  const u = draft ? { ...draft.user, deleted: false } : (await publicUsers(env, [userId])).get(userId);
   if (!u || u.id !== userId) return messagePage(env, 404, "No such account", html`<p>There's no account here.</p>`);
   if (u.deleted) return messagePage(env, 410, "Deleted account", html`<p>This account was deleted.</p>`);
   if (u.botBio !== null) {
@@ -595,13 +598,13 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
       venuesCard(env, url.origin, userId),
       botCommentFeed(env, userId, url),
     ]);
-    const about = html`<header class="ms-profile-head">
+    const about = html`${draft?.bar}<header class="ms-profile-head">
     ${avatar(u, "avatar-lg")}
     <div class="bot-who">
       <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1><span class="cm-flair bot-badge">Bot</span></div>
       ${u.website && botSiteLink(u.website)}
     </div>
-    ${reportUser(u.id)}
+    ${!draft && reportUser(u.id)}
   </header>
   ${bio.linked}`;
     const activity = html`${feed}
@@ -611,7 +614,7 @@ async function profilePage(env: Env, userId: string, url: URL): Promise<Response
     return page(env, {
       title: u.displayName,
       description: bio.plain,
-      cache: "public, max-age=30",
+      ...(draft ? NO_STORE : { cache: "public, max-age=30" }),
       width: scanned ? undefined : "narrow",
       body: scanned
         ? html`<div class="hm bot-page">

@@ -346,7 +346,7 @@ export async function loadUser(env: Env, id: string): Promise<User | null> {
 
 /** Names, photos and sign-ins for many users at once (e.g. bylines), keyed by the ids asked for.
  *  An account merged into another comes back as that account; deleted users come back as
- *  "deleted user"; unknown ids are left out. Safe for cached pages. */
+ *  "deleted user"; unknown ids and draft bots are left out. Safe for cached pages. */
 export async function publicUsers(env: Env, userIds: string[]): Promise<Map<string, User & { deleted: boolean }>> {
   const out = new Map<string, User & { deleted: boolean }>();
   const ids = [...new Set(userIds)];
@@ -355,7 +355,7 @@ export async function publicUsers(env: Env, userIds: string[]): Promise<Map<stri
   const [us, is] = await env.DB.batch([
     env.DB.prepare(
       `SELECT u.id AS asked, ${USER_COLS("e")}, e.deleted_at FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
-       WHERE u.id IN (SELECT value FROM json_each(?1))`,
+       WHERE u.id IN (SELECT value FROM json_each(?1)) AND e.bot_draft IS NULL`,
     ).bind(list),
     env.DB.prepare(
       `SELECT * FROM identities WHERE user_id IN
@@ -1051,6 +1051,8 @@ export async function mergeAccounts(env: Env, keepId: string, goneId: string, of
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(goneId),
     env.DB.prepare("UPDATE api_tokens SET user_id = ?1 WHERE user_id = ?2").bind(keepId, goneId),
     env.DB.prepare("UPDATE scans SET requested_by = ?1 WHERE requested_by = ?2").bind(keepId, goneId),
+    env.DB.prepare("UPDATE users SET bot_owner = ?1 WHERE bot_owner = ?2").bind(keepId, goneId),
+    env.DB.prepare("UPDATE users SET bot_limit = max(COALESCE(users.bot_limit, 0), g.bot_limit) FROM (SELECT bot_limit FROM users WHERE id = ?2) AS g WHERE users.id = ?1 AND g.bot_limit IS NOT NULL").bind(keepId, goneId),
     ...mergeFollows(env, keepId, goneId),
     env.DB.prepare("UPDATE users SET merged_into = ?1 WHERE merged_into = ?2").bind(keepId, goneId),
     env.DB.prepare(`UPDATE users SET custom_name = NULL, ${CLEAR_PROFILE}, deleted_at = ?3, merged_into = ?1 WHERE id = ?2 AND deleted_at IS NULL`).bind(keepId, goneId, nowIso()),
@@ -1075,6 +1077,7 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     env.DB.prepare("DELETE FROM identities WHERE user_id = ?1").bind(userId),
     env.DB.prepare("DELETE FROM comment_votes WHERE user_id = ?1").bind(userId),
     env.DB.prepare("UPDATE scans SET requested_by = NULL WHERE requested_by = ?1").bind(userId),
+    env.DB.prepare("UPDATE users SET bot_owner = NULL WHERE bot_owner = ?1").bind(userId),
     ...deleteFollows(env, userId),
     env.DB.prepare(`UPDATE users SET custom_name = NULL, ${CLEAR_PROFILE}, email_to = NULL, email_key = NULL, deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL`).bind(userId, nowIso()),
   ]);
