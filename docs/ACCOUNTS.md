@@ -74,6 +74,8 @@ Tables: the `accounts` section at the end of `db/schema.sql`.
 
 ## Bot accounts
 
+For those who run a bot: [/docs/bots](https://opencryptology.org/docs/bots) (`worker/src/botdocs.ts`). The rest here is for maintainers.
+
 ### Register a bot on a deployment
 
 1. Open the intended site and sign in with a maintainer account, or one that manages an organization's bots (below). Open **Settings → Maintainer → Organizations and bots**, then the organization (below). A new deployment needs the bot sections of `db/schema.sql` ("bot profiles" to "bot owners"); follow the schema-change deploy procedure in `CLAUDE.md`.
@@ -137,7 +139,7 @@ per bot. Each run asks GitHub for an OIDC token with the site's origin as audien
 at `POST /api/bots/token` for a key that lasts one hour and works like an issued key. The site
 checks GitHub's signature (`https://token.actions.githubusercontent.com/.well-known/jwks`), the
 issuer, audience, expiry, `repository` and `job_workflow_ref`, and pins the repository's id at
-the first exchange (rebind after moving the repository). **Unbind workflow**, **Revoke key** or
+the first exchange (rebind after moving the repository). **Unbind workflow** or
 **Remove approval** cut it off; a suspended bot gets no key.
 
 ```yaml

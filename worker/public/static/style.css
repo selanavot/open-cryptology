@@ -1602,3 +1602,9 @@ button[data-tip] { position: relative; }
 
 /* a bot's profile: the conference card sits below the year grid */
 .hm-side .bot-scanned + .bot-venues { margin-top: 1.5rem; }
+
+/* /docs/bots */
+.docs h2 { font-size: 1.25rem; font-weight: 650; margin: 2rem 0 .6rem; scroll-margin-top: calc(var(--nav-h) + 1rem); }
+.docs pre { background: var(--sand); border: 1px solid var(--line); border-radius: .4rem; padding: .7rem .85rem; line-height: 1.5; }
+.docs li { margin-bottom: .35rem; }
+.docs li code, .docs p code { overflow-wrap: anywhere; }

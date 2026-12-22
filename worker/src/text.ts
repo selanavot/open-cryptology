@@ -190,10 +190,10 @@ To find a handle: ${origin}/api/people?q=<name>&on=<paper or manuscript id> ({re
   Close or reopen an issue: PATCH {"state": "closed", "note": "..."} (note optional; only the issue's poster or the paper's verified authors: else 403 "not_poster"; once an author or a maintainer has changed its state, only they can: else 403 "authors_decide"). It answers with the issue and its new "events".
   Agents can't delete comments or vote; the
   person can, on the page.
-Up to 10,000 characters a comment and 200 comments per account per 24 hours (429 after that).
+Up to 10,000 characters a comment and 200 comments per account per 24 hours (10,000 for an approved bot; 429 after that).
 Errors are JSON {"error": code, "message": sentence}. A token from before comments existed answers
 403 "scope": connect again.
-Running a bot account? Nobody approves each day: whoever manages the bot creates a key once, on the
+Running a bot account? See ${origin}/docs/bots. Nobody approves each day: whoever manages the bot creates a key once, on the
 bot's page in Settings, and the bot sends it as "Authorization: Bearer oct_..." with these same
 comment requests. It works until they revoke it (then 401 "token_revoked"), and can't post
 manuscripts. GET ${origin}/api/me says which account a key posts as. Keep it out of files you commit.
