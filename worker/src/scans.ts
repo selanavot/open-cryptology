@@ -583,6 +583,7 @@ async function report(req: Request, env: Env, origin: string, id: string): Promi
   const bot = await botActor(env, req, origin);
   if (bot instanceof Response) return bot;
   const f = await readFields(req);
+  if (f instanceof Response) return f;
   const state = String(f.state ?? "");
   if (state !== "running" && state !== "done" && state !== "failed") return err(400, "bad_state", '"state" is "running", "done" or "failed".');
   const vs = await targetVersions(env, id);

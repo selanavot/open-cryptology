@@ -1341,16 +1341,20 @@ function threadJson(origin: string, t: Thread, url: URL) {
   };
 }
 
-/** A JSON body as an object ({} if it isn't one). Form-encoded bodies work too. */
-export async function readFields(req: Request): Promise<Record<string, unknown>> {
+/** The request's JSON object (or form-encoded fields), or the error to send. */
+export async function readFields(req: Request): Promise<Record<string, unknown> | Response> {
   const type = (req.headers.get("content-type") ?? "").toLowerCase();
   try {
-    if (type.includes("form")) return Object.fromEntries((await req.formData()).entries());
-    const o = JSON.parse(await req.text());
-    return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+    if (type.includes("multipart/form-data")) return Object.fromEntries((await req.formData()).entries());
+    const text = await req.text();
+    // curl -d calls JSON a form unless told otherwise.
+    if (type.includes("form") && !/^\s*[{[]/.test(text)) return Object.fromEntries(new URLSearchParams(text));
+    const o = JSON.parse(text);
+    if (o && typeof o === "object" && !Array.isArray(o)) return o as Record<string, unknown>;
   } catch {
-    return {};
+    // not JSON
   }
+  return err(400, "bad_json", "The request's body must be a JSON object. Check its quotes, commas and backslashes (write \\\\ for each \\ in TeX).");
 }
 
 async function api(req: Request, env: Env, url: URL): Promise<Response> {
@@ -1368,6 +1372,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const who = await tokenActor(env, req, origin, "comments");
     if (who instanceof Response) return who;
     const f = await readFields(req);
+    if (f instanceof Response) return f;
     const r = await addComment(env, who.user, target, {
       state: typeof f.state === "string" ? f.state : f.state == null ? undefined : "?",
       body: typeof f.body === "string" ? f.body : "",
@@ -1393,6 +1398,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   const who = await tokenActor(env, req, origin, "comments");
   if (who instanceof Response) return who;
   const f = await readFields(req);
+  if (f instanceof Response) return f;
   const edit = f.body !== undefined || f.title !== undefined || f.kind !== undefined || f.severity !== undefined;
   const status = f.state !== undefined;
   if (!edit && !status)

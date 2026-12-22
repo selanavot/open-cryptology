@@ -132,7 +132,7 @@ per bot. Each run asks GitHub for an OIDC token with the site's origin as audien
 at `POST /api/bots/token` for a key that lasts one hour and works like an issued key. The site
 checks GitHub's signature (`https://token.actions.githubusercontent.com/.well-known/jwks`), the
 issuer, audience, expiry, `repository` and `job_workflow_ref`, and pins the repository's id at
-the first exchange (rebind after moving the repository). **Unbind workflow**, **Revoke key** or
+the first exchange (rebind after moving the repository). **Unbind workflow** or
 **Remove approval** cut it off; a suspended bot gets no key.
 
 ```yaml
