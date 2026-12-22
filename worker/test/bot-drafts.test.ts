@@ -142,6 +142,9 @@ test("a bot's page says who runs it, and the owner's page lists its visible bots
   const page = await t.text(`/u/${ORG}`);
   assert.match(page, /id="bots"[^]*href="\/u\/bot-reader"[^]*Quiet Reader[^]*Reads proofs\./);
   assert.doesNotMatch(page, /Hidden Bot/);
+  // the same header as a bot's, and what it says about itself below, in paragraphs
+  t.d1.run("UPDATE users SET status = ?1, website = 'https://artemis.example' WHERE id = ?2", "A **lab**.\nSecond part.", ORG);
+  assert.match(await t.text(`/u/${ORG}`), /class="ms-profile-head"[^]*artemis\.example[^]*<\/header>\s*<p class="bot-bio">A <strong>lab<\/strong>\.<\/p><p class="bot-bio">Second part\.<\/p>/);
   assert.match(await t.text("/api/people?q=artemis"), new RegExp(ORG));
   t.d1.run("UPDATE users SET suspended_at = ?1 WHERE id = ?2", new Date().toISOString(), ORG);
   assert.doesNotMatch(await t.text("/u/bot-reader"), /Run by/);

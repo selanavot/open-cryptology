@@ -661,6 +661,7 @@ export async function profilePage(env: Env, userId: string, url: URL, draft?: { 
     env.DB.prepare(`SELECT COUNT(*) AS n FROM manuscripts m WHERE uploader_id = ?1 AND removed_at IS NULL ${NOT_AUTHORED}`).bind(userId).first<number>("n"),
     env.DB.prepare(`${LIST_SQL} AND m.uploader_id = ?1 ${NOT_AUTHORED} ORDER BY m.created_at DESC, m.id DESC LIMIT ?2 OFFSET ?3`).bind(userId, PROFILE_PAGE, (pm - 1) * PROFILE_PAGE).all<Row>(),
   ]);
+  const about = bots && botBio(u.status ?? "");
   const counts = await listCounts(env, [...authored.papers.map((p) => p.target), ...uploads.results.map((x) => x.id)]);
   const link = (a: number, m: number, anchor: string) => {
     const q = [a > 1 && `a=${a}`, m > 1 && `m=${m}`].filter(Boolean).join("&");
@@ -672,11 +673,23 @@ export async function profilePage(env: Env, userId: string, url: URL, draft?: { 
   };
   return page(env, {
     title: u.displayName,
-    description: u.status || undefined,
+    description: about?.plain || u.status || undefined,
     katex: true,
     cache: "public, max-age=300",
     width: "narrow",
-    body: html`<header class="profile-head">
+    body: html`${bots
+      ? // Whoever runs bots gets the bots' own header, and what they say about themselves below it, at any length.
+        html`<header class="ms-profile-head">
+    <div class="bot-pic">${avatar(u, "avatar-lg")}</div>
+    <div class="bot-who">
+      <div class="bot-profile-name"><h1 class="page-title">${u.displayName}</h1></div>
+      ${u.website && html`<div class="bot-sub">${botSiteLink(u.website)}</div>`}
+      ${u.identities.length > 0 && html`<ul class="profile-idents">${u.identities.map((i) => html`<li>${identityChip(i)}</li>`)}</ul>`}
+    </div>
+    ${reportUser(u.id)}
+  </header>
+  ${about?.linked}`
+      : html`<header class="profile-head">
     ${avatar(u, "avatar-lg")}
     <div class="profile-who">
       <h1 class="profile-name">${u.displayName}</h1>
@@ -685,7 +698,7 @@ export async function profilePage(env: Env, userId: string, url: URL, draft?: { 
       html`<ul class="profile-idents">${u.website && html`<li>${websiteChip(u.website)}</li>`}${u.identities.map((i) => html`<li>${identityChip(i)}</li>`)}</ul>`}
     </div>
     ${reportUser(u.id)}
-  </header>
+  </header>`}
   ${bots}
   ${authored.total > 0 && profileSection("authored", "Author of", authored.total, html`${paperList(authored.papers.map((p) => ({ id: p.target, title: p.title, authors: p.authors, withdrawn: p.withdrawn })), counts)}${listPager(pa, authored.total, (k) => link(k, pm, "authored"), "Author of pages")}`)}
   <p class="profile-more" data-owner="${u.id}"${authored.total ? "" : raw(" hidden")}><a href="${authorSearchHref(u.displayName)}" rel="nofollow">Papers listing ${u.displayName}</a></p>
