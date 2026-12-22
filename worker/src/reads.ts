@@ -257,8 +257,7 @@ export function activityChart(r: Pick<Reads, "ends" | "counts" | "first">, o: Ch
   const day = (end: number) => citations ? shortDay(new Date(end).toISOString()) : endDay(end);
   const peak = Math.max(1, ...r.counts);
   // each chart has its own scale: on one shared by a list, a single busy paper flattens all the others
-  const top = o.axes && !citations ? niceMax(peak) : peak;
-  const low = citations ? Math.min(peak - 1, ...r.counts) : 0;
+  const top = o.axes ? niceMax(peak) : peak;
   const left = o.axes ? 4 + 6.2 * String(fmtInt(top)).length : 2;
   const right = o.axes ? 4 : 2;
   const bottom = o.axes ? 16 : 2;
@@ -267,7 +266,7 @@ export function activityChart(r: Pick<Reads, "ends" | "counts" | "first">, o: Ch
   const n = r.counts.length;
   const step = n > 1 ? w / (n - 1) : w;
   const x = (i: number) => left + (n > 1 ? i * step : w / 2);
-  const y = (v: number) => topPad + h - ((v - low) / (top - low)) * h;
+  const y = (v: number) => topPad + h - (v / top) * h;
   const pts = r.counts.map((v, i) => [x(i), y(v)] as [number, number]);
   // the wave rises from the end of the last window before the paper arrived
   const from = Math.max(0, r.first - 1);
@@ -294,12 +293,14 @@ export function activityChart(r: Pick<Reads, "ends" | "counts" | "first">, o: Ch
     : "";
   const axes = o.axes
     ? `<line class="rc-grid" x1="${left}" x2="${left + w}" y1="${topPad}" y2="${topPad}"/><line class="rc-base" x1="${left}" x2="${left + w}" y1="${base}" y2="${base}"/>` +
-      `<text x="${left - 4}" y="${topPad + 3.5}" text-anchor="end">${fmtInt(top)}</text><text x="${left - 4}" y="${base + 3.5}" text-anchor="end">${fmtInt(low)}</text>` +
-      `<text x="${left}" y="${o.height - 2}">${day(r.ends[0])}</text>` +
+      `<text x="${left - 4}" y="${topPad + 3.5}" text-anchor="end">${fmtInt(top)}</text><text x="${left - 4}" y="${base + 3.5}" text-anchor="end">0</text>` +
+      `<text x="${x(0).toFixed(1)}" y="${o.height - 2}" text-anchor="${n === 1 ? "middle" : "start"}">${day(r.ends[0])}</text>` +
       (n > 1 ? `<text x="${left + w}" y="${o.height - 2}" text-anchor="end">${day(r.ends[n - 1])}</text>` : "")
     : "";
+  // A lone citation snapshot has a date and a total, but no trend or area.
+  const paths = citations && n === 1 ? "" : `${before}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>`;
   return html`<svg class="reads-chart${o.axes ? "" : " spark"}" viewBox="0 0 ${o.width} ${o.height}" width="${o.width}" height="${o.height}" role="img" aria-label="${o.label}">${raw(
-    `${axes}${before}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>${days.join("")}`,
+    `${axes}${paths}${days.join("")}`,
   )}</svg>`;
 }
 

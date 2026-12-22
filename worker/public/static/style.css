@@ -1435,6 +1435,7 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 .metric-key strong { color: var(--text); font-weight: 600; }
 #chart-citations .rc-day circle { opacity: 1; r: 1.8px; }
 #chart-citations .rc-day:hover circle { r: 3px; }
+#chart-citations .rc-day:only-of-type circle { r: 3.2px; stroke: var(--nav); stroke-width: 2px; }
 @media (max-width: 767.98px) {
   .paper-metrics { max-width: 360px; }
   .paper-metrics .reads-chart { width: 100%; }

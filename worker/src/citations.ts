@@ -40,12 +40,17 @@ export type Citations = NonNullable<Awaited<ReturnType<typeof paperCitations>>>;
 
 function citationHistory(c: Citations): Html {
   const previous = c.weekly.at(-2);
-  if (!previous) return html`<p class="metric-key">No weekly comparison yet.</p>`;
-  const change = c.total - previous.total;
+  let comparison: Html | undefined;
+  if (previous) {
+    const change = c.total - previous.total;
+    comparison = html`<span><i class="rs-key week"></i><strong>${change > 0 ? "+" : ""}${fmtInt(change)}</strong> since ${shortDay(previous.fetched_at)}</span>`;
+  }
   const counts = c.weekly.map((s) => s.total);
   const ends = c.weekly.map((s) => Date.parse(s.fetched_at));
-  const label = `Weekly citation totals from ${c.weekly[0].fetched_at.slice(0, 10)} to ${c.fetched_at.slice(0, 10)}: ${counts.join(", ")}`;
-  return html`<div class="metric-key">Total citations <span><i class="rs-key week"></i><strong>${change > 0 ? "+" : ""}${fmtInt(change)}</strong> since ${shortDay(previous.fetched_at)}</span></div>
+  const label = previous
+    ? `Weekly citation totals from ${c.weekly[0].fetched_at.slice(0, 10)} to ${c.fetched_at.slice(0, 10)}: ${counts.join(", ")}`
+    : `${fmtInt(c.total)} ${c.total === 1 ? "citation" : "citations"} on ${c.fetched_at.slice(0, 10)}`;
+  return html`<div class="metric-key">Total citations ${comparison}</div>
     ${activityChart({ counts, ends, first: 0 }, { width: 260, height: 78, axes: true, recent: 2, label }, "citations")}`;
 }
 
