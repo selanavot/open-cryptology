@@ -54,11 +54,11 @@ function citationHistory(c: Citations): Html {
     ${activityChart({ counts, ends, first: 0 }, { width: 260, height: 78, axes: true, recent: 2, label }, "citations")}`;
 }
 
-/** Native radio controls keep the charts switchable by keyboard and without JavaScript. */
+/** For a paper with at least one citation: like reads, a zero isn't shown.
+ *  Native radio controls keep the charts switchable by keyboard and without JavaScript. */
 export function citationBlock(c: Citations, reads?: Reads | null): Html {
   const count = html`<span class="rs"><strong>${fmtInt(c.total)}</strong><span class="rs-label">${c.total === 1 ? "Citation" : "Citations"}</span></span>`;
   const date = c.fetched_at.slice(0, 10);
-  const href = c.total ? c.citing_papers_url : c.url;
   return html`<div class="paper-metrics">
     ${reads ? html`<div class="metric-switch" role="group" aria-label="Chart to show">
       <input type="radio" id="metric-reads" name="paper-metric" aria-controls="chart-reads" checked>
@@ -69,7 +69,7 @@ export function citationBlock(c: Citations, reads?: Reads | null): Html {
     <div id="chart-reads">${readsBlock(reads, true)}</div>` : count}
     <div id="chart-citations">${citationHistory(c)}</div>
     <div class="metric-source">
-      <a href="${href}" rel="noopener" title="${c.total ? "See citing papers on Semantic Scholar" : "View paper on Semantic Scholar"}">Semantic Scholar citations ↗</a>
+      <a href="${c.citing_papers_url}" rel="noopener" title="See citing papers on Semantic Scholar">Semantic Scholar citations ↗</a>
       <time datetime="${c.fetched_at}" title="Citation count last checked">${date}</time>
     </div>
   </div>`;

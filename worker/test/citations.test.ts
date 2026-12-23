@@ -21,24 +21,25 @@ async function metadata(t: TestWorker) {
   return (await t.get(`/api/papers/${id}`)).json() as Promise<{ citations: Citations | null; publications: unknown[] }>;
 }
 
-test("paper and API distinguish zero citations from unknown, even with no reads", async () => {
+test("the paper page leaves out zero citations, while the API tells zero from unknown", async () => {
   const t = await testWorker();
   t.paper(id, ["Ada"]);
+  t.d1.run("UPDATE papers SET submitted = '2024-01-27'");
   assert.equal((await metadata(t)).citations, null);
-  assert.doesNotMatch(await t.text(`/${id}`), /Semantic Scholar/);
-  add(t, "2026-12-21", 0);
-  const page = await t.text(`/${id}`);
-  assert.match(page, /<strong>0<\/strong><span class="rs-label">Citations/);
-  assert.ok(page.includes(`href="${url}"`));
-  assert.doesNotMatch(page, /metric-switch/);
-  assert.match(page, /aria-label="0 citations on 2026-12-21"/);
-  const chart = citationChart(page);
-  const baseline = chart.match(/<line class="rc-base" [^>]*y1="([\d.]+)"/)?.[1];
-  const zero = chart.match(/<circle [^>]*cy="([\d.]+)"/)?.[1];
-  assert.ok(baseline && zero && Number(zero) === Number(baseline));
-  const dateX = chart.match(/<text x="([\d.]+)" [^>]*text-anchor="middle">Dec 21<\/text>/)?.[1];
-  assert.ok(dateX && chart.includes(`<circle cx="${dateX}"`));
+  add(t, "2026-12-14", 0);
   assert.equal((await metadata(t)).citations?.total, 0);
+  assert.doesNotMatch(await t.text(`/${id}`), /Semantic Scholar|paper-metrics/);
+  // With reads, only the reads block shows.
+  t.d1.run("INSERT INTO paper_hourly_reads VALUES (?1, ?2, 5, 2)", id, hourOf(windowsEnd() - DAY_MS));
+  const page = await t.text(`/${id}`);
+  assert.match(page, /class="paper-reads-head"/);
+  assert.doesNotMatch(page, /Semantic Scholar|metric-switch/);
+  // The first citation brings the block, without a chart switch when there are no reads.
+  t.d1.run("DELETE FROM paper_hourly_reads");
+  add(t, "2026-12-21", 1);
+  const cited = await t.text(`/${id}`);
+  assert.match(cited, /<strong>1<\/strong><span class="rs-label">Citation</);
+  assert.doesNotMatch(cited, /metric-switch/);
   t.d1.run("UPDATE papers SET withdrawn = 1");
   assert.equal((await metadata(t)).citations, null);
   assert.doesNotMatch(await t.text(`/${id}`), /Semantic Scholar/);

@@ -42,7 +42,7 @@ export function recordBody(r: RecordBody): Html {
     </div>
     ${r.note}
     ${r.versions}
-    ${r.citations ? citationBlock(r.citations, r.reads) : r.reads && readsBlock(r.reads)}
+    ${r.citations?.total ? citationBlock(r.citations, r.reads) : r.reads && readsBlock(r.reads)}
     <div class="meta-links">
       ${r.links}
     </div>
