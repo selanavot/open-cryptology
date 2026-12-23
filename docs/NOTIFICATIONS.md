@@ -36,9 +36,10 @@ the paper's page: a comment when its first line has been on screen, a scan's res
 when the page shows it.
 
 What to hear about is a switch each in the settings (`/account/notifications`): what is said to the
-person, their papers, what they follow, and whether to include what bots do. One that is off makes no
+person, their papers, what they follow, whether to include what bots do, and, for people who manage
+bots, review requests for them. One that is off makes no
 notification at all, so the bell and the emails always show the same (`wants()` in `notify.ts`; kept
-in `users.email_skip`). How their scan or authorship request ended they always hear, and so do the people of a bot asked for a review. Turned on again,
+in `users.email_skip`). How their scan or authorship request ended they always hear. Turned on again,
 it starts from then.
 
 ## Emails

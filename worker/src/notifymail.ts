@@ -99,16 +99,17 @@ export async function setEmails(env: Env, userId: string, on: boolean): Promise<
   ]);
 }
 
-/** Save the choices in the settings: what to hear of (`types`), and for someone with an address, the
+/** Save the choices in the settings: what to hear of (`types`; of `shown`, the ones the form had), and for someone with an address, the
  *  emails (`to` null: none). False when `to` isn't one of their addresses, or `every` isn't one of the
  *  choices. */
-export async function saveNotifyChoice(env: Env, userId: string, c: { types: string[]; email?: { to: string | null; every: number } }): Promise<boolean> {
+export async function saveNotifyChoice(env: Env, userId: string, c: { types: string[]; shown: string[]; email?: { to: string | null; every: number } }): Promise<boolean> {
   const e = c.email;
   if (e && !EVERY.some(([m]) => m === e.every)) return false;
   if (e && e.to !== null && !(await notifyChoice(env, userId)).addresses.includes(e.to)) return false;
   if (e) await setEmails(env, userId, e.to !== null);
+  const { skip } = await notifyChoice(env, userId);
   await env.DB.prepare("UPDATE users SET email_skip = ?2, email_every = COALESCE(?3, email_every), email_to = COALESCE(?4, email_to) WHERE id = ?1")
-    .bind(userId, TYPES.map(([k]) => k).filter((k) => !c.types.includes(k)).join(" ") || null, e?.every ?? null, e?.to ?? null)
+    .bind(userId, TYPES.map(([k]) => k).filter((k) => (c.shown.includes(k) ? !c.types.includes(k) : skip.has(k))).join(" ") || null, e?.every ?? null, e?.to ?? null)
     .run();
   return true;
 }

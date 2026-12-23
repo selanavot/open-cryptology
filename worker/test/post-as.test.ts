@@ -238,3 +238,24 @@ test("Request review: the bot's own report of the copy we serve answers it; an o
   await report({ state: "done" });
   assert.deepEqual([open(), told()], [0, 1]);
 });
+
+test("review requests can be turned off by the people who manage bots, for the bell and the emails", async () => {
+  const { t, org, ann, bob } = await setup();
+  t.d1.run("INSERT INTO versions (paper_id, stamp, r2_key, sha256, size, source, captured_at, added_at) VALUES (?1, '20250901T080000Z', 'k', 's', 1000, 'wayback', '2025-09-01T08:00:00Z', '2025-09-01T08:00:00Z')", ID);
+  t.d1.run("UPDATE papers SET pdf_key = 'k', pdf_sha256 = 's' WHERE id = ?1", ID);
+  const page = (who: Who) => t.text("/account/notifications", who);
+  const save = (who: Who, types: string[], asks = true) =>
+    t.fetch("/account/notifications", { method: "POST", who, body: new URLSearchParams([["action", "notifications"], ...(asks ? [["asks", "1"]] : []), ...types.map((k) => ["type", k])]) });
+  const skip = () => t.d1.rows<{ s: string | null }>("SELECT email_skip AS s FROM users WHERE id = ?1", ann.id)[0].s;
+  for (const who of [ann, org]) assert.match(await page(who), /Review requests for your bots[^]*?value="asks" checked/, "on by default");
+  assert.doesNotMatch(await page(bob), /Review requests for your bots/, "no bots, no choice");
+
+  await save(ann, ["you", "papers", "following", "bots"]);
+  assert.equal(skip(), "asks");
+  assert.doesNotMatch(await page(ann), /value="asks" checked/);
+  await save(ann, ["you", "papers", "following"], false);
+  assert.equal(skip(), "bots asks", "a form without the choice leaves it");
+  await t.form(`/${ID}/scans`, { bot: "bot-reader" }, bob);
+  assert.deepEqual(t.d1.rows<{ user_id: string }>("SELECT user_id FROM notifications WHERE kind = 'ask'").map((x) => x.user_id), [org.id]);
+  assert.match(await (await t.get(`/${ID}/scans`, ann)).text(), /1 review request/, "still there to see");
+});
