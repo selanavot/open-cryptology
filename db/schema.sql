@@ -658,7 +658,7 @@ CREATE INDEX IF NOT EXISTS follows_target ON follows(target, post);
 CREATE TABLE IF NOT EXISTS notifications (
   id       INTEGER PRIMARY KEY,
   user_id  TEXT NOT NULL,                    -- whose notification: users.id
-  key      TEXT NOT NULL,                    -- 'c:<comment>' | 'e:<event>' | 'a:<author_log>' | 's:<scan>:...' | 'q:<scan>:...'
+  key      TEXT NOT NULL,                    -- 'c:<comment>' | 'e:<event>' | 'a:<author_log>' | 's:<scan>:...' | 'q:<review request>:...' | 'r:<review request>:...'
   grp      TEXT NOT NULL,
   kind     TEXT NOT NULL,                    -- post | reply | reply_you | mention | state | version | withdrawn | scan | ask | author
   target   TEXT NOT NULL,
@@ -811,3 +811,21 @@ ALTER TABLE api_tokens ADD COLUMN name TEXT;  -- a bot's lasting key, as its man
 --   sed -n '/^-- retired bots (2026-12)/,$p' db/schema.sql
 -- (fails with "duplicate column" if run twice).
 ALTER TABLE users ADD COLUMN bot_retired_at TEXT;  -- when those who manage the bot retired it: its page and comments stay, and it does nothing more
+
+-- review requests (2026-12): worker/src/requests.ts. Run on an existing database, before the code that needs
+-- it, with:
+--   sed -n '/^-- review requests (2026-12)/,$p' db/schema.sql
+-- (every statement is idempotent).
+-- Who asked a bot that takes no runs itself to review a paper: one row per person, bot and paper. Who asked is
+-- never shown, and never sent to anyone; the bot's people see how many.
+CREATE TABLE IF NOT EXISTS review_requests (
+  id            INTEGER PRIMARY KEY,
+  bot_id        TEXT NOT NULL,               -- users.id ('bot-<handle>')
+  target        TEXT NOT NULL,               -- '2024/123' (ePrint paper) or '2026-11-15/3' (manuscript)
+  user_id       TEXT,                        -- users.id of who asked; null once that account is deleted
+  requested_at  TEXT NOT NULL,
+  closed        TEXT,                        -- null while open | done (the bot read it) | ignored (its people said so)
+  closed_at     TEXT,
+  UNIQUE (user_id, bot_id, target)
+);
+CREATE INDEX IF NOT EXISTS review_requests_open ON review_requests(bot_id, target) WHERE closed IS NULL;

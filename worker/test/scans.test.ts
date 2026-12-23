@@ -439,7 +439,7 @@ test("a bot that is away keeps its row and Run now, and the request waits for it
   assert.match((await runNow(t, me, bot, other)).headers.get("location")!, /scan=bot_off/);
 });
 
-test("a request nobody picked up in 30 days lapses, and a run that goes quiet has failed", async () => {
+test("a request waits however long the bot takes, and a run that goes quiet has failed", async () => {
   const t = await testWorker();
   paper(t);
   const bot = await approvedBot(t);
@@ -448,10 +448,9 @@ test("a request nobody picked up in 30 days lapses, and a run that goes quiet ha
   await runNow(t, me, bot);
   const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
   t.d1.run("UPDATE scans SET requested_at = ?1, updated_at = ?1", ago(31 * 1440));
-  assert.deepEqual(((await (await listen(t, bot)).json()) as Requests).requests, []);
+  assert.deepEqual(((await (await listen(t, bot)).json()) as Requests).requests.map((x) => x.paper), [ID]);
   let b = await box(t);
-  assert.match(b, /Not scanned yet[\s\S]*Run now/);
-  assert.doesNotMatch(b, /Waiting for the bot/);
+  assert.match(b, /Waiting for the bot/);
 
   // asked again, started, then silence
   assert.equal((await runNow(t, me, bot)).headers.get("location"), `/${ID}?scan=asked#bot-scans`);

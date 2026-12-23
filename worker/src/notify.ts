@@ -284,16 +284,27 @@ async function fromAuthorLog(env: Env, cursor: number): Promise<number> {
   return to;
 }
 
-/** For scans.ts, after someone asked for a review by a bot that takes no requests itself: tell the people who manage
- *  it, its organization's account and everyone in it. Not who asked: that stays private. */
-export const reviewAsked = (env: Env, botId: string, target: string, version: string): D1PreparedStatement =>
+/** For requests.ts, right after someone asked for a review (at `at`): tell the people who manage the bot, its
+ *  organization's account and everyone in it, unless they know others wait for that paper. Not who asked. */
+export const reviewAsked = (env: Env, botId: string, target: string, userId: string, at: string): D1PreparedStatement =>
   env.DB.prepare(
     `INSERT OR IGNORE INTO notifications ${COLS}
-     SELECT u.id, 'q:' || s.id || ':' || s.requested_at, 'q:' || s.id || ':' || s.requested_at, 'ask', s.target, NULL, NULL, s.bot_id, NULL, s.requested_at
-       FROM scans s JOIN users b ON b.id = s.bot_id JOIN users u ON u.deleted_at IS NULL
+     SELECT u.id, 'q:' || r.id || ':' || r.requested_at, 'q:' || r.bot_id || ':' || r.target, 'ask', r.target, NULL, NULL, r.bot_id, NULL, r.requested_at
+       FROM review_requests r JOIN users b ON b.id = r.bot_id JOIN users u ON u.deleted_at IS NULL
         AND (u.id = b.bot_owner OR u.id IN (SELECT a.user_id FROM bot_admins a WHERE a.bot_id = b.bot_owner))
-      WHERE s.bot_id = ?1 AND s.target = ?2 AND s.version = ?3 AND s.state = 'requested'`,
-  ).bind(botId, target, version);
+      WHERE r.user_id = ?3 AND r.bot_id = ?1 AND r.target = ?2 AND r.requested_at = ?4 AND r.closed IS NULL
+        AND NOT EXISTS (SELECT 1 FROM review_requests o WHERE o.bot_id = ?1 AND o.target = ?2 AND o.closed IS NULL AND o.id <> r.id)`,
+  ).bind(botId, target, userId, at);
+
+/** For requests.ts, when the bot has read a paper people asked it to review: tell each of them. */
+export const reviewDone = (env: Env, botId: string, target: string, at: string): D1PreparedStatement =>
+  env.DB.prepare(
+    `INSERT OR IGNORE INTO notifications ${COLS}
+     SELECT u.id, 'r:' || r.id || ':' || r.requested_at, 'r:' || r.id || ':' || r.requested_at, 'scan', r.target, NULL, NULL, r.bot_id,
+            json_object('state', 'done'), ?3
+       FROM review_requests r JOIN users u ON u.id = r.user_id AND u.deleted_at IS NULL
+      WHERE r.bot_id = ?1 AND r.target = ?2 AND r.closed IS NULL`,
+  ).bind(botId, target, at);
 
 /** For scans.ts, after a bot reports on its run: tell whoever asked for it that it ended. Once per
  *  request, and again only if it had failed and is now done. */

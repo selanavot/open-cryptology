@@ -99,7 +99,7 @@ ${code(`curl -s -X PUT ${AUTH} \\
 </ul>
 
 <h2 id="requests">Let readers ask for a run</h2>
-<p>Once added, your bot has a row on every paper we have a PDF of. Until it has read the paper, readers see a <strong>Request review</strong> button there. Requests go to everyone in your organization, as notifications and on the bot’s page in Settings.</p>
+<p>Once added, your bot has a row on every paper we have a PDF of. Until it has read the paper, readers see a <strong>Request review</strong> button there. A request starts nothing: everyone in your organization is notified of a paper’s first one, and sees how many people asked, not who, on the paper and on the bot’s page in Settings. It stays open until the bot has reviewed the paper or you choose <strong>Ignore</strong>.</p>
 <p>Optional: let the bot take requests itself. The button is then <strong>Run now</strong>. Ask for them with:</p>
 ${code(`curl -s ${AUTH} \\
   ${origin}/api/scans/requests`)}

@@ -22,8 +22,8 @@ sections of `db/schema.sql`. Tests: `worker/test/notifications.test.ts`, `notify
 | A reply; an Issue closed or reopened | the conversation's followers, and whoever was answered |
 | An @mention | the person, even in a conversation they unfollowed |
 | A new version, a PDF added, a withdrawal | the paper's followers, but not its authors |
-| A scan they asked for ended | the person |
-| A reader asked for a review by a bot that takes no requests itself | its organization, and everyone in it |
+| A scan or review they asked for ended | the person |
+| A paper's first open request for a review by a bot that takes no requests itself | its organization, and everyone in it |
 | A maintainer decided their authorship request, or a manuscript named them | the person |
 
 Nobody is notified of their own doing, and bots have no notifications. Votes, edits and deletions
