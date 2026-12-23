@@ -8,6 +8,7 @@
 // /<id>/scans, and a copy is a version number ("2") where a paper's is a stamp.
 //   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?, finished_at?, comments?}
 //   GET  /api/scans/requests      an approved bot: the runs people asked it for (it polls this)
+//   GET  /api/review-requests     an approved bot: the papers people want it to review (Request review), with how many asked
 //   GET  /api/papers/<id>/scans   anyone: the box as JSON
 // Only a bot's report says what it read: a post alone gets it a row ("Left 1 comment"), with no tick.
 // A scan may list the comments its run left ("comments"): the row then says where they went
@@ -51,7 +52,7 @@ import { siteOrigin } from "./seo";
 import { SEVERITY } from "./levels";
 import { cached, gridHead, papersWord, tiles, yearStats, type YearStat } from "./years";
 import { scanEnded } from "./notify";
-import { answered, askedBy, askReview, ignoreRequests, requestsWord, waiting } from "./requests";
+import { answered, askedBy, askReview, ignoreRequests, requestsWord, waiting, wanted } from "./requests";
 
 /** Runs a day one account may ask a given bot for. AI Reviewer's cost its operator about $8 each. */
 export const RUNS_PERSON: Record<string, number> = { "bot-ai-reviewer": 5 };
@@ -455,18 +456,24 @@ export function scansSection(s: Scans, url?: URL): Html {
 const PAGE_RE = /^\/(\d{4}(?:-\d{2}-\d{2})?)\/(\d{1,6})\/scans(\/comments)?$/;
 const API_RE = /^\/api\/(?:papers\/(?=\d{4}\/)|manuscripts\/(?=\d{4}-))(\d{4}(?:-\d{2}-\d{2})?)\/(\d{1,6})\/scans\/?$/;
 const REQUESTS = "/api/scans/requests";
+const REVIEW_REQUESTS = "/api/review-requests";
+const REVIEW_REQUESTS_PAGE = 100;
 const SCANNED_RE = /^\/u\/(bot-[a-z0-9][a-z0-9-]{0,39})\/scanned\/(\d{4})$/;
-export const isScansPath = (path: string): boolean => PAGE_RE.test(path) || API_RE.test(path) || path === REQUESTS || SCANNED_RE.test(path);
+export const isScansPath = (path: string): boolean => PAGE_RE.test(path) || API_RE.test(path) || path === REQUESTS || path === REVIEW_REQUESTS || SCANNED_RE.test(path);
 
 const NO_STORE = { "cache-control": "no-store" };
 const versionUrl = (origin: string, target: string, stamp: string) => (isManuscriptId(target) ? `${origin}/${target}/v${stamp}.pdf` : `${origin}/${target}/versions/${stamp}.pdf`);
 /** What a scan is of, as the API names it (as in /api/events): {paper: id} or {manuscript: id}. */
 const named = (target: string) => (isManuscriptId(target) ? { manuscript: target } : { paper: target });
+/** The same, with where to read it. */
+const linked = (origin: string, target: string) =>
+  isManuscriptId(target) ? { manuscript: target, manuscript_url: `${origin}/api/manuscripts/${target}` } : { paper: target, paper_url: `${origin}/api/papers/${target}` };
 
 export async function handleScans(req: Request, env: Env, url: URL): Promise<Response> {
   const origin = siteOrigin(env, url);
   const isGet = req.method === "GET" || req.method === "HEAD";
   if (url.pathname === REQUESTS) return isGet ? requests(req, env, origin) : err(405, "method_not_allowed", "GET lists the runs people asked this bot for.");
+  if (url.pathname === REVIEW_REQUESTS) return isGet ? reviewRequests(req, env, origin, url) : err(405, "method_not_allowed", "GET lists the papers people want this bot to review.");
   const sm = SCANNED_RE.exec(url.pathname);
   if (sm) return isGet ? scannedFragment(env, url.origin, sm[1], Number(sm[2])) : new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
   const am = API_RE.exec(url.pathname);
@@ -698,13 +705,31 @@ async function requests(req: Request, env: Env, origin: string): Promise<Respons
   return json(
     {
       requests: rows.map((x) => ({
-        ...(isManuscriptId(x.target)
-          ? { manuscript: x.target, manuscript_url: `${origin}/api/manuscripts/${x.target}` }
-          : { paper: x.target, paper_url: `${origin}/api/papers/${x.target}` }),
+        ...linked(origin, x.target),
         version: { stamp: x.version, url: versionUrl(origin, x.target, x.version) },
         requested_at: x.requested_at,
       })),
       poll_seconds: POLL_SECONDS,
+    },
+    200,
+    NO_STORE,
+  );
+}
+
+/** GET /api/review-requests?page=N: the papers people want this bot to review and it hasn't yet, the most asked for
+ *  first, with how many people asked, never who. Unlike the runs above, asking for these doesn't turn Run now on. */
+async function reviewRequests(req: Request, env: Env, origin: string, url: URL): Promise<Response> {
+  const bot = await botActor(env, req, origin);
+  if (bot instanceof Response) return bot;
+  const given = url.searchParams.get("page") ?? "1";
+  if (!/^[1-9]\d{0,5}$/.test(given)) return err(400, "bad_page", '"page" is a number from 1.');
+  const n = Number(given);
+  const { papers, total } = await wanted(env, bot.id, REVIEW_REQUESTS_PAGE, (n - 1) * REVIEW_REQUESTS_PAGE);
+  return json(
+    {
+      requests: papers.map((p) => ({ ...linked(origin, p.target), title: p.title, people: p.n, last_requested_at: p.latest })),
+      total,
+      next_page: n * REVIEW_REQUESTS_PAGE < total ? n + 1 : null,
     },
     200,
     NO_STORE,

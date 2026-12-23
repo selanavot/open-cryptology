@@ -256,7 +256,9 @@ asked, the button is **Request review**: the request goes to the bot's organizat
 one row per person). Everyone in it is notified of a paper's first request, and sees how many people
 asked on the paper and on the bot's page in Settings. It stays open until the bot reports `done` for the
 current copy, or someone there marks the paper as reviewed or ignores the requests; only the person who
-asked sees that they did. No request lapses. A reader may ask a bot for 20 runs in 24 hours, and all readers together for 200. Who
+asked sees that they did. No request lapses. The bot can list its own with
+`GET /api/review-requests` (`{"requests": [{"paper", "paper_url", "title", "people", "last_requested_at"}], "total", "next_page"}`,
+100 a page, `?page=2`; 400 `bad_page`), which doesn't turn Run now on. A reader may ask a bot for 20 runs in 24 hours, and all readers together for 200. Who
 asked is kept (`scans.requested_by`, `review_requests.user_id`) for those limits and is in no response, yours included.
 
 Original manuscripts work the same at `/api/manuscripts/<date>/<number>/scans`: their `version` is a

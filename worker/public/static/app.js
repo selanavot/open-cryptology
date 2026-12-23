@@ -77,6 +77,22 @@
     if (t && window.matchMedia && window.matchMedia("(max-width: 991.98px)").matches) t.open = false;
   }
 
+  // Paper pages: the left and right arrow keys follow ‹ and ›, unless the reader is typing, in a
+  // dialog, or on something that uses the keys itself.
+  function setupPaperKeys() {
+    var nav = document.querySelector(".paper-nav");
+    if (!nav) return;
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      if (ev.defaultPrevented || ev.repeat || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      var t = ev.target;
+      if (t && t.closest && t.closest("input, textarea, select, [contenteditable], [role=tablist], [role=listbox], [role=menu], .katex-display")) return;
+      if (document.querySelector("dialog[open]")) return;
+      var a = nav.querySelector(ev.key === "ArrowLeft" ? "a.prev" : "a.next");
+      if (a) { ev.preventDefault(); location.href = a.href; }
+    });
+  }
+
   function setupNavSearch() {
     var d = document.querySelector(".nav-search");
     if (!d) return;
@@ -1563,6 +1579,7 @@
   setupCopy();
   setupUpload();
   setupNavSearch();
+  setupPaperKeys();
   foldSearchTips();
   setupNavMenu();
   setupManuscriptForm();

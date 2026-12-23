@@ -179,6 +179,20 @@ export async function getPaper(env: Env, id: string): Promise<Paper | null> {
   return env.DB.prepare("SELECT * FROM papers WHERE id = ?1").bind(id).first<Paper>();
 }
 
+export interface Neighbor {
+  id: string;
+  title: string;
+}
+
+/** The papers beside this one in ePrint's numbering, across years: the next one posted and the one
+ *  before. Papers with no title (withdrawn before we knew them) are passed over. */
+export async function getNeighbors(env: Env, year: number, num: number): Promise<{ newer: Neighbor | null; older: Neighbor | null }> {
+  const beside = (cmp: string, dir: string) =>
+    env.DB.prepare(`SELECT id, title FROM papers WHERE (year, num) ${cmp} (?1, ?2) AND title <> '' ORDER BY year ${dir}, num ${dir} LIMIT 1`).bind(year, num).first<Neighbor>();
+  const [newer, older] = await Promise.all([beside(">", "ASC"), beside("<", "DESC")]);
+  return { newer, older };
+}
+
 export async function getSources(env: Env, id: string): Promise<Source[]> {
   const r = await env.DB.prepare(
     "SELECT * FROM sources WHERE paper_id = ?1 ORDER BY captured_at DESC",

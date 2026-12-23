@@ -25,7 +25,7 @@
 // KV keeps a value at the edge for up to 30 s, and the Cache API copy lives 30 s (L1_MS), so a new
 // comment shows everywhere within about a minute.
 import { coalesced, type PageStore, type StoredPage, responseFacts } from "./burst";
-import { canonicalId, type CommentStats, type Env } from "./db";
+import { canonicalId, type CommentStats, type Env, getNeighbors } from "./db";
 import { ASSET_VER, SECURITY_HEADERS } from "./layout";
 import { paperPage } from "./paper";
 import { yearPage } from "./years";
@@ -276,7 +276,14 @@ export async function refreshFromEvents(env: Env, origin: string): Promise<{ eve
   const rows = (await env.DB.prepare("SELECT id, type, target FROM events WHERE id > ?1 ORDER BY id LIMIT 500").bind(cursor).all<EventRow>()).results ?? [];
   if (!rows.length) return { events: 0, papers: 0 };
   const t = touched(rows);
-  const papers = await refreshPapers(env, t.papers, origin);
+  // A new paper is also the "newer" arrow on the page of the paper before it.
+  const before = await Promise.all(
+    rows.filter((r) => r.type === "paper.new" && PAPER_ID.test(r.target ?? "")).map(async (r) => {
+      const [y, n] = r.target!.split("/").map(Number);
+      return (await getNeighbors(env, y, n)).older?.id;
+    }),
+  );
+  const papers = await refreshPapers(env, [...t.papers, ...before.filter((id) => id !== undefined)], origin);
   if (t.missing) await dropMissing(env);
   await refreshLists(env, t.years, origin);
   await kv.put(EVENTS_CURSOR, String(rows[rows.length - 1].id));
