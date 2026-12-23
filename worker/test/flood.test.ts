@@ -335,6 +335,26 @@ test("a new comment is in the pre-built page right after it's posted; the cron p
   }
 });
 
+test("a new paper makes the page of the paper before it again, for its link to the newer one", async () => {
+  const caches = fakeCaches();
+  try {
+    const { t, kv } = await setup();
+    t.paper("2026/400", ["Ada Lovelace"]);
+    t.d1.run("INSERT INTO events (at, type, target) VALUES (?1, 'paper.version', '2026/400')", new Date().toISOString());
+    await refreshFromEvents(t.env, ORIGIN); // notes the cursor
+    assert.doesNotMatch(await t.text("/2026/400"), /href="\/2026\/401"/);
+    await t.settle();
+    t.paper("2026/401", ["Ada Lovelace"]);
+    t.d1.run("INSERT INTO events (at, type, target) VALUES (?1, 'paper.new', '2026/401')", new Date().toISOString());
+    assert.equal((await refreshFromEvents(t.env, ORIGIN)).papers, 2);
+    const copy = kv.m.get("pg:/2026/400")!;
+    const page = await decodePage(copy.value, copy.metadata as Parameters<typeof decodePage>[1]);
+    assert.match(new TextDecoder().decode(page.body), /href="\/2026\/401"/);
+  } finally {
+    caches.restore();
+  }
+});
+
 test("a copy older than an hour is still served, and made again in the background", async () => {
   const { t, kv } = await setup();
   t.paper("2026/350", ["Ada Lovelace"]);

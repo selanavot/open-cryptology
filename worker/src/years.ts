@@ -243,6 +243,15 @@ const legend = (cells: Cell[]) => {
 </ul>`;
 };
 
+/** ‹ or › beside what a page or card shows (a year, a paper); hidden, but keeping its place, when
+ *  there is nowhere to go. */
+export function navArrow(dir: "prev" | "next", to: { href: string; label: string; title: string; attrs?: Html } | null | undefined): Html {
+  const svg = html`<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="${dir === "prev" ? "M10 3.5 5.5 8l4.5 4.5" : "M6 3.5 10.5 8 6 12.5"}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return to
+    ? html`<a class="grid-nav ${dir}" href="${to.href}"${to.attrs ?? ""} aria-label="${to.label}" title="${to.title}">${svg}</a>`
+    : html`<span class="grid-nav ${dir} off" aria-hidden="true">${svg}</span>`;
+}
+
 /** A card's year, with arrows to the years beside it, in the tiles' order (`years` is newest
  *  first): ‹ goes to the newer year, › to the older one. Without JS the arrows follow `href`;
  *  app.js swaps in that year's grid instead (the card's .home-grid names where it comes from). */
@@ -250,13 +259,8 @@ export function gridHead(years: number[], shown: number, href: (year: number) =>
   const i = years.indexOf(shown);
   const older = years[i + 1];
   const newer = i > 0 ? years[i - 1] : undefined;
-  const chevron = (d: string) =>
-    html`<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const arrow = (y: number | undefined, cls: string, label: string, d: string) =>
-    y
-      ? html`<a class="grid-nav ${cls}" href="${href(y)}" data-grid-year="${y}" aria-label="${label} (${y})" title="${y}">${chevron(d)}</a>`
-      : html`<span class="grid-nav ${cls} off" aria-hidden="true">${chevron(d)}</span>`;
-  return html`<p class="grid-head small mt-3 mb-0">${arrow(newer, "prev", "Newer year", "M10 3.5 5.5 8l4.5 4.5")}<strong>${shown}</strong>${arrow(older, "next", "Older year", "M6 3.5 10.5 8 6 12.5")}</p>`;
+  const to = (y: number | undefined, label: string) => (y ? { href: href(y), label: `${label} (${y})`, title: String(y), attrs: html` data-grid-year="${y}"` } : null);
+  return html`<p class="grid-head small mt-3 mb-0">${navArrow("prev", to(newer, "Newer year"))}<strong>${shown}</strong>${navArrow("next", to(older, "Older year"))}</p>`;
 }
 
 /** The homepage card's grid of one year (/__grid/YYYY: gridFragment). */

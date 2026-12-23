@@ -8,8 +8,8 @@ import { authoredAt, verifyPdf } from "./verify";
 import { turnstileOk, turnstileWidget } from "./turnstile";
 import { responseFacts } from "./burst";
 import type { PdfFacts } from "./prebuilt";
-import { aheadOfHarvest, canonicalId, type CommentStats, commentStats, confirmCurrent, eprintSize, getPaper, getSources, getVersion, getVersions, knownCopy, parseAuthors, type Env, type Paper } from "./db";
-import { coverageChanged } from "./years";
+import { aheadOfHarvest, canonicalId, type CommentStats, commentStats, confirmCurrent, eprintSize, getNeighbors, getPaper, getSources, getVersion, getVersions, knownCopy, parseAuthors, type Env, type Neighbor, type Paper } from "./db";
+import { coverageChanged, navArrow } from "./years";
 import { versionJson, versionsList } from "./versions";
 import { html, safeUrl, type Html } from "./html";
 import { categoryBadge, citeControl, hasTex, messagePage, page } from "./layout";
@@ -44,6 +44,7 @@ export async function paperPage(
   const parts = Promise.all([
     getVersions(env, id), loadThread(env, id), paperReads(env, id), linkedPositions(env, id),
     commentStats(env, [id]), paperCitations(env, id), publications(env, id),
+    getNeighbors(env, year, num),
   ]);
   parts.catch(() => {}); // awaited below; not left unhandled if getPaper fails first
   const p = await getPaper(env, id);
@@ -58,9 +59,13 @@ export async function paperPage(
   const authors = parseAuthors(p.authors);
   const affs = parseAffiliations(p.affiliations);
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
-  const [[versions, thread, reads, linked, counts, citations, published], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
+  const [[versions, thread, reads, linked, counts, citations, published, beside], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
   const scans = await loadScans(env, thread, !withdrawn);
   const title = p.title || `Withdrawn paper ${id}`;
+
+  // ‹ is the newer paper and › the older one, as for the years on the home page (← and → in app.js)
+  const arrow = (dir: "prev" | "next", label: string, n: Neighbor | null) =>
+    navArrow(dir, n && { href: `/${n.id}`, label: `${label} (${n.id})`, title: `${n.id}: ${n.title}` });
 
   const authorLink = (a: string, i: number): Html =>
     html`<span class="authorName">${linked.has(i) ? html`<a href="${authorHref(id, i, linked)}">${a}</a>` : html`<a href="${authorHref(id, i, linked)}" rel="nofollow">${a}</a>`}</span>`;
@@ -71,7 +76,7 @@ export async function paperPage(
     url,
     head: html`
     <div class="paper-head">
-      <h4>Paper ${id}</h4>
+      <div class="paper-nav">${arrow("prev", "Newer paper", beside.newer)}<h4>Paper ${id}</h4>${arrow("next", "Older paper", beside.older)}</div>
       ${dates && html`<time datetime="${p.submitted}" title="${dates}">${day(p.submitted)}</time>`}
       ${p.category && html`<a rel="nofollow" href="/search?${new URLSearchParams({ q: p.category }).toString()}">${categoryBadge(p.category)}</a>`}
     </div>
