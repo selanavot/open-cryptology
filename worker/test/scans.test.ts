@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deleteAccount } from "../src/auth";
-import { REVIEWERS, RUNS_PERSON, runsDailyFor } from "../src/scans";
+import { LINKERS, RUNS_PERSON, runsDailyFor } from "../src/scans";
 import { MAINTAINER_ID, testWorker, type TestWorker, type Who } from "./harness";
 
 const ID = "2025/542";
@@ -24,10 +24,11 @@ function paper(t: TestWorker, id = ID) {
   t.d1.run("UPDATE papers SET pdf_key = ?2, pdf_sha256 = ?3 WHERE id = ?1", id, `pdf/${id}/${NEW}.pdf`, `sha-${id}-${NEW}`);
 }
 
-/** A bot a maintainer approved. */
+/** A bot a maintainer approved; "Future Work" links papers (LINKERS). */
 async function approvedBot(t: TestWorker, name = "Future Work"): Promise<Who> {
   const b = await t.bot(name);
   t.d1.run("UPDATE users SET bot_approved_at = ?2 WHERE id = ?1", b.id, new Date().toISOString());
+  if (name === "Future Work") LINKERS.add(b.id);
   return b;
 }
 const put = (t: TestWorker, bot: Who | undefined, body: unknown, id = ID) => t.postJson(`/api/papers/${id}/scans`, body, bot, "PUT");
@@ -248,7 +249,7 @@ test("each bot has a daily cap for everyone together; a maintainer has no limit 
   for (const id of ids.slice(1, 13)) assert.equal((await runNow(t, boss, bot, id)).headers.get("location"), `/${id}?scan=asked#bot-scans`);
 });
 
-test("a bot's post counts as a read of the copy it is about", async () => {
+test("a bot that only comments has a row saying so, not a read", async () => {
   const t = await testWorker();
   paper(t);
   const bot = await approvedBot(t);
@@ -259,7 +260,7 @@ test("a bot's post counts as a read of the copy it is about", async () => {
   assert.equal(r.status, 201);
   const id = ((await r.json()) as { id: number }).id;
   const b = await box(t);
-  assert.match(b, /data-state="current"/);
+  assert.match(b, /data-state="none"/);
   assert.equal(line(b), "Left 1 comment");
   assert.equal(got(b), "", "a bot that reports no scans has no second line");
   assert.match(b, new RegExp(`<a class="scan-toggle" href="#comment-${id}" role="button" aria-expanded="false" data-opens="left">Left 1 comment</a>`));
@@ -463,27 +464,22 @@ test("a request nobody picked up in a week lapses, and a run that goes quiet has
   assert.equal(asker(t).length, 1);
 });
 
-test("a reviewer's row doesn't say what it received from other papers, running or not", async () => {
+test("another bot's row doesn't say what it received from other papers, running or not", async () => {
   const t = await testWorker();
   paper(t);
   const bot = await approvedBot(t, "AI Reviewer");
-  REVIEWERS.add(bot.id);
-  try {
-    await listen(t, bot);
-    await put(t, bot, { state: "running", progress: "Reading the paper" });
-    let b = await box(t);
-    assert.match(b, /Reading the paper/);
-    assert.doesNotMatch(b, /Received/);
-    await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no issues found" });
-    b = await box(t);
-    assert.doesNotMatch(b, /Received/);
-    // Future Work, which links papers, still says it at zero
-    const fw = await approvedBot(t);
-    await put(t, fw, { state: "done" });
-    assert.match(await box(t), /Received no comments from other papers yet/);
-  } finally {
-    REVIEWERS.delete(bot.id);
-  }
+  await listen(t, bot);
+  await put(t, bot, { state: "running", progress: "Reading the paper" });
+  let b = await box(t);
+  assert.match(b, /Reading the paper/);
+  assert.doesNotMatch(b, /Received/);
+  await put(t, bot, { state: "done", summary: "Scan complete (Carbon): no issues found" });
+  b = await box(t);
+  assert.doesNotMatch(b, /Received/);
+  // Future Work, which links papers, still says it at zero
+  const fw = await approvedBot(t);
+  await put(t, fw, { state: "done" });
+  assert.match(await box(t), /Received no comments from other papers yet/);
 });
 
 test("deleting an account forgets that it asked", async () => {
@@ -742,26 +738,47 @@ test("comments left across papers and manuscripts: each side's panel names the o
 test("a list's bot count agrees with the paper's box", async () => {
   const t = await testWorker();
   paper(t);
-  /** The "1/2" on the paper's row in its year's list ("" when there is none), and what the box says. */
+  /** How many bots the paper's row in its year's list says read it ("" when it shows none), as the box has it. */
   const both = async () => {
     const html = await t.text("/2025");
-    const listed = /href="\/2025\/542#bot-scans"[^>]*>[\s\S]*?<\/svg>(\d+\/\d+)<\/a>/.exec(html)?.[1] ?? "";
+    const listed = /href="\/2025\/542#bot-scans"[^>]*>[\s\S]*?<\/svg>(\d+)<\/a>/.exec(html)?.[1] ?? "";
     const { scans } = (await (await t.get(`/api/papers/${ID}/scans`)).json()) as { scans: { read: string }[] };
-    assert.equal(listed, scans.length ? `${scans.filter((s) => s.read === "current").length}/${scans.length}` : "");
+    assert.equal(listed, String(scans.filter((s) => s.read === "current").length || ""));
     return listed;
   };
   const a = await approvedBot(t);
   assert.equal(await both(), "");
   await listen(t, a);
-  assert.equal(await both(), "0/1", "a bot that takes requests");
+  assert.equal(await both(), "", "a bot that takes requests");
   await put(t, a, { state: "done", version: OLD });
-  assert.equal(await both(), "0/1", "an older copy doesn't count");
+  assert.equal(await both(), "", "an older copy doesn't count");
   await put(t, a, { state: "done" });
-  assert.equal(await both(), "1/1");
+  assert.equal(await both(), "1");
   const b = await approvedBot(t, "Poster");
   assert.equal((await t.postJson(`/api/papers/${ID}/comments`, { title: "A note", body: "x" }, b)).status, 201);
-  assert.equal(await both(), "2/2", "a post is a read for a bot that reports no scans");
+  assert.equal(await both(), "1", "a post is not a read");
   const c = await approvedBot(t, "Third");
   await put(t, c, { state: "failed" });
-  assert.equal(await both(), "2/3");
+  assert.equal(await both(), "1", "a failed run doesn't count");
+});
+
+test("a comment doesn't mark the paper as read: the bot's report does", async () => {
+  const t = await testWorker();
+  paper(t);
+  const bot = await approvedBot(t, "A0 Review");
+  const listed = async () => /href="\/2025\/542#bot-scans" title="([^"]*)"/.exec(await t.text("/2025"))?.[1] ?? "";
+  const inGrid = async () => /href="\/2025\/542" title="2025\/542 · scanned/.test(await t.text(`/u/${bot.id}`));
+  assert.equal((await t.postJson(`/api/papers/${ID}/comments`, { title: "A note", body: "x" }, bot)).status, 201);
+  let b = await box(t);
+  assert.match(b, /data-state="none"/);
+  assert.equal(line(b), "Left 1 comment");
+  assert.deepEqual([await listed(), await inGrid()], ["", false]);
+
+  assert.equal((await put(t, bot, { state: "done", summary: "Fixable", model: "gemini-4-carbon" })).status, 200);
+  b = await box(t);
+  assert.match(b, /data-state="current"/);
+  assert.equal(line(b), "Left 1 comment");
+  assert.equal(got(b), "");
+  assert.match(b, /<\/time> · Gemini 4 Carbon<\/span>[\s\S]*<span class="scan-summary">Fixable<\/span>/, "its own line and its model");
+  assert.deepEqual([await listed(), await inGrid()], ["1 bot scanned this version", true]);
 });

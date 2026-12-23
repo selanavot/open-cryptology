@@ -953,6 +953,11 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .scan > .scan-step { color: var(--muted); font-size: .875rem; } /* under what an older copy's read left */
 @keyframes scan-step { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .scan[data-state="running"] .scan-pic::before, .scan-step { animation: none; } }
+/* Mark as reviewed: for people in the bot's organization */
+.scan-mark { grid-column: 1 / -1; font-size: .875rem; }
+.scan-mark summary { width: fit-content; color: var(--link); cursor: pointer; }
+.scan-mark form { display: flex; flex-wrap: wrap; gap: .5rem; max-width: 34rem; margin-top: .4rem; }
+.scan-mark .form-control { flex: 1 1 11rem; width: auto; }
 .scan-note { grid-column: 1 / -1; margin-top: .35rem; color: var(--muted); font-size: .85rem; }
 .scan-refused { margin-top: 0; color: #a12a1c; }
 /* a count in a row opens the comments it counts (app.js): a drawer under the row, on sand, with
@@ -979,7 +984,8 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 @container (max-width: 26rem) {
   .scan { grid-template-columns: minmax(0, 1fr) auto; }
   .scan-run-form { grid-column: 2; }
-  .scan-meta { grid-column: 1 / -1; grid-row: 4; margin-left: 0; }
+  .scan-meta { grid-column: 1 / -1; grid-row: 4; margin-left: 0; white-space: normal; }
+  .scan-meta a, .scan-meta time { white-space: nowrap; }
   .scan-review .scan-meta { grid-row: auto; order: 1; } /* a review's date goes under its lines */
   .scan[data-state="running"] .scan-meta { grid-column: 2; grid-row: 1; margin-left: .75rem; } /* where Run now was */
 }

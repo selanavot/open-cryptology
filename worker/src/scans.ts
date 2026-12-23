@@ -9,15 +9,13 @@
 //   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?, finished_at?, comments?}
 //   GET  /api/scans/requests      an approved bot: the runs people asked it for (it polls this)
 //   GET  /api/papers/<id>/scans   anyone: the box as JSON
-// A bot that has never reported a scan still gets a row: a post of its counts as a read of the
-// copy the post is about. Once a bot reports scans, only those say what it read: its posts may come
-// from runs on other papers (Future Work reads a paper and posts on the earlier papers it is about).
+// Only a bot's report says what it read: a post alone gets it a row ("Left 1 comment"), with no tick.
 // A scan may list the comments its run left ("comments"): the row then says where they went
 // ("left 1 comment on 2023/929"), since they are often not on the paper that was read. That first
 // line counts only what the paper's own scan left. The comments scans of other papers left on this
 // page get a line of their own under it, "Received 2 comments from other papers", so a reader sees
-// both directions apart. Both lines show even at zero ("Left no comments", "Received no comments
-// from other papers yet"): together they say what the bot does.
+// both directions apart. The first shows even at zero ("Left no comments"), and for a bot that links
+// papers (LINKERS) so does the second: together they say what it does.
 //
 // Run now (POST /<id>/scans, bot=<id>): a signed-in person asks a bot for a run on the copy we
 // serve. It shows for a bot that takes requests (it asked for them in the last week) and hasn't read
@@ -25,7 +23,10 @@
 // ("Waiting for the bot") until it is back. runsPerPerson(bot) a day for each account and bot, and runsDailyFor(bot) a day for
 // each bot from everyone together; maintainers have neither. Who asked is kept (scans.requested_by)
 // for that limit and for maintainers; no page or API shows it, not even to the bot.
-//   GET  /<id>/scans              the box alone, for app.js to refresh during a run
+// Mark as reviewed (POST /<id>/scans, bot=<id>, mark=1, model=<name>, report_url=<its page>): someone in the bot's organization
+// says it read the copy we serve, as the bot's own "done" would. Pages are cached for everyone, so the
+// button comes with the box app.js fetches for them; there, each of their bots has a row on every paper.
+//   GET  /<id>/scans              the box alone, for app.js to refresh during a run, and for people with bots
 //   GET  /<id>/scans/comments?bot=<id>&kind=left|got&ids=<ids>   that bot's comments as cards, for the row to open in place
 //
 // A bot's profile (/u/<bot>) shows the papers it scanned as the homepage shows the papers we have:
@@ -33,7 +34,7 @@
 //   GET  /u/<bot>/scanned/<year>  that year's squares alone, for app.js to swap in
 import { avatar } from "./account";
 import { err, json, tokenActor } from "./agentapi";
-import { currentUser, isAuthFailure, publicUsers, requireUser, type User } from "./auth";
+import { currentUser, isAuthFailure, postingAs, postsAs, publicUsers, requireUser, type User } from "./auth";
 import { commentCard, commentsByIdQuery, findVersion, loadThread, readFields, targetVersions, type CommentRow, type PaperVersion, type Thread } from "./comments";
 import { ACTIVE, APPROVED, AWAY_MS, live, QUIET_MS, type State } from "./counts";
 import { canonicalId, type Env } from "./db";
@@ -54,9 +55,9 @@ export const runsPerPerson = (botId: string): number => RUNS_PERSON[botId] ?? 20
 const RUNS_DAILY_ALL = 200;
 const RUNS_DAILY_BOT: Record<string, number> = { "bot-ai-reviewer": 100 }; // a review costs its operator about $5
 export const runsDailyFor = (botId: string): number => RUNS_DAILY_BOT[botId] ?? RUNS_DAILY_ALL;
-/** Bots that review the paper they read rather than link it to others: nothing is expected to come to them from
- *  other papers, so their rows don't say "Received no comments from other papers yet". */
-export const REVIEWERS = new Set(["bot-ai-reviewer"]);
+/** Bots that link the paper they read to others: their rows say "Received no comments from other papers yet".
+ *  Nothing is expected to come to any other bot's from other papers. */
+export const LINKERS = new Set(["bot-future-work"]);
 const POLL_SECONDS = 10; // what we tell a bot: how often to ask for its requests
 const PROGRESS_MAX = 120;
 const URL_MAX = 300;
@@ -135,13 +136,14 @@ export interface BotScan {
   liveReport: string | null; // and about the run in progress
   own: number; // the comments its read of this paper left on this page
   first: number | null; // the first of those (comments.id)
-  open: string | null; // its worst open Issue's severity here (a bot that reports no scans)
+  open: string | null; // its worst open Issue's severity here (when no read lists its comments)
   elsewhere: { target: string; n: number; first: number }[]; // what the read's run left on other pages
   /** The comments behind the counts, for the cards: its read's own here, the ones that read left
    *  on other pages, and the ones scans of other papers left here ("received"). */
   ids: { own: number[]; away: number[]; got: number[] };
-  reports: boolean; // it reports scans: its row has the "Received" line, and its posts aren't reads
+  reports: boolean; // it reports scans: a linking bot's row then has the "Received" line
   canRun: boolean; // Run now shows
+  canMark: boolean; // the reader speaks for this bot, and may mark the paper as reviewed
   summary: string | null; // the shown read's line about the paper, if its run sent one
   found: Record<string, number> | null; // and its counts of findings by severity
   model: string | null; // and the model that made it
@@ -161,17 +163,15 @@ const rank = (sev: string | null): number => {
 };
 
 /** The box for a paper: every approved bot, not retired, that scanned it, posted on it, or takes requests.
- *  `runnable` is false where a run makes no sense (a withdrawn paper). */
-export async function loadScans(env: Env, t: Thread, runnable = true): Promise<Scans> {
+ *  `runnable` is false where a run makes no sense (a withdrawn paper). `mine`: the reader's own bots, always in it. */
+export async function loadScans(env: Env, t: Thread, runnable = true, mine: string[] = []): Promise<Scans> {
   const now = Date.now();
-  const posted = new Map<string, { version: string | null; at: string; ids: number[]; first: number; open: string | null }>();
+  const posted = new Map<string, { ids: number[]; first: number; open: string | null }>();
   for (const r of t.rows) {
     const u = t.people.get(r.user_id);
-    if (!u || u.deleted || u.botBio === null || r.reply_to !== null || r.state !== "visible") continue;
-    const p = posted.get(u.id) ?? { version: null, at: r.created_at, ids: [], first: r.id, open: null };
+    if (!u || u.deleted || u.botBio === null || r.reply_to !== null || r.state !== "visible" || r.posted_by) continue;
+    const p = posted.get(u.id) ?? { ids: [], first: r.id, open: null };
     p.ids.push(r.id);
-    if (r.created_at > p.at) p.at = r.created_at;
-    if (r.version && (!p.version || newestFirst(r.version, p.version) < 0)) p.version = r.version;
     if (r.kind === "issue" && r.issue_state !== "closed" && rank(r.severity) < rank(p.open)) p.open = r.severity;
     posted.set(u.id, p);
   }
@@ -182,7 +182,7 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
               EXISTS (SELECT 1 FROM scans s WHERE s.bot_id = u.id AND s.state <> 'requested') AS reports FROM users u
         WHERE ${ACTIVE} AND (u.id IN (SELECT value FROM json_each(?1)) OR u.id IN (SELECT bot_id FROM scans WHERE target = ?2)
               OR u.id IN (SELECT bot_id FROM scan_bots WHERE listening_at > ?3))`,
-    ).bind(JSON.stringify([...posted.keys()]), t.target, new Date(now - AWAY_MS).toISOString()),
+    ).bind(JSON.stringify([...posted.keys(), ...mine]), t.target, new Date(now - AWAY_MS).toISOString()),
   ]);
   const rows = scanned.results as Row[];
   const bots = approved.results as { id: string; listening_at: string | null; reports: number }[];
@@ -195,47 +195,48 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
   for (const b of bots) {
     const bot = t.people.get(b.id) ?? others.get(b.id);
     if (!bot || bot.deleted) continue;
-    const mine = rows.filter((r) => r.bot_id === b.id);
-    const onCur = cur ? mine.find((r) => r.version === cur) : undefined;
+    const its = rows.filter((r) => r.bot_id === b.id);
+    const onCur = cur ? its.find((r) => r.version === cur) : undefined;
     const st = onCur ? live(onCur, now) : null;
-    // Its posts say what it read, and count as left by that read, only if it reports no scans (see
-    // the top of the file).
     const p = posted.get(b.id);
-    const byPost = b.reports ? undefined : p;
-    // The newest copy it finished reading, by its report or by a post about that copy.
-    const done = mine.filter((r) => r.state === "done").sort((x, y) => newestFirst(x.version, y.version))[0];
-    const version = [done?.version, byPost?.version].filter((v): v is string => !!v).sort(newestFirst)[0] ?? null;
-    const read = version ? (version === cur ? "current" : "older") : byPost ? "older" : "none";
-    const byScan = done && done.version === version ? done : undefined;
+    const links = !!b.reports && LINKERS.has(b.id);
+    // The newest copy it finished reading, by its report.
+    const done = its.filter((r) => r.state === "done").sort((x, y) => newestFirst(x.version, y.version))[0];
+    const version = done?.version ?? null;
+    const read = version ? (version === cur ? "current" : "older") : "none";
+    // Its posts here are its own, unless its read lists what it left or it links papers.
+    const leftHere = links || done?.posted != null ? undefined : p;
     const run = st === "requested" || st === "running" ? st : null;
     const takes = !!b.listening_at && now - Date.parse(b.listening_at) < AWAY_MS;
     const canRun = runnable && takes && !!cur && read !== "current" && !run;
-    if (read === "none" && !run && !canRun && st !== "failed" && !p) continue;
+    const canMark = runnable && mine.includes(b.id) && !!cur && read !== "current" && run !== "running";
+    if (read === "none" && !run && !canRun && !canMark && st !== "failed" && !p) continue;
     const row: BotScan = {
       bot,
       read,
       version,
-      at: byScan ? byScan.finished_at : (byPost?.at ?? null),
+      at: done?.finished_at ?? null,
       run,
       failed: st === "failed",
       progress: run === "running" ? (onCur?.progress ?? null) : null,
-      report: safeUrl(byScan?.report_url),
+      report: safeUrl(done?.report_url),
       liveReport: run ? safeUrl(onCur?.report_url) : null,
-      own: byPost?.ids.length ?? 0,
-      first: byPost?.first ?? null,
-      open: byPost?.open ?? null,
+      own: leftHere?.ids.length ?? 0,
+      first: leftHere?.first ?? null,
+      open: leftHere?.open ?? null,
       elsewhere: [],
-      // A reporting bot's posts here came from other papers' scans, unless its read of this paper lists them (below).
-      ids: { own: byPost?.ids ?? [], away: [], got: b.reports ? (p?.ids ?? []) : [] },
+      // A linking bot's posts here came from other papers' scans, unless its read of this paper lists them (below).
+      ids: { own: leftHere?.ids ?? [], away: [], got: links ? (p?.ids ?? []) : [] },
       reports: !!b.reports,
       canRun,
-      summary: byScan?.summary ?? null,
-      found: foundCounts(byScan?.found),
-      model: byScan?.model ?? null,
+      canMark,
+      summary: done?.summary ?? null,
+      found: foundCounts(done?.found),
+      model: done?.model ?? null,
       issues: [],
     };
     out.push(row);
-    left.set(row, postedIds(byScan));
+    left.set(row, postedIds(done));
   }
   // Where the comments a read's run listed are: on this page they are its own here, on other
   // pages they show as "left 1 comment on 2023/929".
@@ -298,6 +299,7 @@ const NOTES: Record<string, string | ((botId: string) => string)> = {
   busy: "This bot is at its limit for today. Try again tomorrow.",
   bot_off: "This bot isn’t taking requests right now.",
   suspended: "Your account is suspended.",
+  bad_report: "The full report link must start with http:// or https://.",
   origin: "Cross-site requests aren’t accepted.",
 };
 
@@ -337,10 +339,10 @@ export function severityLinks(summary: string): Html {
   return html`${out}`;
 }
 
-/** The box on a paper's page; "" when no bot has anything to show. `url` is the page's: after Run
+/** The box on a paper's page; an empty place for it when no bot has anything to show (app.js fills it for people with bots). `url` is the page's: after Run
  *  now it says why a run wasn't started. */
-export function scansSection(s: Scans, url?: URL): Html | "" {
-  if (!s.bots.length) return "";
+export function scansSection(s: Scans, url?: URL): Html {
+  if (!s.bots.length) return html`<div id="bot-scans" data-url="/${s.target}/scans" hidden></div>`;
   const note = NOTES[url?.searchParams.get("scan") ?? ""];
   const noteBot = url?.searchParams.get("bot");
 
@@ -356,7 +358,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     const panel = (kind: string, ids: number[]) =>
       html`<div class="scan-comments" data-kind="${kind}" data-url="/${s.target}/scans/comments?bot=${c.bot.id}&amp;kind=${kind}&amp;ids=${ids.slice(0, CARDS_MAX).join(",")}" hidden></div>`;
     // A read of the copy we serve needs no words (the green tick says it), so its summary starts the line.
-    const cap = c.read === "current";
+    const cap = c.read !== "older";
     const here = c.own ? html`${toggle(`#${c.first ? `comment-${c.first}` : "comments"}`, `${cap ? "Left" : "left"} ${n(c.own)}`)}${chip}` : "";
     // What the run left on other pages: "left 1 comment on 2023/929", or after this page's own, "1 more on 2023/929".
     const there = c.elsewhere.reduce((n, e) => n + e.n, 0);
@@ -395,16 +397,17 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
         <span class="scan-pic"><a href="/u/${c.bot.id}" tabindex="-1" aria-hidden="true">${avatar(c.bot)}</a>${(mark !== "none" || c.canRun) && BADGE[c.run ?? c.read]}</span>
         <span class="scan-who"><a class="scan-bot" href="/u/${c.bot.id}">${c.bot.displayName}</a>${c.bot.owner && html`<a class="scan-org" href="/u/${c.bot.owner.id}" title="Run by ${c.bot.owner.displayName}" aria-label="Run by ${c.bot.owner.displayName}">${avatar(c.bot.owner)}</a>`}</span>
         <span class="scan-line">${c.read === "none"
-          ? step || "Not scanned yet"
+          ? step || (here ? left : "Not scanned yet")
           : c.read === "current"
             ? review ? headline : left
             : html`${old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
-        <span class="scan-meta">${c.liveReport ? html`<a href="${c.liveReport}" rel="noopener">Live report ↗</a>` : html`${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${!review && c.at && c.report && " · "}${!review && c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}`}</span>
+        <span class="scan-meta">${c.liveReport ? html`<a href="${c.liveReport}" rel="noopener">Live report ↗</a>` : html`${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${!review && c.model && html` · ${modelName(c.model)}`}${!review && c.at && c.report && " · "}${!review && c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}`}</span>
         ${c.read !== "none" && step}
         ${reviewLines}
         ${summary}
-        ${c.reports && (c.ids.got.length > 0 || (!review && !REVIEWERS.has(c.bot.id))) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
+        ${c.reports && (c.ids.got.length > 0 || (!review && LINKERS.has(c.bot.id))) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${runsPerPerson(c.bot.id)} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
+        ${c.canMark && html`<details class="scan-mark"><summary>Mark as reviewed</summary><form method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><input type="hidden" name="mark" value="1"><input class="form-control form-control-sm" name="model" maxlength="${MODEL_MAX}" placeholder="Model (optional)" aria-label="Model (optional)"><input class="form-control form-control-sm" type="url" name="report_url" maxlength="${URL_MAX}" placeholder="Full report link (optional)" aria-label="Full report link (optional)"><button class="btn btn-sm btn-outline-dark" type="submit">Mark</button></form></details>`}
         ${c.failed && !said && html`<span class="scan-note">Last run failed</span>`}
         ${said && html`<span class="scan-note scan-refused" role="alert">${said}</span>`}
         ${(c.own > 0 || there > 0) && panel("left", [...c.ids.own, ...c.ids.away])}
@@ -413,7 +416,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
   };
 
   // With many bots, only the ones that left something, are running or can be run show; the rest fold away.
-  const quiet = s.bots.length > 4 ? s.bots.filter((c) => !c.own && !c.elsewhere.length && !c.ids.got.length && !c.canRun && !c.run && !c.failed) : [];
+  const quiet = s.bots.length > 4 ? s.bots.filter((c) => !c.own && !c.elsewhere.length && !c.ids.got.length && !c.canRun && !c.canMark && !c.run && !c.failed) : [];
   const shown = s.bots.filter((c) => !quiet.includes(c));
   const current = s.bots.filter((c) => c.read === "current").length;
   return html`<section id="bot-scans" class="bot-scans" data-url="/${s.target}/scans">
@@ -462,8 +465,10 @@ export async function handleScans(req: Request, env: Env, url: URL): Promise<Res
   if (req.method === "POST") return ask(req, env, id, !!p && !p.withdrawn);
   if (!isGet) return new Response(null, { status: 405, headers: { allow: "GET, HEAD, POST" } });
   if (!p) return new Response("No such paper.\n", { status: 404 });
-  const s = await loadScans(env, await loadThread(env, id), !p.withdrawn);
-  return new Response(scansSection(s).toString(), { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", ...NO_STORE } });
+  const me = await currentUser(env, req);
+  const mine = me ? (await postsAs(env, me.user)).map((x) => x.id).filter((x) => x.startsWith("bot-")) : [];
+  const s = await loadScans(env, await loadThread(env, id), !p.withdrawn, mine);
+  return new Response(scansSection(s, url).toString(), { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", ...NO_STORE } });
 }
 
 /** SQL for the title of the paper or manuscript whose id is in `col`. */
@@ -690,7 +695,26 @@ async function requests(req: Request, env: Env, origin: string): Promise<Respons
   );
 }
 
-/** POST /<id>/scans (Run now): ask a bot for a run on the copy we serve, then back to the page. */
+/** Mark as reviewed: the bot read the copy we serve. A read it has already finished, and a run in progress, stay as
+ *  they are. False if `user` doesn't speak for the bot. */
+async function mark(env: Env, user: User, id: string, botId: string, model: string, report: string | null): Promise<boolean> {
+  if (!botId.startsWith("bot-") || botId === user.id || !(await postingAs(env, user, botId))) return false;
+  const version = (await targetVersions(env, id)).current;
+  if (!version) return true; // no PDF: nothing to pin it to, and no button either
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO scans (bot_id, target, version, state, started_at, updated_at, finished_at, model, report_url) VALUES (?1, ?2, ?3, 'done', ?4, ?4, ?4, ?5, ?7)
+       ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'done', progress = NULL, posted = NULL, summary = NULL, found = NULL, model = excluded.model, report_url = excluded.report_url,
+         started_at = excluded.started_at, updated_at = excluded.updated_at, finished_at = excluded.finished_at
+        WHERE scans.state IN ('requested', 'failed') OR (scans.state = 'running' AND scans.updated_at < ?6)`,
+    ).bind(botId, id, version, new Date(now).toISOString(), model.replace(/\s+/g, " ").trim().slice(0, MODEL_MAX) || null, new Date(now - QUIET_MS).toISOString(), report),
+    scanEnded(env, botId, id, version),
+  ]);
+  return true;
+}
+
+/** POST /<id>/scans (Run now, Mark as reviewed): ask a bot for a run on the copy we serve, then back to the page. */
 async function ask(req: Request, env: Env, id: string, runnable: boolean): Promise<Response> {
   const f = await req.formData().catch(() => new FormData());
   const botId = String(f.get("bot") ?? "");
@@ -701,6 +725,13 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
     return a.code === "signin" ? new Response(null, { status: 303, headers: { location: `/account?next=${encodeURIComponent(`/${id}#bot-scans`)}`, ...NO_STORE } }) : back(a.code);
   if (a.user.suspended) return back("suspended");
   if (!runnable) return new Response("No such paper.\n", { status: 404 });
+  if (f.get("mark")) {
+    const given = String(f.get("report_url") ?? "").trim();
+    const report = given.length <= URL_MAX ? safeUrl(given) : null;
+    if (given && !report) return back("bad_report");
+    if (await mark(env, a.user, id, botId, String(f.get("model") ?? ""), report || null)) return back("marked");
+    return new Response("Only people in the bot's organization can mark papers for it.\n", { status: 403, headers: NO_STORE });
+  }
   const t = await loadThread(env, id);
   const c = (await loadScans(env, t)).bots.find((x) => x.bot.id === botId);
   // Already running or read (someone was faster, or the page was an old copy): just show it.

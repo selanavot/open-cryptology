@@ -93,3 +93,43 @@ test("whoever wrote it isn't notified of their own comment; other followers are"
   await t.settle();
   assert.deepEqual(t.d1.rows<{ user_id: string }>("SELECT user_id FROM notifications").map((r) => r.user_id), [bob.id]);
 });
+
+test("marking a paper as reviewed by hand: only the bot's organization can, with a model or none", async () => {
+  const { t, mod, org, ann, bob } = await setup();
+  const STAMP = "20250901T080000Z";
+  t.d1.run("INSERT INTO versions (paper_id, stamp, r2_key, sha256, size, source, captured_at, added_at) VALUES (?1, ?2, 'k', 's', 1000, 'wayback', '2025-09-01T08:00:00Z', '2025-09-01T08:00:00Z')", ID, STAMP);
+  t.d1.run("UPDATE papers SET pdf_key = 'k', pdf_sha256 = 's' WHERE id = ?1", ID);
+  const box = async (who?: Who) => (await t.get(`/${ID}/scans`, who)).text();
+  const mark = (who: Who | undefined, bot: string, model = "", report_url = "") => t.form(`/${ID}/scans`, { bot, mark: "1", model, report_url }, who);
+  const scans = () => t.d1.rows<Record<string, unknown>>("SELECT bot_id, version, state, model, report_url, requested_by FROM scans");
+
+  // the page itself is everyone's; the box fetched for Ann has her bot, with the button
+  assert.match(await t.text(`/${ID}`), /<div id="bot-scans" data-url="[^"]+" hidden><\/div>/);
+  assert.match(await box(ann), /\/u\/bot-reader"[\s\S]*Not scanned yet[\s\S]*Mark as reviewed/);
+  assert.doesNotMatch(await box(ann), /bot-off/);
+  for (const who of [undefined, bob, mod]) assert.doesNotMatch(await box(who), /Mark as reviewed|bot-reader/);
+
+  for (const [who, bot] of [[bob, "bot-reader"], [mod, "bot-reader"], [ann, "bot-off"], [ann, ann.id], [ann, org.id]] as [Who, string][])
+    assert.equal((await mark(who, bot)).status, 403);
+  assert.match((await mark(undefined, "bot-reader")).headers.get("location") ?? "", /^\/account\?next=/);
+  assert.deepEqual(scans(), []);
+
+  assert.equal((await mark(ann, "bot-reader", "", "javascript:alert(1)")).headers.get("location"), `/${ID}?scan=bad_report&bot=bot-reader#bot-scans`);
+  assert.deepEqual(scans(), [], "a bad link saves nothing");
+
+  // someone's request is answered by it
+  t.d1.run("INSERT INTO scans (bot_id, target, version, state, requested_by, requested_at, updated_at) VALUES ('bot-reader', ?1, ?2, 'requested', ?3, ?4, ?4)", ID, STAMP, bob.id, new Date().toISOString());
+  assert.equal((await mark(ann, "bot-reader", "  gemini-4-carbon ", "https://lab.example/r/1")).headers.get("location"), `/${ID}?scan=marked#bot-scans`);
+  assert.deepEqual(scans(), [{ bot_id: "bot-reader", version: STAMP, state: "done", model: "gemini-4-carbon", report_url: "https://lab.example/r/1", requested_by: bob.id }]);
+  assert.equal(t.d1.rows("SELECT 1 FROM notifications WHERE user_id = ?1 AND kind = 'scan'", bob.id).length, 1);
+  assert.match(await box(), /data-state="current"[\s\S]*Gemini 4 Carbon · <a href="https:\/\/lab\.example\/r\/1" rel="noopener">Full report/);
+  assert.doesNotMatch(await box(ann), /Mark as reviewed/);
+  await mark(ann, "bot-reader", "other");
+  assert.equal(scans()[0].model, "gemini-4-carbon", "a finished read stays as it was");
+
+  // a run in progress is the bot's to end
+  t.d1.run("UPDATE scans SET state = 'running', updated_at = ?1", new Date().toISOString());
+  assert.doesNotMatch(await box(ann), /Mark as reviewed/);
+  await mark(ann, "bot-reader");
+  assert.equal(scans()[0].state, "running");
+});
