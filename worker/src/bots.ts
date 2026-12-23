@@ -8,6 +8,7 @@
 // 1-hour key (docs/ACCOUNTS.md), so a scheduled job runs with no stored secret. Approval and the
 // binding are shown to maintainers only. An approved bot can instead run from a server connected
 // through /connect (agentapi.ts, bot grants); its row here shows it, with a Disconnect button.
+import { ASK_MS } from "./counts";
 import type { Env } from "./db";
 import { avatar, chevron, loadOrgs, type Org, orgPath, settingsShell } from "./account";
 import {
@@ -261,7 +262,7 @@ async function newPage(env: Env, who: Actor, org: Owner, typed?: Typed, err?: st
 
 /** /account/bots/<handle>: everything about one bot. `key`: one just created, shown this once. */
 async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Typed, err?: string, status = 200, key?: { name: string; token: string }): Promise<Response> {
-  const [user, keys, bot] = await Promise.all([
+  const [user, keys, bot, asks] = await Promise.all([
     loadUser(env, id),
     env.DB.prepare("SELECT id, name, created_at FROM api_tokens WHERE user_id = ?1 AND name IS NOT NULL AND revoked_at IS NULL ORDER BY created_at DESC").bind(id).all<BotKey>(),
     env.DB.prepare(
@@ -269,6 +270,7 @@ async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Type
          FROM users u LEFT JOIN bot_workflows w ON w.bot_id = u.id LEFT JOIN bot_grants g ON g.bot_id = u.id AND g.revoked_at IS NULL
         WHERE u.id = ?1 AND u.bot_bio IS NOT NULL AND u.deleted_at IS NULL`,
     ).bind(id).first<Bot>(),
+    openRequests(env, id),
   ]);
   if (!user || !bot) return noBot(env);
   const v = typed ?? { name: user.displayName, handle: id.slice(4), bio: user.botBio ?? "", website: user.website ?? "", owner: "" };
@@ -294,7 +296,7 @@ async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Type
   ${websiteField(v.website)}
   <button class="btn hm-primary set-save" type="submit">Save</button>
 </form>
-${!bot.bot_retired_at && html`${keySection(bot, keys.results, hidden, who.user.role === "maintainer")}${who.user.role === "maintainer" && access(bot, hidden)}`}
+${!bot.bot_retired_at && html`${asks.length > 0 && requestsSection(asks)}${keySection(bot, keys.results, hidden, who.user.role === "maintainer")}${who.user.role === "maintainer" && access(bot, hidden)}`}
 ${bot.unused
   ? html`<section class="set-group bot-more"><h3 class="acct-h">Delete bot</h3>
   <details class="danger-confirm"><summary class="btn btn-sm btn-danger-outline">Delete bot…</summary>
@@ -307,6 +309,22 @@ ${bot.unused
       <button class="btn btn-sm btn-danger-outline" name="action" value="retire">Retire</button></form></details></section>`}`,
   });
 }
+
+interface Ask {
+  target: string;
+  title: string | null;
+  requested_at: string;
+}
+/** The reviews readers asked this bot for that nobody has started, newest first. */
+const openRequests = async (env: Env, id: string): Promise<Ask[]> =>
+  (
+    await env.DB.prepare(
+      `SELECT s.target, s.requested_at, COALESCE((SELECT title FROM papers WHERE id = s.target), (SELECT title FROM manuscript_versions WHERE manuscript_id = s.target ORDER BY v DESC LIMIT 1)) AS title
+         FROM scans s WHERE s.bot_id = ?1 AND s.state = 'requested' AND s.requested_at > ?2 ORDER BY s.requested_at DESC LIMIT 50`,
+    ).bind(id, new Date(Date.now() - ASK_MS).toISOString()).all<Ask>()
+  ).results;
+const requestsSection = (asks: Ask[]): Html => html`<section class="set-group bot-more"><h3 class="acct-h">Requested reviews</h3>
+  <div class="acct-card">${asks.map((a) => html`<a class="acct-row acct-link" href="/${a.target}#bot-scans"><span class="acct-main"><span class="acct-label tex">${a.title || a.target}</span><span class="acct-sub">${a.target} · ${a.requested_at.slice(0, 10)}</span></span></a>`)}</div></section>`;
 
 /** A bot's API keys. */
 const keySection = (bot: Bot, keys: BotKey[], hidden: Html, maintainer: boolean): Html => {

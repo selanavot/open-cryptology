@@ -23,6 +23,7 @@ sections of `db/schema.sql`. Tests: `worker/test/notifications.test.ts`, `notify
 | An @mention | the person, even in a conversation they unfollowed |
 | A new version, a PDF added, a withdrawal | the paper's followers, but not its authors |
 | A scan they asked for ended | the person |
+| A reader asked for a review by a bot that takes no requests itself | its organization, and everyone in it |
 | A maintainer decided their authorship request, or a manuscript named them | the person |
 
 Nobody is notified of their own doing, and bots have no notifications. Votes, edits and deletions
@@ -37,7 +38,7 @@ when the page shows it.
 What to hear about is a switch each in the settings (`/account/notifications`): what is said to the
 person, their papers, what they follow, and whether to include what bots do. One that is off makes no
 notification at all, so the bell and the emails always show the same (`wants()` in `notify.ts`; kept
-in `users.email_skip`). How their scan or authorship request ended they always hear. Turned on again,
+in `users.email_skip`). How their scan or authorship request ended they always hear, and so do the people of a bot asked for a review. Turned on again,
 it starts from then.
 
 ## Emails

@@ -24,7 +24,7 @@ import { siteOrigin } from "./seo";
 import { inspectPdf } from "./verify";
 import { removeManuscript, REPORT_LOGIN, reportHref } from "./moderation";
 import { botCommentFeed, loadThread } from "./comments";
-import { loadScans, scannedCard } from "./scans";
+import { inProgress, loadScans, scannedCard } from "./scans";
 import { venuesCard } from "./venues";
 import { paperReads, readsJson } from "./reads";
 import { orcidLink, parseEmail, parseOrcid } from "./orcid";
@@ -326,7 +326,7 @@ ${authors.map((a) => html`<meta name="citation_author" content="${a}">`)}
     canonical: `${origin}/${m.id}`,
     ogType: "article",
     // As on a paper's page: not cached while a scan runs, or when it says why one didn't start.
-    cache: url.searchParams.has("comment") || url.searchParams.has("scan") || scans.bots.some((b) => b.run) ? "no-store" : "public, max-age=120",
+    cache: url.searchParams.has("comment") || url.searchParams.has("scan") || scans.bots.some(inProgress) ? "no-store" : "public, max-age=120",
     headers: { link: `<${LICENSE_URL}>; rel="license"` },
   });
 }

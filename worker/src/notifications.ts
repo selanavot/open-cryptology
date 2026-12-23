@@ -108,6 +108,8 @@ function what(e: Entry): string {
       return `${d.state === "closed" ? "closed" : "reopened"} ${d.yours ? "your" : "this"} Issue`;
     case "scan":
       return d.state === "done" ? "finished your scan" : "couldn’t finish your scan";
+    case "ask":
+      return "was asked for a review";
     case "version":
       return d.first ? "PDF added" : "New version";
     case "withdrawn":
@@ -126,7 +128,7 @@ const several = (e: Pick<Entry, "kind" | "n">): boolean => e.kind === "post" && 
 async function hrefOf(env: Env, e: Pick<Entry, "kind" | "target" | "comment" | "data" | "n">): Promise<string> {
   if (e.kind === "author" && !(JSON.parse(e.data ?? "{}") as { linked?: boolean }).linked) return `/${e.target}/authors/claim`;
   const path =
-    e.comment && !several(e) ? await commentPath(env, e.target, e.comment) : `/${e.target}${several(e) ? "#comments" : e.kind === "scan" ? "#bot-scans" : ""}`;
+    e.comment && !several(e) ? await commentPath(env, e.target, e.comment) : `/${e.target}${several(e) ? "#comments" : e.kind === "scan" || e.kind === "ask" ? "#bot-scans" : ""}`;
   const [where, hash] = path.split("#");
   return `${where}${where.includes("?") ? "&" : "?"}comment=seen${hash ? `#${hash}` : ""}`;
 }

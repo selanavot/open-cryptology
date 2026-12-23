@@ -948,6 +948,11 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .scan-run::before { content: ""; border-left: .5em solid currentColor; border-top: .32em solid transparent; border-bottom: .32em solid transparent; }
 .scan-run:hover { border-color: #2f7a3e; background: #2f7a3e; color: #fff; }
 .scan-run:disabled { border-color: var(--line); background: var(--sand); color: #9a9890; cursor: default; }
+/* Request review: no play mark, as nothing starts by itself. Its explanation opens to its left: the box clips what is under it */
+.scan-ask::before { content: none; }
+@media (hover: hover) {
+  .scan-ask[data-tip]:hover::after, .scan-ask[data-tip]:focus-visible::after { right: calc(100% + .5rem); top: 50%; width: 17rem; max-width: 55vw; transform: translateY(-50%); white-space: normal; text-align: left; font-weight: 400; }
+}
 /* what a running bot is doing now: always one line, so the page under the box never moves */
 .scan-step { grid-column: 1 / -1; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: scan-step .35s ease-out; }
 .scan > .scan-step { color: var(--muted); font-size: .875rem; } /* under what an older copy's read left */

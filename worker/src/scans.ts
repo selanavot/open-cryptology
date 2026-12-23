@@ -23,6 +23,10 @@
 // ("Waiting for the bot") until it is back. runsPerPerson(bot) a day for each account and bot, and runsDailyFor(bot) a day for
 // each bot from everyone together; maintainers have neither. Who asked is kept (scans.requested_by)
 // for that limit and for maintainers; no page or API shows it, not even to the bot.
+// Request review (the same POST): on every paper, each bot of an organization has a row; one that takes
+// no requests has this button instead, and its request goes to the people who manage it (reviewAsked,
+// notify.ts, and the bot's page in Settings). They answer with a run, or with Mark as reviewed.
+//
 // Mark as reviewed (POST /<id>/scans, bot=<id>, mark=1, model=<name>, report_url=<its page>): someone in the bot's organization
 // says it read the copy we serve, as the bot's own "done" would. Pages are cached for everyone, so the
 // button comes with the box app.js fetches for them; there, each of their bots has a row on every paper.
@@ -36,7 +40,7 @@ import { avatar } from "./account";
 import { err, json, tokenActor } from "./agentapi";
 import { currentUser, isAuthFailure, postingAs, postsAs, publicUsers, requireUser, type User } from "./auth";
 import { commentCard, commentsByIdQuery, findVersion, loadThread, readFields, targetVersions, type CommentRow, type PaperVersion, type Thread } from "./comments";
-import { ACTIVE, APPROVED, AWAY_MS, live, QUIET_MS, type State } from "./counts";
+import { ACTIVE, APPROVED, ASK_MS, AWAY_MS, live, QUIET_MS, type State } from "./counts";
 import { canonicalId, type Env } from "./db";
 import { isManuscriptId } from "./follows";
 import { html, raw, safeUrl, type Html } from "./html";
@@ -45,7 +49,7 @@ import { day, fmtInt } from "./pages";
 import { siteOrigin } from "./seo";
 import { SEVERITY } from "./levels";
 import { cached, gridHead, papersWord, tiles, yearStats, type YearStat } from "./years";
-import { scanEnded } from "./notify";
+import { reviewAsked, scanEnded } from "./notify";
 
 /** Runs one account may ask for in 24 hours, over all papers and bots (as comments.ts counts DAILY). */
 /** Runs a day one account may ask a given bot for. AI Reviewer's cost its operator about $8 each. */
@@ -143,6 +147,8 @@ export interface BotScan {
   ids: { own: number[]; away: number[]; got: number[] };
   reports: boolean; // it reports scans: a linking bot's row then has the "Received" line
   canRun: boolean; // Run now shows
+  canAsk: boolean; // Request review shows: it takes no requests itself, so its people get them
+  takes: boolean; // it takes requests itself
   canMark: boolean; // the reader speaks for this bot, and may mark the paper as reviewed
   summary: string | null; // the shown read's line about the paper, if its run sent one
   found: Record<string, number> | null; // and its counts of findings by severity
@@ -162,7 +168,7 @@ const rank = (sev: string | null): number => {
   return i < 0 ? SEVERITY.length : i;
 };
 
-/** The box for a paper: every approved bot, not retired, that scanned it, posted on it, or takes requests.
+/** The box for a paper: every approved bot, not retired, that scanned it, posted on it, or can be asked to read it.
  *  `runnable` is false where a run makes no sense (a withdrawn paper). `mine`: the reader's own bots, always in it. */
 export async function loadScans(env: Env, t: Thread, runnable = true, mine: string[] = []): Promise<Scans> {
   const now = Date.now();
@@ -180,9 +186,8 @@ export async function loadScans(env: Env, t: Thread, runnable = true, mine: stri
     env.DB.prepare(
       `SELECT u.id, (SELECT listening_at FROM scan_bots b WHERE b.bot_id = u.id) AS listening_at,
               EXISTS (SELECT 1 FROM scans s WHERE s.bot_id = u.id AND s.state <> 'requested') AS reports FROM users u
-        WHERE ${ACTIVE} AND (u.id IN (SELECT value FROM json_each(?1)) OR u.id IN (SELECT bot_id FROM scans WHERE target = ?2)
-              OR u.id IN (SELECT bot_id FROM scan_bots WHERE listening_at > ?3))`,
-    ).bind(JSON.stringify([...posted.keys(), ...mine]), t.target, new Date(now - AWAY_MS).toISOString()),
+        WHERE u.id >= 'bot-' AND u.id < 'bot.' AND ${ACTIVE}`,
+    ),
   ]);
   const rows = scanned.results as Row[];
   const bots = approved.results as { id: string; listening_at: string | null; reports: number }[];
@@ -210,7 +215,8 @@ export async function loadScans(env: Env, t: Thread, runnable = true, mine: stri
     const takes = !!b.listening_at && now - Date.parse(b.listening_at) < AWAY_MS;
     const canRun = runnable && takes && !!cur && read !== "current" && !run;
     const canMark = runnable && mine.includes(b.id) && !!cur && read !== "current" && run !== "running";
-    if (read === "none" && !run && !canRun && !canMark && st !== "failed" && !p) continue;
+    const canAsk = runnable && !takes && !!bot.owner && !!cur && read !== "current" && !run && !canMark;
+    if (read === "none" && !run && !canRun && !canAsk && !canMark && st !== "failed" && !p) continue;
     const row: BotScan = {
       bot,
       read,
@@ -229,6 +235,8 @@ export async function loadScans(env: Env, t: Thread, runnable = true, mine: stri
       ids: { own: leftHere?.ids ?? [], away: [], got: links ? (p?.ids ?? []) : [] },
       reports: !!b.reports,
       canRun,
+      canAsk,
+      takes,
       canMark,
       summary: done?.summary ?? null,
       found: foundCounts(done?.found),
@@ -292,6 +300,8 @@ export async function loadScans(env: Env, t: Thread, runnable = true, mine: stri
 
 /** The log-in pop-up a signed-out visitor gets from Run now: its heading and the line under it. */
 const RUN_LOGIN = "Log in to run a bot (FREE!)";
+const ASK_LOGIN = "Log in to request a review";
+const ASK_TIP = "Readers can’t run this bot automatically yet. Your request goes to the people who manage it.";
 const RUN_NOTE = "Your name stays private. The results are public.";
 /** Why a run wasn't started (?scan=<code>&bot=<id> on the page after Run now), under that bot's row. */
 const NOTES: Record<string, string | ((botId: string) => string)> = {
@@ -339,6 +349,9 @@ export function severityLinks(summary: string): Html {
   return html`${out}`;
 }
 
+/** A run to watch: going, or waiting for a bot that takes requests. One waiting for people may take days. */
+export const inProgress = (c: BotScan): boolean => c.run === "running" || (c.run === "requested" && c.takes);
+
 /** The box on a paper's page; an empty place for it when no bot has anything to show (app.js fills it for people with bots). `url` is the page's: after Run
  *  now it says why a run wasn't started. */
 export function scansSection(s: Scans, url?: URL): Html {
@@ -365,10 +378,10 @@ export function scansSection(s: Scans, url?: URL): Html {
     const pages = html`${c.elsewhere.slice(0, 3).map((e, i) => html`${i ? ", " : ""}<a href="/comments/${e.first}">${e.target}</a>`)}${c.elsewhere.length > 3 ? html` and ${toggle(`/comments/${c.elsewhere[3].first}`, `${c.elsewhere.length - 3} more`)}` : ""}`;
     const away = there ? html`${toggle(`/comments/${c.elsewhere[0].first}`, here ? `${there} more` : `${cap ? "Left" : "left"} ${n(there)}`)} on ${pages}` : "";
     const left = here && away ? html`${here} · ${away}` : here || away || (cap ? "Left no comments" : "left no comments");
-    const mark = c.run ? "running" : c.read;
+    const mark = inProgress(c) ? "running" : c.read;
     // A run's step is the row's line, or a line under what an older copy's read left. Its length is
     // the bot's, so it is cut to one line (style.css) and the row keeps its height as it changes.
-    const now = c.run === "requested" ? "Waiting for the bot" : c.progress || "Scanning this version";
+    const now = c.run === "requested" ? (c.takes ? "Waiting for the bot" : "Review requested") : c.progress || "Scanning this version";
     const step = c.run && html`<span class="scan-step" title="${now}">${c.read === "none" ? "" : "This version · "}${now}</span>`;
     // A review (a read of this copy that counted its findings by severity) says what it posted: its high and critical
     // issues, each on a line of its own; the rest are only counted, in its full report. One link to the scale at most:
@@ -407,6 +420,7 @@ export function scansSection(s: Scans, url?: URL): Html {
         ${summary}
         ${c.reports && (c.ids.got.length > 0 || (!review && LINKERS.has(c.bot.id))) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${runsPerPerson(c.bot.id)} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
+        ${c.canAsk && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run scan-ask" type="submit"${said ? raw(" disabled") : ""} data-tip="${ASK_TIP}" aria-label="Request review. ${ASK_TIP}" data-login="${ASK_LOGIN}" data-login-note="${RUN_NOTE}">Request review</button></form>`}
         ${c.canMark && html`<details class="scan-mark"><summary>Mark as reviewed</summary><form method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><input type="hidden" name="mark" value="1"><input class="form-control form-control-sm" name="model" maxlength="${MODEL_MAX}" placeholder="Model (optional)" aria-label="Model (optional)"><input class="form-control form-control-sm" type="url" name="report_url" maxlength="${URL_MAX}" placeholder="Full report link (optional)" aria-label="Full report link (optional)"><button class="btn btn-sm btn-outline-dark" type="submit">Mark</button></form></details>`}
         ${c.failed && !said && html`<span class="scan-note">Last run failed</span>`}
         ${said && html`<span class="scan-note scan-refused" role="alert">${said}</span>`}
@@ -416,7 +430,7 @@ export function scansSection(s: Scans, url?: URL): Html {
   };
 
   // With many bots, only the ones that left something, are running or can be run show; the rest fold away.
-  const quiet = s.bots.length > 4 ? s.bots.filter((c) => !c.own && !c.elsewhere.length && !c.ids.got.length && !c.canRun && !c.canMark && !c.run && !c.failed) : [];
+  const quiet = s.bots.length > 4 ? s.bots.filter((c) => !c.own && !c.elsewhere.length && !c.ids.got.length && !c.canRun && !c.canAsk && !c.canMark && !c.run && !c.failed) : [];
   const shown = s.bots.filter((c) => !quiet.includes(c));
   const current = s.bots.filter((c) => c.read === "current").length;
   return html`<section id="bot-scans" class="bot-scans" data-url="/${s.target}/scans">
@@ -675,7 +689,7 @@ async function requests(req: Request, env: Env, origin: string): Promise<Respons
     ).bind(bot.id, new Date(now).toISOString(), new Date(now - 60_000).toISOString()),
     env.DB.prepare("SELECT target, version, requested_at FROM scans WHERE bot_id = ?1 AND state = 'requested' AND requested_at > ?2 ORDER BY requested_at LIMIT 50").bind(
       bot.id,
-      new Date(now - AWAY_MS).toISOString(),
+      new Date(now - ASK_MS).toISOString(),
     ),
   ]);
   const rows = r.results as { target: string; version: string; requested_at: string }[];
@@ -735,7 +749,7 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
   const t = await loadThread(env, id);
   const c = (await loadScans(env, t)).bots.find((x) => x.bot.id === botId);
   // Already running or read (someone was faster, or the page was an old copy): just show it.
-  if (!c?.canRun) return back(c && (c.run || c.read === "current") ? "asked" : "bot_off");
+  if (!c || !(c.canRun || c.canAsk)) return back(c && (c.run || c.read === "current") ? "asked" : "bot_off");
   const now = Date.now();
   const iso = (ms: number) => new Date(ms).toISOString();
   const since = iso(now - 86400_000);
@@ -753,8 +767,9 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
        requested_at = excluded.requested_at, updated_at = excluded.updated_at, started_at = NULL, finished_at = NULL
       WHERE scans.state = 'failed' OR (scans.state = 'requested' AND scans.requested_at < ?9) OR (scans.state = 'running' AND scans.updated_at < ?10)`,
   )
-    .bind(botId, id, t.versions.current, a.user.id, iso(now), since, runsPerPerson(botId), runsDailyFor(botId), iso(now - AWAY_MS), iso(now - QUIET_MS), free, maintainers)
+    .bind(botId, id, t.versions.current, a.user.id, iso(now), since, runsPerPerson(botId), runsDailyFor(botId), iso(now - ASK_MS), iso(now - QUIET_MS), free, maintainers)
     .run();
+  if (r.meta.changes && c.canAsk) await reviewAsked(env, botId, id, t.versions.current!).run();
   if (r.meta.changes || free) return back("asked");
   const n = await env.DB.prepare(
     "SELECT (SELECT COUNT(*) FROM scans WHERE bot_id = ?3 AND requested_by = ?1 AND requested_at > ?2) AS mine, (SELECT COUNT(*) FROM scans WHERE bot_id = ?3 AND requested_at > ?2 AND requested_by NOT IN (SELECT value FROM json_each(?4))) AS everyone",
