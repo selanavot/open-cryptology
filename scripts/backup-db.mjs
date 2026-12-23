@@ -7,7 +7,7 @@
 //
 // export needs CLOUDFLARE_API_TOKEN (Account > D1 > Edit: an export locks the database, so D1
 // counts it as a write), CF_ACCOUNT_ID and D1_DATABASE_ID. D1 answers no other query while an
-// export runs, so run it at a quiet hour.
+// export runs, so run it at a quiet hour. The rows of SKIP_ROWS stay out, to keep that short.
 //
 // The dump is D1's "sqlite3_cli_only" format, the only one that takes a database with full-text
 // tables. It is what `sqlite3 .dump` prints, and it uses unistr(), so it loads only in SQLite 3.50
@@ -17,7 +17,7 @@
 // Never print the download link: for an hour it opens the whole database, private tables included,
 // and this repository's workflow logs are public.
 import { DatabaseSync } from "node:sqlite";
-import { closeSync, createWriteStream, mkdtempSync, openSync, readSync, rmSync, statSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, createWriteStream, mkdtempSync, openSync, readSync, rmSync, statSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Readable } from "node:stream";
@@ -129,6 +129,10 @@ export function check(dumpPath, dbPath) {
 
 // ---------- export ----------
 
+/** Tables whose rows stay out of the backup; it keeps the empty table. Every other table is backed
+ *  up, one added later too. Only for data that can be had again: docs/BACKUP.md says how. */
+export const SKIP_ROWS = ["citation_snapshots"];
+
 async function api(path, body) {
   const { CLOUDFLARE_API_TOKEN: token, CF_ACCOUNT_ID: account, D1_DATABASE_ID: database } = process.env;
   if (!token || !account || !database) throw new Error("set CLOUDFLARE_API_TOKEN, CF_ACCOUNT_ID and D1_DATABASE_ID");
@@ -144,15 +148,19 @@ async function api(path, body) {
 
 const papersLive = async () => Number((await api("query", { sql: "SELECT count(*) AS n FROM papers" }))[0].results[0].n);
 
-/** Ask D1 for a dump and download it. D1 cancels an export nobody polls, so keep asking. */
-async function download(out) {
+/** Everything the live database defines, but for D1's own _cf_ tables. */
+const schemaLive = async () =>
+  (await api("query", { sql: "SELECT type, name, sql FROM sqlite_schema ORDER BY rowid" }))[0].results.filter((s) => !s.name.startsWith("_cf_"));
+
+/** Ask D1 for a dump of these tables and download it. D1 cancels an export nobody polls, so keep asking. */
+async function download(out, only) {
   const started = Date.now();
   let bookmark;
   let link;
   for (;;) {
     const r = await api("export", {
       output_format: "polling",
-      dump_options: { compatibility: "sqlite3_cli_only" },
+      dump_options: { compatibility: "sqlite3_cli_only", tables: only },
       ...(bookmark ? { current_bookmark: bookmark } : {}),
     });
     if (r.status === "error") throw new Error(`D1 export failed: ${r.error ?? "no reason given"}`);
@@ -177,18 +185,33 @@ async function download(out) {
   return exported;
 }
 
-async function exportDump(out) {
+/** Add to a dump what D1 leaves out when it is given a list of tables: every index and view, and the
+ *  skipped tables themselves. Any other table must be there: D1 ignores a name it doesn't know. */
+function complete(dumpPath, dbPath, live, skip) {
+  const db = load(dumpPath, dbPath);
+  const have = new Set(db.prepare("SELECT name FROM sqlite_schema").all().map((s) => s.name));
+  db.close();
+  const missing = live.filter((s) => !have.has(s.name));
+  const lost = missing.filter((s) => s.type === "table" && !skip.includes(s.name)).map((s) => s.name);
+  if (lost.length) throw new Error(`the dump lacks tables: ${lost.join(", ")}`);
+  // No sql: an index SQLite makes itself, for a UNIQUE or PRIMARY KEY.
+  appendFileSync(dumpPath, missing.filter((s) => s.sql).map((s) => `${s.sql};\n`).join(""));
+}
+
+export async function exportDump(out, skip = SKIP_ROWS) {
   const before = await papersLive();
-  const exported = await download(out);
+  const live = await schemaLive();
+  const exported = await download(out, live.filter((s) => s.type === "table" && !skip.includes(s.name)).map((s) => s.name));
   const scratch = mkdtempSync(join(tmpdir(), "backup-db-"));
   try {
+    complete(out, join(scratch, "first.db"), live, skip);
     const r = check(out, join(scratch, "check.db"));
     r.db.close();
     // The dump is newer than the count taken before it, and papers are never deleted.
     if ((r.count.papers ?? 0) < before) throw new Error(`the dump holds ${r.count.papers ?? 0} papers; the site had ${before}`);
     console.log(
       `database: ${(statSync(out).size / 1e6).toFixed(1)} MB dump, ${r.tables} tables, ${r.virtual} full-text tables, ` +
-        `${r.rows} rows, ${r.count.papers} papers; exported in ${(exported / 1000).toFixed(1)} s; loads in SQLite, integrity ok`,
+        `${r.rows} rows, ${r.count.papers} papers; exported in ${(exported / 1000).toFixed(1)} s; loads in SQLite, integrity ok; without the rows of ${skip.join(", ")}`,
     );
   } finally {
     rmSync(scratch, { recursive: true, force: true });

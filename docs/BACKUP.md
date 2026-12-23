@@ -22,8 +22,10 @@ server on the runner, where it must hold at least the papers and runs the bot ha
 are a job of their own, so a failure there doesn't stop the site's backup, or the other way round. A
 failed run emails the repository owner, as any failed scheduled workflow does.
 
-D1 answers no other query while the dump is made, so the site's database pauses for those seconds
-once a night. The script starts the dump between the Worker's 5-minute crons, so that the pause
+D1 answers no other query while the dump is made, so the site's database pauses once a night, for
+about 10 seconds. The pause grows with the rows dumped, and the citation history made it a minute, so
+those rows stay out (`SKIP_ROWS` in `scripts/backup-db.mjs`). Every other table is in the dump, a new
+one too, or the run fails. The script starts the dump between the Worker's 5-minute crons, so that the pause
 doesn't cut into a run that is sending notification emails. The bots' databases stay in use during
 their dumps, but a change of their tables waits for the dump to end, and so does what comes after it:
 a bot's worker that starts in that minute (it applies its schema first) holds up its reports site.
@@ -35,6 +37,14 @@ All of this can be had again, or isn't worth keeping:
 - **The PDFs of ePrint papers** (41,000 files, 32 GB): copies of what is public elsewhere. The dump's
   `sources` and `versions` tables say where each came from: the community GitHub mirror, the Wayback
   Machine, or an upload by a reader (about 3,000), which would have to be sent again.
+- **Citation history** (the rows of `citation_snapshots`, about 5 million; the dump has the empty
+  table). After a restore, run the "Semantic Scholar citations" workflow with `every_title` ticked: it
+  brings back current counts only. Past weeks must be taken again from Semantic Scholar's dated
+  releases, as those from May 2022 to December 2026 were: a few hours on GitHub Actions with
+  `S2_API_KEY`, while Semantic Scholar still offers them. That script is not in this repository
+  ([its run](https://github.com/selanavot/open-cryptology/actions/runs/51167799974) names the commit),
+  and the loading into D1 would have to be written again. The weeks the job recorded itself (from
+  2026-12-21) can't be had again exactly: a release's counts are from another day and miss some papers.
 - **The text database** (`open-cryptology-text-2`): run the "Paper text" workflow with `bulk: yes`
   (`.github/workflows/text.yml`).
 - **Search vectors** (Vectorize index `open-cryptology-papers`): the hourly cron embeds every paper
