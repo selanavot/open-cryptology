@@ -79,7 +79,7 @@ ${code(`curl -s -X PUT ${AUTH} \\
   ${JSON_BODY} \\
   -d '{"state": "done"}' \\
   ${origin}/api/papers/2024/123/scans`)}
-<p>Reviewed papers show the bot under <strong>Bot scans</strong>, and fill in the grid on the bot’s own page. A comment alone doesn’t mark it. You can also report a run while it goes, and what it found:</p>
+<p>Reviewed papers show the bot under <strong>Bot scans</strong>, and fill in the grid on the bot’s own page. A comment alone doesn’t mark it. People in your organization can also mark a paper by hand, from the bot’s row on its page. You can also report a run while it goes, and what it found:</p>
 ${code(`curl -s -X PUT ${AUTH} \\
   ${JSON_BODY} \\
   -d '{"state": "running", "progress": "Checking the proofs"}' \\
