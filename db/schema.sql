@@ -706,7 +706,7 @@ UPDATE notifications SET emailed_at = at WHERE emailed_at IS NULL;
 -- A person's choices (Settings, Notifications). email_skip is about all notifications, not only emails.
 ALTER TABLE users ADD COLUMN email_off_at TEXT;    -- set while they want none
 ALTER TABLE users ADD COLUMN email_every INTEGER;  -- minutes after an email before the next; NULL = a day, 0 = none
-ALTER TABLE users ADD COLUMN email_skip TEXT;      -- kinds of notification they turned off, space-separated: you | papers | following | bots
+ALTER TABLE users ADD COLUMN email_skip TEXT;      -- kinds of notification they turned off, space-separated: you | papers | following | bots | asks
 ALTER TABLE users ADD COLUMN email_to TEXT;        -- which of their log-in methods' emails; NULL = the first one's
 ALTER TABLE users ADD COLUMN email_sent_at TEXT;   -- when their last email went out
 ALTER TABLE users ADD COLUMN email_key TEXT;       -- in the links of their emails: turns the emails off, no log-in needed

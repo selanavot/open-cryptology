@@ -11,20 +11,22 @@ export type NotificationKind = "post" | "reply" | "reply_you" | "mention" | "sta
 
 /** What a person can turn off (Settings → Notifications, users.email_skip). Off, it makes no
  *  notification at all: the bell and the emails show the same. Each notification is one of the first
- *  three; "bots" is whatever a bot did, of any of them. */
-export type NotifyType = "you" | "papers" | "following" | "bots";
+ *  three; "bots" is whatever a bot did, of any of them. "asks" is a choice only for people who manage bots. */
+export type NotifyType = "you" | "papers" | "following" | "bots" | "asks";
 export const TYPES: [NotifyType, string][] = [
   ["you", "Replies and mentions"],
   ["papers", "Your papers"],
   ["following", "Papers and conversations you follow"],
   ["bots", "Include comments from bots"],
+  ["asks", "Review requests for your bots"],
 ];
 export const skipped = (s: string | null | undefined): Set<NotifyType> => new Set((s ?? "").split(" ").filter((t): t is NotifyType => TYPES.some(([k]) => k === t)));
 /** Whether a person who turned `skip` off hears of this: said to them (`yours`: their own Issue, for
  *  a state), on a paper of theirs (`own`), or on something they follow. How their scan or their
- *  authorship request ended they always do: they asked. So do the people of a bot asked for a review. */
+ *  authorship request ended they always do: they asked. */
 export function wants(skip: Set<NotifyType>, n: { kind: string; own: boolean; yours: boolean; bot: boolean }): boolean {
-  if (n.kind === "scan" || n.kind === "ask" || n.kind === "author") return true;
+  if (n.kind === "ask") return !skip.has("asks");
+  if (n.kind === "scan" || n.kind === "author") return true;
   const type: NotifyType = n.kind === "reply_you" || n.kind === "mention" || (n.kind === "state" && n.yours) ? "you" : n.own ? "papers" : "following";
   return !skip.has(type) && !(n.bot && skip.has("bots"));
 }
@@ -285,13 +287,15 @@ async function fromAuthorLog(env: Env, cursor: number): Promise<number> {
 }
 
 /** For requests.ts, right after someone asked for a review (at `at`): tell the people who manage the bot, its
- *  organization's account and everyone in it, unless they know others wait for that paper. Not who asked. */
+ *  organization's account and everyone in it, unless they turned these off or know others wait for that paper. Not
+ *  who asked. */
 export const reviewAsked = (env: Env, botId: string, target: string, userId: string, at: string): D1PreparedStatement =>
   env.DB.prepare(
     `INSERT OR IGNORE INTO notifications ${COLS}
      SELECT u.id, 'q:' || r.id || ':' || r.requested_at, 'q:' || r.bot_id || ':' || r.target, 'ask', r.target, NULL, NULL, r.bot_id, NULL, r.requested_at
        FROM review_requests r JOIN users b ON b.id = r.bot_id JOIN users u ON u.deleted_at IS NULL
         AND (u.id = b.bot_owner OR u.id IN (SELECT a.user_id FROM bot_admins a WHERE a.bot_id = b.bot_owner))
+        AND ' ' || COALESCE(u.email_skip, '') || ' ' NOT LIKE '% asks %'
       WHERE r.user_id = ?3 AND r.bot_id = ?1 AND r.target = ?2 AND r.requested_at = ?4 AND r.closed IS NULL
         AND NOT EXISTS (SELECT 1 FROM review_requests o WHERE o.bot_id = ?1 AND o.target = ?2 AND o.closed IS NULL AND o.id <> r.id)`,
   ).bind(botId, target, userId, at);

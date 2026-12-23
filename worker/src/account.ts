@@ -257,7 +257,8 @@ function profileSection(u: User, d: { name: string; status: string; website: str
  *  before addresses were kept); GitHub gives its primary one. */
 async function notificationsSection(env: Env, u: User): Promise<Html> {
   const here = "/account/notifications";
-  const c = await notifyChoice(env, u.id);
+  const [c, orgs] = await Promise.all([notifyChoice(env, u.id), orgsOf(env, u)]);
+  const types = TYPES.filter(([k]) => k !== "asks" || orgs.length > 0);
   const row = (text: string, control: Html, under: Html | null = null): Html =>
     html`<label class="acct-row"><span class="acct-main"><span class="acct-label">${text}</span>${under && html`<span class="acct-sub">${under}</span>`}</span>${control}</label>`;
   const toggle = (name: string, value: string, on: boolean): Html => html`<input class="switch" type="checkbox" role="switch" name="${name}" value="${value}"${on ? raw(" checked") : ""}>`;
@@ -268,8 +269,8 @@ async function notificationsSection(env: Env, u: User): Promise<Html> {
   const several = c.addresses.length > 1;
   // Saved as it is changed (setupAutosave in app.js); the button is for when JavaScript is off.
   const form = html`<form method="post" action="${here}" class="set-notify" data-autosave="notifications">
-  <input type="hidden" name="action" value="notifications">${to && html`<input type="hidden" name="on" value="0">`}${to && !several ? html`<input type="hidden" name="to" value="${to}">` : ""}
-  ${group("What to notify me about", html`${TYPES.map(([k, label]) => row(label, toggle("type", k, !c.skip.has(k))))}`)}
+  <input type="hidden" name="action" value="notifications">${orgs.length > 0 && html`<input type="hidden" name="asks" value="1">`}${to && html`<input type="hidden" name="on" value="0">`}${to && !several ? html`<input type="hidden" name="to" value="${to}">` : ""}
+  ${group("What to notify me about", html`${types.map(([k, label]) => row(label, toggle("type", k, !c.skip.has(k))))}`)}
   ${to &&
   group(
     "Emails",
@@ -505,6 +506,7 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     const on = form.getAll("on").at(-1)?.toString();
     const ok = await saveNotifyChoice(env, a.user.id, {
       types: form.getAll("type").map(String),
+      shown: TYPES.map(([k]) => k).filter((k) => k !== "asks" || form.has("asks")),
       ...(on === undefined ? {} : { email: { to: on === "1" ? (form.get("to")?.toString() ?? "") : null, every: Number(form.get("every")?.toString() || NaN) } }),
     });
     if (!ok) return back("notifications", { err: "Couldn’t save that. Try again." }, 400);
