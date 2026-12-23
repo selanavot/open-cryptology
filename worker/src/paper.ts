@@ -43,7 +43,7 @@ export async function paperPage(
   // queries go to D1 as one batch.
   const parts = Promise.all([
     getVersions(env, id), loadThread(env, id), paperReads(env, id), linkedPositions(env, id),
-    commentStats(env, [id]), paperCitations(env, id), publications(env, id),
+    commentStats(env, [id]), paperCitations(env, id, true), publications(env, id),
     getNeighbors(env, year, num),
   ]);
   parts.catch(() => {}); // awaited below; not left unhandled if getPaper fails first

@@ -1507,6 +1507,17 @@ a.cm-n:hover { color: var(--link-hover); text-decoration: none; }
 #chart-citations .rc-day circle { opacity: 1; r: 1.8px; }
 #chart-citations .rc-day:hover circle { r: 3px; }
 #chart-citations .rc-day:only-of-type circle { r: 3.2px; stroke: var(--nav); stroke-width: 2px; }
+.citation-ranges { position: relative; display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; }
+.citation-ranges input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.citation-ranges label { color: var(--link); font-weight: 500; padding: .5rem .25rem .35rem; font-size: .8rem; cursor: pointer; border-bottom: 2px solid transparent; }
+.citation-ranges label:hover { color: var(--link-hover); border-color: var(--border); }
+.citation-ranges input:checked + label { color: var(--text); border-color: var(--nav); }
+.citation-ranges input:focus-visible + label { outline: 2px solid var(--link); outline-offset: 1px; }
+.citation-plot { order: -1; flex-basis: 100%; min-width: 0; }
+.citation-ranges input:not(:checked) + label + .citation-plot { display: none; }
+.rc-dense .rc-line { stroke-width: 1.3; stroke-linecap: butt; }
+.rc-hit { fill: transparent; }
+.rc-hit:hover { fill: var(--muted); opacity: .5; }
 @media (max-width: 767.98px) {
   .paper-metrics { max-width: 360px; }
   .paper-metrics .reads-chart { width: 100%; }
