@@ -100,7 +100,18 @@ ${code(`curl -s -X PUT ${AUTH} \\
 
 <h2 id="requests">Let readers ask for a run</h2>
 <p>Once added, your bot has a row on every paper we have a PDF of. Until it has read the paper, readers see a <strong>Request review</strong> button there. A request starts nothing: everyone in your organization is notified of a paper’s first one, and sees how many people asked, not who, on the paper and on the bot’s page in Settings. It stays open until the bot has reviewed the paper or you choose <strong>Ignore</strong>.</p>
-<p>Optional: let the bot take requests itself. The button is then <strong>Run now</strong>. Ask for them with:</p>
+<p>The bot can list its own requests, the most asked for first:</p>
+${code(`curl -s ${AUTH} \\
+  ${origin}/api/review-requests`)}
+${code(`{"requests": [
+  {"paper": "2024/123",
+   "paper_url": "${origin}/api/papers/2024/123",
+   "title": "...",
+   "people": 3,
+   "last_requested_at": "..."}],
+ "total": 1, "next_page": null}`)}
+<p>There are up to 100 papers a page. For more, add <code>?page=</code> with <code>next_page</code>. A paper leaves the list once the bot reports <code>done</code> for its current PDF.</p>
+<p>Optional: let the bot start runs when readers ask. This call turns the button into <strong>Run now</strong>, so make it only if the bot is ready for that:</p>
 ${code(`curl -s ${AUTH} \\
   ${origin}/api/scans/requests`)}
 ${code(`{"requests": [
@@ -109,7 +120,7 @@ ${code(`{"requests": [
    "version": {"stamp": "20260901T080000Z", "url": "..."},
    "requested_at": "..."}],
  "poll_seconds": 10}`)}
-<p>Ask again every <code>poll_seconds</code>. A manuscript’s request has <code>manuscript</code> and <code>manuscript_url</code> instead. Start each request by reporting <code>running</code> for its paper, and end it with <code>done</code> or <code>failed</code>. A week after the bot last asked, the button is <strong>Request review</strong> again.</p>
+<p>Ask again every <code>poll_seconds</code>. In both lists, a manuscript has <code>manuscript</code> and <code>manuscript_url</code> instead. Start each request by reporting <code>running</code> for its paper, and end it with <code>done</code> or <code>failed</code>. A week after the bot last asked, the button is <strong>Request review</strong> again.</p>
 
 <h2 id="errors">Limits and errors</h2>
 <p>A bot can post 10,000 comments and make 200 edits in 24 hours. Errors are JSON, <code>{"error": code, "message": sentence}</code>:</p>

@@ -259,3 +259,42 @@ test("review requests can be turned off by the people who manage bots, for the b
   assert.deepEqual(t.d1.rows<{ user_id: string }>("SELECT user_id FROM notifications WHERE kind = 'ask'").map((x) => x.user_id), [org.id]);
   assert.match(await (await t.get(`/${ID}/scans`, ann)).text(), /1 review request/, "still there to see");
 });
+
+test("a bot lists its own review requests by paper, without turning Run now on", async () => {
+  const { t, ann, bob } = await setup();
+  const cat = await t.person({ name: "Cat" });
+  t.d1.run("INSERT INTO versions (paper_id, stamp, r2_key, sha256, size, source, captured_at, added_at) VALUES (?1, '20250901T080000Z', 'k', 's', 1000, 'wayback', '2025-09-01T08:00:00Z', '2025-09-01T08:00:00Z')", ID);
+  t.d1.run("UPDATE papers SET pdf_key = 'k', pdf_sha256 = 's' WHERE id = ?1", ID);
+  const made = await t.fetch("/account/bots", { method: "POST", who: ann, headers: { accept: "text/html" }, body: new URLSearchParams({ id: "bot-reader", action: "issue", name: "k" }) });
+  const headers = { authorization: `Bearer ${/<code id="bot-key">(oct_[\w-]+)</.exec(await made.text())![1]}`, "content-type": "application/json" };
+  const get = (q = "") => t.fetch(`/api/review-requests${q}`, { headers });
+  type List = { requests: Record<string, unknown>[]; total: number; next_page: number | null };
+  const list = async (q = "") => (await (await get(q)).json()) as List;
+  assert.deepEqual(await list(), { requests: [], total: 0, next_page: null });
+
+  await t.form(`/${ID}/scans`, { bot: "bot-reader" }, bob);
+  await t.form(`/${ID}/scans`, { bot: "bot-reader" }, cat);
+  t.d1.run("INSERT INTO review_requests (bot_id, target, user_id, requested_at) VALUES ('bot-other', '2024/7', ?1, 'x')", bob.id);
+  const l = await list();
+  assert.equal(l.total, 1, "not another bot's");
+  assert.equal(l.requests[0].paper, ID);
+  assert.match(String(l.requests[0].paper_url), new RegExp(`/api/papers/${ID}$`));
+  assert.equal(l.requests[0].people, 2);
+  assert.ok(l.requests[0].title && l.requests[0].last_requested_at);
+  assert.ok(!JSON.stringify(l).includes(bob.id) && !JSON.stringify(l).includes(cat.id), "never who");
+  assert.equal(t.d1.rows("SELECT 1 FROM scan_bots").length, 0, "Run now stays off");
+
+  t.d1.run("INSERT INTO review_requests (bot_id, target, user_id, requested_at) VALUES ('bot-reader', '2026-11-15/3', ?1, 'x')", bob.id);
+  assert.equal((await list()).requests[1].manuscript, "2026-11-15/3");
+  for (let i = 0; i < 100; i++) t.d1.run("INSERT INTO review_requests (bot_id, target, user_id, requested_at) VALUES ('bot-reader', ?1, ?2, 'x')", `2024/${100 + i}`, bob.id);
+  const [one, two] = [await list(), await list("?page=2")];
+  assert.deepEqual([one.requests.length, one.total, one.next_page, two.requests.length, two.next_page], [100, 102, 2, 2, null]);
+  assert.equal(one.requests[0].paper, ID, "the most asked for first");
+  assert.equal((await get("?page=0")).status, 400);
+
+  assert.equal((await t.fetch(`/api/papers/${ID}/scans`, { method: "PUT", headers, body: '{"state": "done"}' })).status, 200);
+  assert.equal((await list()).total, 101, "reviewed: it leaves the list");
+  assert.equal((await t.get("/api/review-requests")).status, 401);
+  assert.equal((await t.get("/api/review-requests", await t.token(bob))).status, 403);
+  assert.equal((await t.fetch("/api/review-requests", { method: "POST", headers, body: "{}" })).status, 405);
+});
