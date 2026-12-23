@@ -39,12 +39,12 @@ All of this can be had again, or isn't worth keeping:
   Machine, or an upload by a reader (about 3,000), which would have to be sent again.
 - **Citation history** (the rows of `citation_snapshots`, about 5 million; the dump has the empty
   table). After a restore, run the "Semantic Scholar citations" workflow with `every_title` ticked: it
-  brings back current counts only. Past weeks must be taken again from Semantic Scholar's dated
-  releases, as those from May 2022 to December 2026 were: a few hours on GitHub Actions with
-  `S2_API_KEY`, while Semantic Scholar still offers them. That script is not in this repository
-  ([its run](https://github.com/selanavot/open-cryptology/actions/runs/51167799974) names the commit),
-  and the loading into D1 would have to be written again. The weeks the job recorded itself (from
-  2026-12-21) can't be had again exactly: a release's counts are from another day and miss some papers.
+  brings back current counts and queues first matches for the
+  [monthly history job](INGESTION.md#monthly-citation-history). Restoring an empty citation
+  table can mean a full archive scan. Review the **plan** before a manual **publish**.
+  The job can recover verified observations back to May 2022 while Semantic Scholar offers
+  the releases. The weekly job's exact observations from 2026-12-21 onward cannot be
+  reconstructed from releases made on different days or missing some papers.
 - **The text database** (`open-cryptology-text-2`): run the "Paper text" workflow with `bulk: yes`
   (`.github/workflows/text.yml`).
 - **Search vectors** (Vectorize index `open-cryptology-papers`): the hourly cron embeds every paper

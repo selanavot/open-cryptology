@@ -182,3 +182,39 @@ For a paper's history, the first row of this query is its last known count.
 SELECT week, citation_count, s2_id, matched_by, fetched_at
 FROM citation_snapshots WHERE paper_id = '2024/120' ORDER BY week DESC;
 ```
+
+## Monthly citation history
+
+When the weekly sync matches an ePrint paper for the first time, it writes a
+`meta` key `citations_pending:YYYY/NNN` with the Monday of the first match in the
+same transaction as the snapshot. A change of preferred record for a previously
+matched paper does not queue it again. Check the queue with
+`SELECT count(*) FROM meta WHERE key GLOB 'citations_pending:*'`.
+
+**Monthly Semantic Scholar citation history** runs on the first of each month
+at 12:27 UTC, sharing the weekly workflow's concurrency group and secrets.
+The manual modes are **plan** (default, list the amount of work), **dry-run**
+(stream and verify without writing) and **publish** (the scheduled behavior).
+An empty queue skips the downloads. The first two steps use `S2_API_KEY`.
+Only planning and publishing have D1 access.
+
+The job groups papers by the [dated releases](https://api.semanticscholar.org/datasets/v1/release/)
+they need. It starts at the later of May 10, 2022 and the ePrint submission date,
+and stops before the first matched week. It uses full `papers` files for early
+releases and a full baseline plus contiguous updates and deletions from September 5,
+2023 onward. A batch reaching back to 2022 can stream several terabytes on GitHub
+runners. Only filtered public identifiers, dates and counts are kept in short-lived
+artifacts. The data comes from the [Semantic Scholar Academic Graph](https://doi.org/10.48550/arXiv.2301.10140)
+by Kinney et al. under [ODC-BY 1.0](https://opendatacommons.org/licenses/by/1-0/).
+
+Both the corpus ID and paper ID must match. A conflicting count, changed ID or
+missing record leaves a gap. The last release in a UTC week wins. Archive timestamps
+use midnight UTC on the source date. No earlier observations are synthesized.
+Unresolved IDs and papers newer than the archive wait in the queue. Withdrawn
+papers are skipped. A completed search can legitimately find no earlier counts.
+
+All groups must verify before publication. D1 rechecks the current match and
+submission date, inserts only missing weeks, and removes each completed queue
+entry in the same transaction. After a failure, rerun **publish** or let the
+next monthly run pick up outstanding work. Existing observations remain intact.
+Run the offline tests with `python3 -I pipeline/test_citation_backfill.py`.

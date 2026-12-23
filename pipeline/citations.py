@@ -30,6 +30,7 @@ FIELDS = "title,authors,externalIds,citationCount,year"
 MAX_URL = 3900  # the API refuses request lines over 4094 bytes
 ROTATION = 8  # weeks to search for every title once
 SEARCH_MINUTES = 75  # then save what was found; the job has 120
+PENDING = "citations_pending:"
 
 
 def ask(url, data=None):
@@ -257,20 +258,28 @@ def sync(db, dry_run=False, every_title=False):
                       "WHERE p.withdrawn = 0")
     if not papers:
         raise HarvestError("No live ePrint papers in DB")
-    known = [r["s2_id"] for r in db.query(
-        "SELECT s2_id, max(week) FROM citation_snapshots GROUP BY paper_id")]
+    # One primary-key lookup per paper instead of grouping every archived week.
+    known = {r["paper_id"]: r["s2_id"] for r in db.query(
+        "SELECT id AS paper_id, (SELECT s2_id FROM citation_snapshots "
+        "WHERE paper_id=p.id ORDER BY week DESC LIMIT 1) AS s2_id FROM papers AS p") if r["s2_id"]}
     at = now_iso()
     day = date.fromisoformat(at[:10])
     monday = day - timedelta(days=day.weekday())
     week = monday.isoformat()
-    rows = gather(papers, venues, known, monday, every_title)
+    rows = gather(papers, venues, known.values(), monday, every_title)
     if not rows:
         raise HarvestError("No ePrint matches with citation counts")
-    summary = {"week": week, "fetched_at": at, "papers": len(papers), "matched": len(rows),
+    new = [pid for pid, *_ in rows if pid not in known]
+    summary = {"week": week, "fetched_at": at, "papers": len(papers), "matched": len(rows), "new": len(new),
                "by_doi": sum(row[3] == "doi" for row in rows)}
     if not dry_run:
         stmts = [(UPSERT, [json.dumps(rows[i:i + 500], separators=(",", ":")), week, at])
                  for i in range(0, len(rows), 500)]
+        # Record the first live week atomically with the match. Retries and a different
+        # preferred version of a previously matched paper must not restart its history.
+        for i in range(0, len(new), 500):
+            stmts.append(("INSERT OR IGNORE INTO meta(key, value) SELECT ?1 || value, ?2 FROM json_each(?3)",
+                          [PENDING, week, json.dumps(new[i:i + 500])]))
         db.batch([*stmts, meta_stmt("citations_last_run", json.dumps(summary))])
     log("Dry run:" if dry_run else "Saved:", json.dumps(summary))
     return summary
