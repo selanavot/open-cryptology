@@ -91,6 +91,7 @@ interface Row {
   score: number; // up votes minus down votes
   issue_state: IssueState; // Issues only
   event: string | null; // event replies: what changed ("state:closed" or "state:open")
+  posted_by: string | null; // who wrote it, when posted as an organization or its bot; shown only to maintainers
 }
 type Person = User & { deleted: boolean };
 

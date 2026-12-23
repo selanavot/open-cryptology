@@ -9,15 +9,13 @@
 //   PUT  /api/papers/<id>/scans   an approved bot: {state: running|done|failed, version?, progress?, report_url?, finished_at?, comments?}
 //   GET  /api/scans/requests      an approved bot: the runs people asked it for (it polls this)
 //   GET  /api/papers/<id>/scans   anyone: the box as JSON
-// A bot that has never reported a scan still gets a row: a post of its counts as a read of the
-// copy the post is about. Once a bot reports scans, only those say what it read: its posts may come
-// from runs on other papers (Future Work reads a paper and posts on the earlier papers it is about).
+// Only a bot's report says what it read: a post alone gets it a row ("Left 1 comment"), with no tick.
 // A scan may list the comments its run left ("comments"): the row then says where they went
 // ("left 1 comment on 2023/929"), since they are often not on the paper that was read. That first
 // line counts only what the paper's own scan left. The comments scans of other papers left on this
 // page get a line of their own under it, "Received 2 comments from other papers", so a reader sees
-// both directions apart. Both lines show even at zero ("Left no comments", "Received no comments
-// from other papers yet"): together they say what the bot does.
+// both directions apart. The first shows even at zero ("Left no comments"), and for a bot that links
+// papers (LINKERS) so does the second: together they say what it does.
 //
 // Run now (POST /<id>/scans, bot=<id>): a signed-in person asks a bot for a run on the copy we
 // serve. It shows for a bot that takes requests (it asked for them in the last week) and hasn't read
@@ -54,9 +52,9 @@ export const runsPerPerson = (botId: string): number => RUNS_PERSON[botId] ?? 20
 const RUNS_DAILY_ALL = 200;
 const RUNS_DAILY_BOT: Record<string, number> = { "bot-ai-reviewer": 100 }; // a review costs its operator about $5
 export const runsDailyFor = (botId: string): number => RUNS_DAILY_BOT[botId] ?? RUNS_DAILY_ALL;
-/** Bots that review the paper they read rather than link it to others: nothing is expected to come to them from
- *  other papers, so their rows don't say "Received no comments from other papers yet". */
-export const REVIEWERS = new Set(["bot-ai-reviewer"]);
+/** Bots that link the paper they read to others: their rows say "Received no comments from other papers yet".
+ *  Nothing is expected to come to any other bot's from other papers. */
+export const LINKERS = new Set(["bot-future-work"]);
 const POLL_SECONDS = 10; // what we tell a bot: how often to ask for its requests
 const PROGRESS_MAX = 120;
 const URL_MAX = 300;
@@ -135,12 +133,12 @@ export interface BotScan {
   liveReport: string | null; // and about the run in progress
   own: number; // the comments its read of this paper left on this page
   first: number | null; // the first of those (comments.id)
-  open: string | null; // its worst open Issue's severity here (a bot that reports no scans)
+  open: string | null; // its worst open Issue's severity here (when no read lists its comments)
   elsewhere: { target: string; n: number; first: number }[]; // what the read's run left on other pages
   /** The comments behind the counts, for the cards: its read's own here, the ones that read left
    *  on other pages, and the ones scans of other papers left here ("received"). */
   ids: { own: number[]; away: number[]; got: number[] };
-  reports: boolean; // it reports scans: its row has the "Received" line, and its posts aren't reads
+  reports: boolean; // it reports scans: a linking bot's row then has the "Received" line
   canRun: boolean; // Run now shows
   summary: string | null; // the shown read's line about the paper, if its run sent one
   found: Record<string, number> | null; // and its counts of findings by severity
@@ -164,14 +162,12 @@ const rank = (sev: string | null): number => {
  *  `runnable` is false where a run makes no sense (a withdrawn paper). */
 export async function loadScans(env: Env, t: Thread, runnable = true): Promise<Scans> {
   const now = Date.now();
-  const posted = new Map<string, { version: string | null; at: string; ids: number[]; first: number; open: string | null }>();
+  const posted = new Map<string, { ids: number[]; first: number; open: string | null }>();
   for (const r of t.rows) {
     const u = t.people.get(r.user_id);
-    if (!u || u.deleted || u.botBio === null || r.reply_to !== null || r.state !== "visible") continue;
-    const p = posted.get(u.id) ?? { version: null, at: r.created_at, ids: [], first: r.id, open: null };
+    if (!u || u.deleted || u.botBio === null || r.reply_to !== null || r.state !== "visible" || r.posted_by) continue;
+    const p = posted.get(u.id) ?? { ids: [], first: r.id, open: null };
     p.ids.push(r.id);
-    if (r.created_at > p.at) p.at = r.created_at;
-    if (r.version && (!p.version || newestFirst(r.version, p.version) < 0)) p.version = r.version;
     if (r.kind === "issue" && r.issue_state !== "closed" && rank(r.severity) < rank(p.open)) p.open = r.severity;
     posted.set(u.id, p);
   }
@@ -198,15 +194,14 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
     const mine = rows.filter((r) => r.bot_id === b.id);
     const onCur = cur ? mine.find((r) => r.version === cur) : undefined;
     const st = onCur ? live(onCur, now) : null;
-    // Its posts say what it read, and count as left by that read, only if it reports no scans (see
-    // the top of the file).
     const p = posted.get(b.id);
-    const byPost = b.reports ? undefined : p;
-    // The newest copy it finished reading, by its report or by a post about that copy.
+    const links = !!b.reports && LINKERS.has(b.id);
+    // The newest copy it finished reading, by its report.
     const done = mine.filter((r) => r.state === "done").sort((x, y) => newestFirst(x.version, y.version))[0];
-    const version = [done?.version, byPost?.version].filter((v): v is string => !!v).sort(newestFirst)[0] ?? null;
-    const read = version ? (version === cur ? "current" : "older") : byPost ? "older" : "none";
-    const byScan = done && done.version === version ? done : undefined;
+    const version = done?.version ?? null;
+    const read = version ? (version === cur ? "current" : "older") : "none";
+    // Its posts here are its own, unless its read lists what it left or it links papers.
+    const leftHere = links || done?.posted != null ? undefined : p;
     const run = st === "requested" || st === "running" ? st : null;
     const takes = !!b.listening_at && now - Date.parse(b.listening_at) < AWAY_MS;
     const canRun = runnable && takes && !!cur && read !== "current" && !run;
@@ -215,27 +210,27 @@ export async function loadScans(env: Env, t: Thread, runnable = true): Promise<S
       bot,
       read,
       version,
-      at: byScan ? byScan.finished_at : (byPost?.at ?? null),
+      at: done?.finished_at ?? null,
       run,
       failed: st === "failed",
       progress: run === "running" ? (onCur?.progress ?? null) : null,
-      report: safeUrl(byScan?.report_url),
+      report: safeUrl(done?.report_url),
       liveReport: run ? safeUrl(onCur?.report_url) : null,
-      own: byPost?.ids.length ?? 0,
-      first: byPost?.first ?? null,
-      open: byPost?.open ?? null,
+      own: leftHere?.ids.length ?? 0,
+      first: leftHere?.first ?? null,
+      open: leftHere?.open ?? null,
       elsewhere: [],
-      // A reporting bot's posts here came from other papers' scans, unless its read of this paper lists them (below).
-      ids: { own: byPost?.ids ?? [], away: [], got: b.reports ? (p?.ids ?? []) : [] },
+      // A linking bot's posts here came from other papers' scans, unless its read of this paper lists them (below).
+      ids: { own: leftHere?.ids ?? [], away: [], got: links ? (p?.ids ?? []) : [] },
       reports: !!b.reports,
       canRun,
-      summary: byScan?.summary ?? null,
-      found: foundCounts(byScan?.found),
-      model: byScan?.model ?? null,
+      summary: done?.summary ?? null,
+      found: foundCounts(done?.found),
+      model: done?.model ?? null,
       issues: [],
     };
     out.push(row);
-    left.set(row, postedIds(byScan));
+    left.set(row, postedIds(done));
   }
   // Where the comments a read's run listed are: on this page they are its own here, on other
   // pages they show as "left 1 comment on 2023/929".
@@ -356,7 +351,7 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
     const panel = (kind: string, ids: number[]) =>
       html`<div class="scan-comments" data-kind="${kind}" data-url="/${s.target}/scans/comments?bot=${c.bot.id}&amp;kind=${kind}&amp;ids=${ids.slice(0, CARDS_MAX).join(",")}" hidden></div>`;
     // A read of the copy we serve needs no words (the green tick says it), so its summary starts the line.
-    const cap = c.read === "current";
+    const cap = c.read !== "older";
     const here = c.own ? html`${toggle(`#${c.first ? `comment-${c.first}` : "comments"}`, `${cap ? "Left" : "left"} ${n(c.own)}`)}${chip}` : "";
     // What the run left on other pages: "left 1 comment on 2023/929", or after this page's own, "1 more on 2023/929".
     const there = c.elsewhere.reduce((n, e) => n + e.n, 0);
@@ -395,15 +390,15 @@ export function scansSection(s: Scans, url?: URL): Html | "" {
         <span class="scan-pic"><a href="/u/${c.bot.id}" tabindex="-1" aria-hidden="true">${avatar(c.bot)}</a>${(mark !== "none" || c.canRun) && BADGE[c.run ?? c.read]}</span>
         <span class="scan-who"><a class="scan-bot" href="/u/${c.bot.id}">${c.bot.displayName}</a>${c.bot.owner && html`<a class="scan-org" href="/u/${c.bot.owner.id}" title="Run by ${c.bot.owner.displayName}" aria-label="Run by ${c.bot.owner.displayName}">${avatar(c.bot.owner)}</a>`}</span>
         <span class="scan-line">${c.read === "none"
-          ? step || "Not scanned yet"
+          ? step || (here ? left : "Not scanned yet")
           : c.read === "current"
             ? review ? headline : left
             : html`${old?.path ? html`<a href="${old.path}" rel="nofollow" title="Copy captured ${day(old.date)}">Older version</a>` : "Older version"} · ${left}`}</span>
-        <span class="scan-meta">${c.liveReport ? html`<a href="${c.liveReport}" rel="noopener">Live report ↗</a>` : html`${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${!review && c.at && c.report && " · "}${!review && c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}`}</span>
+        <span class="scan-meta">${c.liveReport ? html`<a href="${c.liveReport}" rel="noopener">Live report ↗</a>` : html`${c.at && html`<time datetime="${c.at}">${day(c.at)}</time>`}${!review && c.model && html` · ${modelName(c.model)}`}${!review && c.at && c.report && " · "}${!review && c.report && html`<a href="${c.report}" rel="noopener">Full report ↗</a>`}`}</span>
         ${c.read !== "none" && step}
         ${reviewLines}
         ${summary}
-        ${c.reports && (c.ids.got.length > 0 || (!review && !REVIEWERS.has(c.bot.id))) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
+        ${c.reports && (c.ids.got.length > 0 || (!review && LINKERS.has(c.bot.id))) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${runsPerPerson(c.bot.id)} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
         ${c.failed && !said && html`<span class="scan-note">Last run failed</span>`}
         ${said && html`<span class="scan-note scan-refused" role="alert">${said}</span>`}
