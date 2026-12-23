@@ -1310,6 +1310,7 @@
         form.action = "/comments/" + id + "/edit";
         form.querySelector('input[name="reply_to"]').remove();
         form.querySelector(".cm-submit").textContent = "Save";
+        form.querySelector(".cm-as").remove();
         box.value = raw[c.id] || "";
         box.setAttribute("aria-label", "Edit comment");
         // A post's title, Issue switch and severity can be changed too: all are copied from the box at the top.
@@ -1484,17 +1485,29 @@
 
     if (!signedIn || !window.fetch) return;
     // The page is cached for everyone: fetch this person's votes, and the scores as they are now.
-    fetch("/" + sec.getAttribute("data-target") + "/comments/votes", { credentials: "same-origin" })
+    // Then whom they can post as, if they are in an organization: the choice in the comment boxes.
+    var postAs = fetch("/" + sec.getAttribute("data-target") + "/comments/votes", { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
-        if (!d) return;
+        if (!d) return [];
         sec.querySelectorAll(".cm-vote").forEach(function (form) {
           var id = form.closest(".cm").id.replace("comment-", "");
           showVote(form, d.scores[id] || 0, d.mine[id] || 0);
         });
-      }, function () { /* the page's scores stay */ });
+        var as = d.as || [];
+        if (as.length) [sec, tpl.content].forEach(function (root) {
+          root.querySelectorAll(".cm-as").forEach(function (label) {
+            var pick = label.querySelector("select");
+            as.forEach(function (p) { pick.add(new Option(p.name, p.id)); });
+            pick.disabled = label.hidden = false;
+          });
+        });
+        return as.map(function (p) { return p.id; });
+      }).catch(function () { return []; /* the page's scores stay */ });
     fetch("/api/me", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-      var me = d && d.user;
+      return postAs.then(function (as) { menus(d && d.user, as); });
+    }).catch(function () { /* no menus */ });
+    function menus(me, as) {
       if (!me) return;
       var mod = me.role === "maintainer";
       // A manuscript's uploader gets its New version and Withdraw links, and no "Claim authorship": it's theirs.
@@ -1502,7 +1515,8 @@
       document.querySelectorAll("[data-uploader]").forEach(function (el) { el.hidden = el.getAttribute("data-uploader") !== me.id; });
       var author = (sec.getAttribute("data-authors") || "").split(" ").indexOf(me.id) >= 0;
       sec.querySelectorAll(".cm[data-owner]").forEach(function (c) {
-        var own = c.getAttribute("data-owner") === me.id;
+        var owner = c.getAttribute("data-owner");
+        var own = owner === me.id || as.indexOf(owner) >= 0;
         // An Issue's toggle, in place of its state: for its poster, the paper's authors and maintainers;
         // not for the poster once an author closed it.
         c.querySelectorAll(":scope > .cm-content > .cm-issue-line > [data-ctl]").forEach(function (it) {
@@ -1520,7 +1534,7 @@
         });
         menu.hidden = !any;
       });
-    }, function () { /* no menus */ });
+    }
   }
 
   setupNotifications();

@@ -52,7 +52,7 @@ async function botCounts(env: Env, ids: string[]): Promise<Map<string, Bots>> {
       env.DB.prepare("SELECT bot_id, target, version, state, requested_at, updated_at FROM scans WHERE target IN (SELECT value FROM json_each(?1))").bind(list),
       env.DB.prepare(
         `SELECT DISTINCT user_id AS bot_id, target, version FROM comments
-          WHERE target IN (SELECT value FROM json_each(?1)) AND +user_id >= 'bot-' AND +user_id < 'bot.' AND reply_to IS NULL AND state = 'visible'`,
+          WHERE target IN (SELECT value FROM json_each(?1)) AND +user_id >= 'bot-' AND +user_id < 'bot.' AND reply_to IS NULL AND state = 'visible' AND posted_by IS NULL`,
       ).bind(list),
       // The copy we serve, as targetVersions (comments.ts) finds it.
       env.DB.prepare(
