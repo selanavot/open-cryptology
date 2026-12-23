@@ -76,9 +76,10 @@ export async function paperPage(
     url,
     head: html`
     <div class="paper-head">
-      <div class="paper-nav">${arrow("prev", "Newer paper", beside.newer)}<h4>Paper ${id}</h4>${arrow("next", "Older paper", beside.older)}</div>
+      <h4>${id}</h4>
       ${dates && html`<time datetime="${p.submitted}" title="${dates}">${day(p.submitted)}</time>`}
       ${p.category && html`<a rel="nofollow" href="/search?${new URLSearchParams({ q: p.category }).toString()}">${categoryBadge(p.category)}</a>`}
+      <div class="paper-nav">${arrow("prev", "Newer paper", beside.newer)}${arrow("next", "Older paper", beside.older)}</div>
     </div>
     ${withdrawn && html`<div class="alert alert-warning withdrawn-notice" role="note">
       <strong>Withdrawn</strong> by the authors on ePrint${p.withdrawn_on ? html` on <time datetime="${p.withdrawn_on}">${day(p.withdrawn_on)}</time>` : ""}.

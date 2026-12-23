@@ -349,19 +349,13 @@ span.authorName { font-style: italic; }
 .paper-abstract.cm-body { font-size: inherit; line-height: inherit; margin: 0 0 1rem; }
 .paper-abstract .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; white-space: normal; }
 .paper-meta { margin-top: 1.5rem; overflow-wrap: anywhere; }
-/* "Paper 2026/772", then its date and category */
-.paper-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; margin-bottom: .5rem; }
-.paper-head h4 { margin: 0; }
-/* ‹ and › to the papers beside this one; ‹ hangs in the margin, so the number lines up with the title */
-.paper-nav { display: flex; align-items: center; gap: .125rem; margin-right: -.375rem; }
-.paper-nav .prev { margin-left: -1.875rem; }
-@media (max-width: 575.98px) {
-  .paper-nav .prev { margin-left: -.5rem; }
-  .paper-nav .prev.off { display: none; }
-}
+/* "2026/772", its date and category; at the right end, always in one place, ‹ and › to the papers beside it */
+.paper-head { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; min-height: 1.75rem; margin-bottom: .5rem; padding-right: 4.25rem; }
+.paper-head h4 { margin: 0; font-size: 1rem; line-height: 1.5; }
 .paper-head time { font-size: .925rem; color: var(--muted); }
 .paper-head a { text-decoration: none; }
 .paper-head a:hover .badge { color: var(--link-hover); }
+.paper-nav { position: absolute; top: 0; right: -.375rem; display: flex; gap: .125rem; }
 .claim-link { font-size: .875rem; white-space: nowrap; }
 /* Phones: one column. The buttons and versions go under the authors, reads and links under the abstract. */
 @media (max-width: 767.98px) {
