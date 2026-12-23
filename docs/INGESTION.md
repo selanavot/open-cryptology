@@ -122,30 +122,12 @@ It backs off on 429 and server errors, and stops on 403. Title searches that are
 take over 75 minutes, end early: the matches so far are saved, and the papers still missing are
 searched for again next time. No PDF downloads.
 
-Before merging, confirm the production account and the main `DB` binding
-(`open-cryptology`). Apply only the table and index below. Use `--command` for
-these two statements. Wrangler warns that a remote `--file` import can make
-the database unavailable to other queries.
-
-```sh
-sql=$(sed -n '/^CREATE TABLE IF NOT EXISTS citation_snapshots (/,/^CREATE INDEX IF NOT EXISTS citation_snapshots_week /p' db/schema.sql)
-printf '%s\n' "$sql"
-(cd worker && npx --no-install wrangler d1 execute DB --remote --command "$sql")
-(cd worker && npx --no-install wrangler d1 execute DB --remote --command "SELECT type, name, sql FROM sqlite_schema WHERE tbl_name='citation_snapshots'")
-```
-
-Verify both definitions against the printed SQL. After merging and passing Checks
-on `main`, run **Deploy** with **schema applied** checked. Verify the paper page
-and API with the empty table. Run **Semantic Scholar citations** with **dry_run**
-checked and review the match counts before the first write. The Monday schedule
-also writes automatically once the workflow is on `main`.
-
-After the first write, compare the week's row count with the summary in
-`SELECT value FROM meta WHERE key='citations_last_run'`. Check a DOI match,
-a title and author match, a zero count and an unmatched paper on the site and
-in the API. If the data is wrong, pause the workflow and investigate. Stopping
-the sync leaves the last counts visible. Rolling back the site can leave the
-new table in place.
+Both citation workflows use the same `citation_snapshots` table and week index
+in [the main D1 schema](../db/schema.sql). They share the UTC week boundary,
+ID lookup and D1 connection in `pipeline/citations.py`. For the last weekly run,
+including its number of first matches, check
+`SELECT value FROM meta WHERE key='citations_last_run'`. The Monday job can
+update the current week. The monthly job can only add missing earlier weeks.
 
 For local development use `--local` in the Wrangler command and run
 `python3 -I pipeline/citations.py --dry-run` with a populated local DB. Omit `--dry-run` to
@@ -161,8 +143,9 @@ both the preprint and the published version, the one with more citations is used
 added up. Counts belong to the Semantic Scholar record, which may include a published
 version. Credit [Semantic Scholar](https://www.semanticscholar.org/) when displaying them.
 
-The paper page and `/api/papers/YYYY/NNN` read the latest count from D1. Both link to
-Semantic Scholar and to published versions with a known DOI. The API's
+The paper page and `/api/papers/YYYY/NNN` read the latest count from D1. The
+page hides the citation block at zero. The API distinguishes zero from an
+unmatched paper, whose `citations` field is null. The API's
 `citations.weekly` covers up to 13 consecutive observations of the same Semantic Scholar
 record. The chart defaults to 13 weeks and offers 26 weeks, 52 weeks and all available
 history when they add observations. Only counts for the latest record appear. A straight

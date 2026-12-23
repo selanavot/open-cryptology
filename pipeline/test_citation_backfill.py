@@ -117,6 +117,30 @@ class BackfillTests(unittest.TestCase):
         return [tuple(row) for row in self.db.query(
             "SELECT week,citation_count,fetched_at FROM citation_snapshots ORDER BY week")]
 
+    def test_weekly_match_through_backfill_and_next_sync(self):
+        self.db.paper("2025/001", "First")
+        self.db.batch([("UPDATE papers SET submitted='2025-09-27'", [])])
+        with patch.object(citations, "gather", return_value=[("2025/001", SID, 7, "doi")]), \
+                patch.object(citations, "now_iso", side_effect=["2025-10-12T23:59:59Z", "2025-10-13T00:00:00Z"]):
+            self.assertEqual(citations.sync(self.db)["new"], 1)
+            data = backfill.plan(self.db)
+            self.assertEqual(data["groups"], [["2025-09-30"]])
+            backfill.publish(self.db, data, [{"2025-09-30": {SID: [1, 5]}}], False)
+            self.assertEqual(citations.sync(self.db)["new"], 0)
+        self.assertFalse(self.db.query(backfill.SELECT))
+        self.assertEqual(self.history(), [
+            ("2025-09-29", 5, "2025-09-30T00:00:00Z"),
+            ("2025-10-06", 7, "2025-10-12T23:59:59Z"),
+            ("2025-10-13", 7, "2025-10-13T00:00:00Z")])
+
+    def test_incomplete_id_batch_cannot_shift_matches(self):
+        self.queue()
+        self.queue("2025/002", sid=OTHER)
+        with self.assertRaises(FetchError):
+            backfill.plan(self.db)
+        self.assertEqual(len(self.db.query(backfill.SELECT)), 2)
+        self.calendar.assert_not_called()
+
     def test_empty_and_same_week_do_not_download(self):
         self.assertEqual(backfill.plan(self.db)["groups"], [])
         self.queue(submitted="2025-10-09")
@@ -203,7 +227,7 @@ class BackfillTests(unittest.TestCase):
             output = root / "output"
             with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}), \
                     patch.object(backfill, "DIR", root), patch.object(backfill, "PLAN", root / "plan.json"), \
-                    patch.object(backfill, "remote", return_value=self.db), \
+                    patch.object(backfill, "remote_db", return_value=self.db), \
                     patch.object(archive, "snapshots", return_value=zip(DAYS, [{1: 2}, {}, {}, {1: 7}])):
                 for args in [["plan"], ["extract", "--group", "0"], ["publish"]]:
                     with patch.object(sys, "argv", ["citation_backfill.py", *args]):

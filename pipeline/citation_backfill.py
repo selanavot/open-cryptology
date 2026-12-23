@@ -7,14 +7,14 @@ import os
 import re
 import sys
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import citations  # noqa: E402
 import s2_archive  # noqa: E402
+from citations import PENDING, batch_records, monday, remote_db  # noqa: E402
 from common import FetchError, log  # noqa: E402
-from harvest_remote import DEFAULT_ACCOUNT, DEFAULT_DB, D1, HarvestError  # noqa: E402
+from harvest_remote import HarvestError  # noqa: E402
 
 DIR = Path("data/citation-backfill")
 PLAN = DIR / "plan.json"
@@ -23,16 +23,16 @@ PLAN = DIR / "plan.json"
 # ID, including when the weekly job found a better record before the monthly run.
 QUEUED = f"""
 FROM meta AS q
-JOIN papers AS p ON p.id = substr(q.key, {len(citations.PENDING) + 1})
+JOIN papers AS p ON p.id = substr(q.key, {len(PENDING) + 1})
 JOIN citation_snapshots AS c ON c.paper_id = p.id AND c.week = (
     SELECT max(week) FROM citation_snapshots WHERE paper_id = p.id)
-WHERE q.key GLOB '{citations.PENDING}*' AND p.withdrawn = 0 AND p.submitted IS NOT NULL
+WHERE q.key GLOB '{PENDING}*' AND p.withdrawn = 0 AND p.submitted IS NOT NULL
 """
 SELECT = "SELECT p.id, substr(p.submitted,1,10) AS submitted, q.value AS first, c.s2_id AS sid " + QUEUED
 
 # Repeat the identity check inside the transaction, including on a rerun of an old artifact.
 GUARD = QUEUED + f"""
- AND q.key = '{citations.PENDING}' || ?1 AND q.value = ?2 AND c.s2_id = ?3
+ AND q.key = '{PENDING}' || ?1 AND q.value = ?2 AND c.s2_id = ?3
  AND substr(p.submitted,1,10) = ?4 AND q.value <= c.week
 """
 INSERT = """
@@ -42,25 +42,15 @@ FROM json_each(?5) AS j CROSS JOIN (SELECT p.id, c.s2_id, c.matched_by """ + GUA
 WHERE j.key >= ?4 AND j.key < ?2 AND j.type = 'integer' AND j.value >= 0
 ON CONFLICT(paper_id,week) DO NOTHING
 """
-FINISH = f"DELETE FROM meta WHERE key = '{citations.PENDING}' || ?1 AND EXISTS (SELECT 1 " + GUARD + ")"
-
-
-def monday(day):
-    d = date.fromisoformat(day)
-    return (d - timedelta(days=d.weekday())).isoformat()
+FINISH = f"DELETE FROM meta WHERE key = '{PENDING}' || ?1 AND EXISTS (SELECT 1 " + GUARD + ")"
 
 
 def resolve(ids):
     """Resolve exact paper IDs only. Redirects and ambiguous corpus IDs can be retried next month."""
     mapping = {}
-    for start in range(0, len(ids), 500):
-        batch = ids[start:start + 500]
-        records = citations.ask(citations.BATCH + "?fields=corpusId", json.dumps({"ids": batch}).encode())
-        if not isinstance(records, list) or len(records) != len(batch):
-            raise FetchError("Incomplete Semantic Scholar ID lookup")
-        for sid, row in zip(batch, records):
-            if row and row.get("paperId") == sid and type(row.get("corpusId")) is int and row["corpusId"] > 0:
-                mapping[sid] = row["corpusId"]
+    for sid, row in batch_records(ids, "corpusId"):
+        if row and row.get("paperId") == sid and type(row.get("corpusId")) is int and row["corpusId"] > 0:
+            mapping[sid] = row["corpusId"]
     used = Counter(mapping.values())
     return {sid: cid for sid, cid in mapping.items() if used[cid] == 1}
 
@@ -157,11 +147,6 @@ def publish(db, plan, parts, dry_run):
     log(f"Live papers still queued: {len(db.query(SELECT))}")
 
 
-def remote():
-    return D1(os.environ["CLOUDFLARE_API_TOKEN"], os.environ.get("CF_ACCOUNT_ID") or DEFAULT_ACCOUNT,
-              os.environ.get("D1_DATABASE_ID") or DEFAULT_DB)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=["plan", "extract", "publish"])
@@ -170,7 +155,7 @@ def main():
     args = parser.parse_args()
     DIR.mkdir(parents=True, exist_ok=True)
     if args.step == "plan":
-        data = plan(remote())
+        data = plan(remote_db())
         PLAN.write_text(json.dumps(data))
         groups = data["groups"]
         log(f"{len(data['papers'])} papers, {sum(map(len, groups))} releases, {len(groups)} jobs")
@@ -186,7 +171,7 @@ def main():
         (DIR / f"group-{args.group}.json").write_text(json.dumps(part))
     else:
         parts = [json.loads((DIR / f"group-{i}.json").read_bytes()) for i in range(len(data["groups"]))]
-        publish(None if args.dry_run else remote(), data, parts, args.dry_run)
+        publish(None if args.dry_run else remote_db(), data, parts, args.dry_run)
 
 
 if __name__ == "__main__":
