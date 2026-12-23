@@ -23,7 +23,7 @@
 // ("Waiting for the bot") until it is back. runsPerPerson(bot) a day for each account and bot, and runsDailyFor(bot) a day for
 // each bot from everyone together; maintainers have neither. Who asked is kept (scans.requested_by)
 // for that limit and for maintainers; no page or API shows it, not even to the bot.
-// Mark as reviewed (POST /<id>/scans, bot=<id>, mark=1, model=<name>): someone in the bot's organization
+// Mark as reviewed (POST /<id>/scans, bot=<id>, mark=1, model=<name>, report_url=<its page>): someone in the bot's organization
 // says it read the copy we serve, as the bot's own "done" would. Pages are cached for everyone, so the
 // button comes with the box app.js fetches for them; there, each of their bots has a row on every paper.
 //   GET  /<id>/scans              the box alone, for app.js to refresh during a run, and for people with bots
@@ -299,6 +299,7 @@ const NOTES: Record<string, string | ((botId: string) => string)> = {
   busy: "This bot is at its limit for today. Try again tomorrow.",
   bot_off: "This bot isn’t taking requests right now.",
   suspended: "Your account is suspended.",
+  bad_report: "The full report link must start with http:// or https://.",
   origin: "Cross-site requests aren’t accepted.",
 };
 
@@ -406,7 +407,7 @@ export function scansSection(s: Scans, url?: URL): Html {
         ${summary}
         ${c.reports && (c.ids.got.length > 0 || (!review && LINKERS.has(c.bot.id))) && html`<span class="scan-got">${c.ids.got.length ? html`Received ${toggle(`#comment-${c.ids.got[0]}`, n(c.ids.got.length), "got")} from other papers` : "Received no comments from other papers yet"}</span>`}
         ${c.canRun && html`<form class="scan-run-form" method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><button class="btn btn-sm scan-run" type="submit"${said ? raw(" disabled") : ""} title="Up to ${runsPerPerson(c.bot.id)} runs a day" data-login="${RUN_LOGIN}" data-login-note="${RUN_NOTE}">Run now</button></form>`}
-        ${c.canMark && html`<details class="scan-mark"><summary>Mark as reviewed</summary><form method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><input type="hidden" name="mark" value="1"><input class="form-control form-control-sm" name="model" maxlength="${MODEL_MAX}" placeholder="Model (optional)" aria-label="Model (optional)"><button class="btn btn-sm btn-outline-dark" type="submit">Mark</button></form></details>`}
+        ${c.canMark && html`<details class="scan-mark"><summary>Mark as reviewed</summary><form method="post" action="/${s.target}/scans"><input type="hidden" name="bot" value="${c.bot.id}"><input type="hidden" name="mark" value="1"><input class="form-control form-control-sm" name="model" maxlength="${MODEL_MAX}" placeholder="Model (optional)" aria-label="Model (optional)"><input class="form-control form-control-sm" type="url" name="report_url" maxlength="${URL_MAX}" placeholder="Full report link (optional)" aria-label="Full report link (optional)"><button class="btn btn-sm btn-outline-dark" type="submit">Mark</button></form></details>`}
         ${c.failed && !said && html`<span class="scan-note">Last run failed</span>`}
         ${said && html`<span class="scan-note scan-refused" role="alert">${said}</span>`}
         ${(c.own > 0 || there > 0) && panel("left", [...c.ids.own, ...c.ids.away])}
@@ -696,18 +697,18 @@ async function requests(req: Request, env: Env, origin: string): Promise<Respons
 
 /** Mark as reviewed: the bot read the copy we serve. A read it has already finished, and a run in progress, stay as
  *  they are. False if `user` doesn't speak for the bot. */
-async function mark(env: Env, user: User, id: string, botId: string, model: string): Promise<boolean> {
+async function mark(env: Env, user: User, id: string, botId: string, model: string, report: string | null): Promise<boolean> {
   if (!botId.startsWith("bot-") || botId === user.id || !(await postingAs(env, user, botId))) return false;
   const version = (await targetVersions(env, id)).current;
   if (!version) return true; // no PDF: nothing to pin it to, and no button either
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO scans (bot_id, target, version, state, started_at, updated_at, finished_at, model) VALUES (?1, ?2, ?3, 'done', ?4, ?4, ?4, ?5)
-       ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'done', progress = NULL, posted = NULL, summary = NULL, found = NULL, model = excluded.model,
+      `INSERT INTO scans (bot_id, target, version, state, started_at, updated_at, finished_at, model, report_url) VALUES (?1, ?2, ?3, 'done', ?4, ?4, ?4, ?5, ?7)
+       ON CONFLICT (bot_id, target, version) DO UPDATE SET state = 'done', progress = NULL, posted = NULL, summary = NULL, found = NULL, model = excluded.model, report_url = excluded.report_url,
          started_at = excluded.started_at, updated_at = excluded.updated_at, finished_at = excluded.finished_at
         WHERE scans.state IN ('requested', 'failed') OR (scans.state = 'running' AND scans.updated_at < ?6)`,
-    ).bind(botId, id, version, new Date(now).toISOString(), model.replace(/\s+/g, " ").trim().slice(0, MODEL_MAX) || null, new Date(now - QUIET_MS).toISOString()),
+    ).bind(botId, id, version, new Date(now).toISOString(), model.replace(/\s+/g, " ").trim().slice(0, MODEL_MAX) || null, new Date(now - QUIET_MS).toISOString(), report),
     scanEnded(env, botId, id, version),
   ]);
   return true;
@@ -724,7 +725,13 @@ async function ask(req: Request, env: Env, id: string, runnable: boolean): Promi
     return a.code === "signin" ? new Response(null, { status: 303, headers: { location: `/account?next=${encodeURIComponent(`/${id}#bot-scans`)}`, ...NO_STORE } }) : back(a.code);
   if (a.user.suspended) return back("suspended");
   if (!runnable) return new Response("No such paper.\n", { status: 404 });
-  if (f.get("mark")) return (await mark(env, a.user, id, botId, String(f.get("model") ?? ""))) ? back("marked") : new Response("Only people in the bot's organization can mark papers for it.\n", { status: 403, headers: NO_STORE });
+  if (f.get("mark")) {
+    const given = String(f.get("report_url") ?? "").trim();
+    const report = given.length <= URL_MAX ? safeUrl(given) : null;
+    if (given && !report) return back("bad_report");
+    if (await mark(env, a.user, id, botId, String(f.get("model") ?? ""), report || null)) return back("marked");
+    return new Response("Only people in the bot's organization can mark papers for it.\n", { status: 403, headers: NO_STORE });
+  }
   const t = await loadThread(env, id);
   const c = (await loadScans(env, t)).bots.find((x) => x.bot.id === botId);
   // Already running or read (someone was faster, or the page was an old copy): just show it.
