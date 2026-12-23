@@ -7,7 +7,7 @@ import { mentionHandles } from "./comments";
 import type { Env } from "./db";
 import { OWN_SQL } from "./follows";
 
-export type NotificationKind = "post" | "reply" | "reply_you" | "mention" | "state" | "version" | "withdrawn" | "scan" | "author";
+export type NotificationKind = "post" | "reply" | "reply_you" | "mention" | "state" | "version" | "withdrawn" | "scan" | "ask" | "author";
 
 /** What a person can turn off (Settings → Notifications, users.email_skip). Off, it makes no
  *  notification at all: the bell and the emails show the same. Each notification is one of the first
@@ -22,9 +22,9 @@ export const TYPES: [NotifyType, string][] = [
 export const skipped = (s: string | null | undefined): Set<NotifyType> => new Set((s ?? "").split(" ").filter((t): t is NotifyType => TYPES.some(([k]) => k === t)));
 /** Whether a person who turned `skip` off hears of this: said to them (`yours`: their own Issue, for
  *  a state), on a paper of theirs (`own`), or on something they follow. How their scan or their
- *  authorship request ended they always do: they asked. */
+ *  authorship request ended they always do: they asked. So do the people of a bot asked for a review. */
 export function wants(skip: Set<NotifyType>, n: { kind: string; own: boolean; yours: boolean; bot: boolean }): boolean {
-  if (n.kind === "scan" || n.kind === "author") return true;
+  if (n.kind === "scan" || n.kind === "ask" || n.kind === "author") return true;
   const type: NotifyType = n.kind === "reply_you" || n.kind === "mention" || (n.kind === "state" && n.yours) ? "you" : n.own ? "papers" : "following";
   return !skip.has(type) && !(n.bot && skip.has("bots"));
 }
@@ -283,6 +283,17 @@ async function fromAuthorLog(env: Env, cursor: number): Promise<number> {
   await env.DB.batch([...(notes.length ? [insertNotes(env, await toPeople(env, notes))] : []), ...posts, moveCursor(env, "notify_author", to)]);
   return to;
 }
+
+/** For scans.ts, after someone asked for a review by a bot that takes no requests itself: tell the people who manage
+ *  it, its organization's account and everyone in it. Not who asked: that stays private. */
+export const reviewAsked = (env: Env, botId: string, target: string, version: string): D1PreparedStatement =>
+  env.DB.prepare(
+    `INSERT OR IGNORE INTO notifications ${COLS}
+     SELECT u.id, 'q:' || s.id || ':' || s.requested_at, 'q:' || s.id || ':' || s.requested_at, 'ask', s.target, NULL, NULL, s.bot_id, NULL, s.requested_at
+       FROM scans s JOIN users b ON b.id = s.bot_id JOIN users u ON u.deleted_at IS NULL
+        AND (u.id = b.bot_owner OR u.id IN (SELECT a.user_id FROM bot_admins a WHERE a.bot_id = b.bot_owner))
+      WHERE s.bot_id = ?1 AND s.target = ?2 AND s.version = ?3 AND s.state = 'requested'`,
+  ).bind(botId, target, version);
 
 /** For scans.ts, after a bot reports on its run: tell whoever asked for it that it ended. Once per
  *  request, and again only if it had failed and is now done. */

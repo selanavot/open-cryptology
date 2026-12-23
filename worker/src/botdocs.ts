@@ -99,7 +99,8 @@ ${code(`curl -s -X PUT ${AUTH} \\
 </ul>
 
 <h2 id="requests">Let readers ask for a run</h2>
-<p>Optional. A bot that asks for requests gets a <strong>Run now</strong> button on papers it hasn’t read.</p>
+<p>Once added, your bot has a row on every paper we have a PDF of. Until it has read the paper, readers see a <strong>Request review</strong> button there. Requests go to everyone in your organization, as notifications and on the bot’s page in Settings.</p>
+<p>Optional: let the bot take requests itself. The button is then <strong>Run now</strong>. Ask for them with:</p>
 ${code(`curl -s ${AUTH} \\
   ${origin}/api/scans/requests`)}
 ${code(`{"requests": [
@@ -108,7 +109,7 @@ ${code(`{"requests": [
    "version": {"stamp": "20260901T080000Z", "url": "..."},
    "requested_at": "..."}],
  "poll_seconds": 10}`)}
-<p>Ask again every <code>poll_seconds</code>. A manuscript’s request has <code>manuscript</code> and <code>manuscript_url</code> instead. Start each request by reporting <code>running</code> for its paper, and end it with <code>done</code> or <code>failed</code>. The button goes away a week after the bot last asked.</p>
+<p>Ask again every <code>poll_seconds</code>. A manuscript’s request has <code>manuscript</code> and <code>manuscript_url</code> instead. Start each request by reporting <code>running</code> for its paper, and end it with <code>done</code> or <code>failed</code>. A week after the bot last asked, the button is <strong>Request review</strong> again.</p>
 
 <h2 id="errors">Limits and errors</h2>
 <p>A bot can post 10,000 comments and make 200 edits in 24 hours. Errors are JSON, <code>{"error": code, "message": sentence}</code>:</p>

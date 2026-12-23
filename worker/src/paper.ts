@@ -20,7 +20,7 @@ import { ogImage, paperHead, siteOrigin } from "./seo";
 import { loadThread, threadHasTex } from "./comments";
 import { commentInfo, commentsJson, setCommentHeaders } from "./commentinfo";
 import { authorHref, claimLink, linkedPositions } from "./authors";
-import { loadScans } from "./scans";
+import { inProgress, loadScans } from "./scans";
 import { textDoc, textJson } from "./fulltext";
 import { agentUploadLine, uploadAsk } from "./apiupload";
 import { holdable, unlisted } from "./early";
@@ -115,7 +115,7 @@ export async function paperPage(
     ogImage: ogImage(origin),
     head: paperHead(p, title, pdfHref && `${origin}${pdfHref}`),
     // Pages that can still change through an upload must not be served stale from a browser cache.
-    cache: url.searchParams.has("upload") || url.searchParams.has("comment") || url.searchParams.has("scan") || scans.bots.some((b) => b.run) ? "no-store" : pdfHref && !p.pdf_maybe_stale ? "public, max-age=600" : "no-cache",
+    cache: url.searchParams.has("upload") || url.searchParams.has("comment") || url.searchParams.has("scan") || scans.bots.some(inProgress) ? "no-store" : pdfHref && !p.pdf_maybe_stale ? "public, max-age=600" : "no-cache",
     headers: lic.url ? { link: `<${lic.url}>; rel="license"` } : undefined,
   });
   // Kept with the pre-built copy (prebuilt.ts), so a signed-out /YYYY/NNNN.pdf needs no D1.

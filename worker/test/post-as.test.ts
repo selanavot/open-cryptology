@@ -104,10 +104,10 @@ test("marking a paper as reviewed by hand: only the bot's organization can, with
   const scans = () => t.d1.rows<Record<string, unknown>>("SELECT bot_id, version, state, model, report_url, requested_by FROM scans");
 
   // the page itself is everyone's; the box fetched for Ann has her bot, with the button
-  assert.match(await t.text(`/${ID}`), /<div id="bot-scans" data-url="[^"]+" hidden><\/div>/);
+  assert.doesNotMatch(await t.text(`/${ID}`), /Mark as reviewed/);
   assert.match(await box(ann), /\/u\/bot-reader"[\s\S]*Not scanned yet[\s\S]*Mark as reviewed/);
   assert.doesNotMatch(await box(ann), /bot-off/);
-  for (const who of [undefined, bob, mod]) assert.doesNotMatch(await box(who), /Mark as reviewed|bot-reader/);
+  for (const who of [undefined, bob, mod]) assert.doesNotMatch(await box(who), /Mark as reviewed/);
 
   for (const [who, bot] of [[bob, "bot-reader"], [mod, "bot-reader"], [ann, "bot-off"], [ann, ann.id], [ann, org.id]] as [Who, string][])
     assert.equal((await mark(who, bot)).status, 403);
@@ -132,4 +132,45 @@ test("marking a paper as reviewed by hand: only the bot's organization can, with
   assert.doesNotMatch(await box(ann), /Mark as reviewed/);
   await mark(ann, "bot-reader");
   assert.equal(scans()[0].state, "running");
+});
+
+test("Request review: a bot that takes no requests is on every paper, and its organization hears of a request", async () => {
+  const { t, org, ann, bob } = await setup();
+  assert.match(await t.text(`/${ID}`), /<div id="bot-scans" data-url="[^"]+" hidden><\/div>/, "nothing to ask for without a PDF");
+  t.d1.run("INSERT INTO versions (paper_id, stamp, r2_key, sha256, size, source, captured_at, added_at) VALUES (?1, '20250901T080000Z', 'k', 's', 1000, 'wayback', '2025-09-01T08:00:00Z', '2025-09-01T08:00:00Z')", ID);
+  t.d1.run("UPDATE papers SET pdf_key = 'k', pdf_sha256 = 's' WHERE id = ?1", ID);
+  const box = async (who?: Who) => (await t.get(`/${ID}/scans`, who)).text();
+  const ask = (who: Who | undefined, bot = "bot-reader") => t.form(`/${ID}/scans`, { bot }, who);
+  const heard = () => t.d1.rows<{ user_id: string }>("SELECT user_id FROM notifications WHERE kind = 'ask' ORDER BY user_id").map((x) => x.user_id);
+
+  const page = await t.text(`/${ID}`);
+  assert.match(page, /Not scanned yet[\s\S]*data-tip="Readers can’t run this bot automatically yet\. Your request goes to the people who manage it\."[^>]*>Request review<\/button>/);
+  assert.doesNotMatch(page, /Run now|bot-off/, "one whose access is off isn't there");
+  assert.doesNotMatch(await box(ann), /Request review/, "its own people mark it instead");
+  assert.match((await ask(undefined)).headers.get("location") ?? "", /^\/account\?next=/);
+
+  assert.equal((await ask(bob)).headers.get("location"), `/${ID}?scan=asked#bot-scans`);
+  assert.deepEqual(heard(), [org.id, ann.id].sort());
+  assert.match(await box(), /data-state="none"[\s\S]*Review requested/, "waiting for people, not running");
+  assert.doesNotMatch(await box(), /Request review/);
+  await ask(bob);
+  assert.equal(heard().length, 2, "asked once");
+  const said = await t.text("/notifications", ann);
+  assert.match(said, /was asked for a review/);
+  assert.ok(!said.includes(bob.id), "not who asked");
+  assert.match(await t.text("/account/bots/reader", ann), /Requested reviews[\s\S]*href="\/2025\/542#bot-scans"/);
+
+  // answered by hand: whoever asked hears, and the list is empty again
+  await t.form(`/${ID}/scans`, { bot: "bot-reader", mark: "1" }, ann);
+  assert.equal(t.d1.rows("SELECT 1 FROM notifications WHERE user_id = ?1 AND kind = 'scan'", bob.id).length, 1);
+  assert.doesNotMatch(await t.text("/account/bots/reader", ann), /Requested reviews/);
+
+  // once the bot takes requests itself, it is Run now, and its people aren't told
+  t.d1.run("DELETE FROM scans");
+  t.d1.run("DELETE FROM notifications");
+  t.d1.run("INSERT INTO scan_bots (bot_id, listening_at) VALUES ('bot-reader', ?1)", new Date().toISOString());
+  assert.match(await box(), /Run now/);
+  await ask(bob);
+  assert.match(await box(), /Waiting for the bot/);
+  assert.deepEqual(heard(), []);
 });

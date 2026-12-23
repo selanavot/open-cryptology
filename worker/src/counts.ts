@@ -4,9 +4,10 @@
 import { commentCounts, type Env } from "./db";
 import type { PaperCounts } from "./ui";
 
-/** How long a bot may be away (paused, down) before we take it as gone: until then it keeps its row and Run now on
- *  every page, and a request waits for it. After that its button goes, and a request it never started lapses. */
+/** How long a bot may be away (paused, down) and keep Run now: until then a request waits for it. After that, as for
+ *  a bot that never took requests, the button is Request review, which goes to the people who manage it. */
 export const AWAY_MS = 7 * 86400_000;
+export const ASK_MS = 30 * 86400_000; // a request nobody started for this long lapses
 export const QUIET_MS = 30 * 60_000; // a run that hasn't reported for this long counts as failed
 export const APPROVED = "u.bot_bio IS NOT NULL AND u.bot_approved_at IS NOT NULL AND u.deleted_at IS NULL AND u.suspended_at IS NULL";
 /** An approved bot still at work: a retired one keeps its page and comments, but is on no list of bots. */
@@ -17,7 +18,7 @@ export type State = "requested" | "running" | "done" | "failed";
 /** What a scan's row means now: a request the bot never started is as if nobody asked (null), and a
  *  run that went quiet has failed. */
 export function live(r: { state: State; requested_at: string | null; updated_at: string }, now: number): State | null {
-  if (r.state === "requested") return now - Date.parse(r.requested_at ?? r.updated_at) > AWAY_MS ? null : "requested";
+  if (r.state === "requested") return now - Date.parse(r.requested_at ?? r.updated_at) > ASK_MS ? null : "requested";
   if (r.state === "running") return now - Date.parse(r.updated_at) > QUIET_MS ? "failed" : "running";
   return r.state;
 }

@@ -658,9 +658,9 @@ CREATE INDEX IF NOT EXISTS follows_target ON follows(target, post);
 CREATE TABLE IF NOT EXISTS notifications (
   id       INTEGER PRIMARY KEY,
   user_id  TEXT NOT NULL,                    -- whose notification: users.id
-  key      TEXT NOT NULL,                    -- 'c:<comment>' | 'e:<event>' | 'a:<author_log>' | 's:<scan>:...'
+  key      TEXT NOT NULL,                    -- 'c:<comment>' | 'e:<event>' | 'a:<author_log>' | 's:<scan>:...' | 'q:<scan>:...'
   grp      TEXT NOT NULL,
-  kind     TEXT NOT NULL,                    -- post | reply | reply_you | mention | state | version | withdrawn | scan | author
+  kind     TEXT NOT NULL,                    -- post | reply | reply_you | mention | state | version | withdrawn | scan | ask | author
   target   TEXT NOT NULL,
   post     INTEGER,                          -- the conversation's first post
   comment  INTEGER,                          -- the comment it is about
