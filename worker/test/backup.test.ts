@@ -5,11 +5,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { STATEMENT_BYTES, check, literal, statements, toD1 } from "../../scripts/backup-db.mjs";
+import { SKIP_ROWS, STATEMENT_BYTES, check, exportDump, literal, load, statements, toD1 } from "../../scripts/backup-db.mjs";
 
 const DUMP = join(dirname(fileURLToPath(import.meta.url)), "..", "test", "backup-dump.sql");
 
@@ -116,4 +116,82 @@ test("a dump comes out as SQL a new D1 database imports, and nothing is lost", (
   d1.prepare("INSERT INTO comments VALUES (12, '2024/002', NULL, 'A new note on isogenies')").run();
   assert.deepEqual(match(d1, "comments_fts", "isogenies"), [12]);
   assert.equal((d1.prepare("SELECT count(*) AS n FROM comments_fts").get() as { n: number }).n, 4);
+});
+
+/** D1's API for the made-up database, answering an export as D1 does (tried on a real one,
+ *  2026-12-23): given a list of tables, the dump has those and the triggers, but no index or view,
+ *  and a name it doesn't know is ignored. `lose` is a table the dump then lacks. */
+function fakeD1(t: { after: (f: () => void) => void }, dir: string, lose = "") {
+  const db = load(DUMP, join(dir, "live.db"));
+  const live = db.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY rowid").all() as { type: string; name: string; sql: string | null }[];
+  db.close();
+  live.unshift({ type: "table", name: "_cf_KV", sql: "CREATE TABLE _cf_KV (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID" });
+  const asked: string[][] = [];
+  const real = { fetch: globalThis.fetch, log: console.log };
+  const env = { ...process.env };
+  Object.assign(process.env, { CLOUDFLARE_API_TOKEN: "t", CF_ACCOUNT_ID: "a", D1_DATABASE_ID: "d" });
+  const printed: string[] = [];
+  console.log = (line: string) => void printed.push(line);
+  globalThis.fetch = (async (url: string, init?: { body: string }) => {
+    if (url === "https://dump.test/") {
+      const only = asked.at(-1)!;
+      const kept = [...statements(DUMP)].filter((sql) => {
+        if (/^\s*CREATE (UNIQUE )?(INDEX|VIEW)\b/.test(sql)) return false;
+        const table = /^\s*(?:CREATE TABLE (?:IF NOT EXISTS )?|INSERT INTO )'?(\w+)/.exec(sql)?.[1];
+        return !table || table === "sqlite_schema" || (only.includes(table) && table !== lose);
+      });
+      return new Response(kept.join(""));
+    }
+    const body = JSON.parse(init!.body);
+    let result: unknown;
+    if (url.endsWith("/export")) {
+      asked.push(body.dump_options.tables);
+      result = { status: "complete", result: { signed_url: "https://dump.test/" } };
+    } else result = [{ results: /FROM papers/.test(body.sql) ? [{ n: 3 }] : live }];
+    return Response.json({ success: true, result });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = real.fetch;
+    console.log = real.log;
+    process.env = env;
+  });
+  return { asked, printed };
+}
+
+test("the export leaves out the rows of a skipped table and nothing else, and restores", async (t) => {
+  const dir = scratch(t);
+  const { asked, printed } = fakeD1(t, dir);
+  const out = join(dir, "dump.sql");
+  await exportDump(out, ["reads"]);
+  // Every table by name, so that one added later is in the backup without anyone listing it.
+  assert.ok(["papers", "comments", "papers_fts", "comments_fts"].every((n) => asked[0].includes(n)));
+  assert.ok(!asked[0].includes("reads") && !asked[0].includes("_cf_KV"));
+  assert.match(printed.join("\n"), /without the rows of reads/);
+
+  const full = check(DUMP, join(dir, "full.db"));
+  const r = check(out, join(dir, "check.db"));
+  const d1 = new DatabaseSync(":memory:");
+  t.after(() => [full.db, r.db, d1].forEach((db) => db.close()));
+  toD1(r.db, join(dir, "d1.sql"));
+  d1.exec(readFileSync(join(dir, "d1.sql"), "utf8"));
+  const schema = (db: DatabaseSync) => db.prepare("SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE '%\\_fts\\_%' ESCAPE '\\' ORDER BY type, name").all();
+  assert.deepEqual(schema(r.db), schema(full.db));
+  for (const db of [r.db, d1]) {
+    assert.deepEqual(rows(db), { ...rows(full.db), reads: [] });
+    assert.ok(db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'comments_paper'").get());
+    assert.deepEqual(match(db, "comments_fts", "sieve"), [9]);
+    db.prepare("INSERT INTO reads VALUES ('2024/001', '2026-12-02', 1)").run(); // the empty table takes rows
+  }
+});
+
+test("a table that should be in the dump and isn't fails the export", async (t) => {
+  const dir = scratch(t);
+  fakeD1(t, dir, "reads");
+  await assert.rejects(exportDump(join(dir, "dump.sql"), []), /the dump lacks tables: reads/);
+});
+
+test("only the citation counts are skipped, and db/schema.sql still has that table", () => {
+  assert.deepEqual(SKIP_ROWS, ["citation_snapshots"]);
+  const schema = readFileSync(join(dirname(DUMP), "..", "..", "db", "schema.sql"), "utf8");
+  for (const name of SKIP_ROWS) assert.ok(schema.includes(`CREATE TABLE IF NOT EXISTS ${name} (`));
 });
