@@ -645,7 +645,7 @@
     }
     document.addEventListener("visibilitychange", plan);
     plan();
-    // The page is cached for everyone: someone with bots gets the box as it is for them, with Mark as reviewed.
+    // The page is cached for everyone: someone with bots, or who asked for a review, gets the box as it is for them.
     document.addEventListener("oc-my-bots", function () {
       fetch(url + location.search, { credentials: "same-origin", cache: "no-store" })
         .then(function (r) { return r.ok ? r.text() : ""; })
@@ -1513,7 +1513,7 @@
             pick.disabled = label.hidden = false;
           });
         });
-        if (as.some(function (p) { return p.id.indexOf("bot-") === 0; })) document.dispatchEvent(new Event("oc-my-bots"));
+        if (d.asked || as.some(function (p) { return p.id.indexOf("bot-") === 0; })) document.dispatchEvent(new Event("oc-my-bots"));
         return as.map(function (p) { return p.id; });
       }).catch(function () { return []; /* the page's scores stay */ });
     fetch("/api/me", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {

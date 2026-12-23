@@ -1102,6 +1102,8 @@ export async function mergeAccounts(env: Env, keepId: string, goneId: string, of
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(goneId),
     env.DB.prepare("UPDATE api_tokens SET user_id = ?1 WHERE user_id = ?2").bind(keepId, goneId),
     env.DB.prepare("UPDATE scans SET requested_by = ?1 WHERE requested_by = ?2").bind(keepId, goneId),
+    env.DB.prepare("UPDATE OR IGNORE review_requests SET user_id = ?1 WHERE user_id = ?2").bind(keepId, goneId),
+    env.DB.prepare("DELETE FROM review_requests WHERE user_id = ?1").bind(goneId), // both had asked
     env.DB.prepare("UPDATE users SET bot_owner = ?1 WHERE bot_owner = ?2").bind(keepId, goneId),
     env.DB.prepare("UPDATE comments SET posted_by = ?1 WHERE posted_by = ?2").bind(keepId, goneId),
     env.DB.prepare("UPDATE users SET bot_limit = max(COALESCE(users.bot_limit, 0), g.bot_limit) FROM (SELECT bot_limit FROM users WHERE id = ?2) AS g WHERE users.id = ?1 AND g.bot_limit IS NOT NULL").bind(keepId, goneId),
@@ -1133,6 +1135,7 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     env.DB.prepare("DELETE FROM identities WHERE user_id = ?1").bind(userId),
     env.DB.prepare("DELETE FROM comment_votes WHERE user_id = ?1").bind(userId),
     env.DB.prepare("UPDATE scans SET requested_by = NULL WHERE requested_by = ?1").bind(userId),
+    env.DB.prepare("UPDATE review_requests SET user_id = NULL WHERE user_id = ?1").bind(userId),
     env.DB.prepare("UPDATE users SET bot_owner = NULL WHERE bot_owner = ?1").bind(userId),
     env.DB.prepare("DELETE FROM bot_admins WHERE bot_id = ?1 OR user_id = ?1").bind(userId),
     env.DB.prepare("DELETE FROM bot_invites WHERE bot_id = ?1").bind(userId),

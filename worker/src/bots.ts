@@ -8,7 +8,8 @@
 // 1-hour key (docs/ACCOUNTS.md), so a scheduled job runs with no stored secret. Approval and the
 // binding are shown to maintainers only. An approved bot can instead run from a server connected
 // through /connect (agentapi.ts, bot grants); its row here shows it, with a Disconnect button.
-import { ASK_MS } from "./counts";
+import { ignoreRequests, requestsWord, wanted, type Wanted } from "./requests";
+import { pager } from "./ui";
 import type { Env } from "./db";
 import { avatar, chevron, loadOrgs, type Org, orgPath, settingsShell } from "./account";
 import {
@@ -58,6 +59,7 @@ const PAGE = /^\/account\/bots(?:\/([a-z0-9][a-z0-9-]{0,39}))?$/;
 const ORG_PAGE = /^\/account\/org\/([a-z0-9]{4,40})(\/bots|\/bots\/new|\/people)?$/;
 export const isBotsPath = (path: string): boolean => PAGE.test(path) || ORG_PAGE.test(path);
 /** "join" is where invite links lead, and "new" was the form that adds a bot: no bots' handles. */
+const ASKS_PAGE = 20; // requested reviews on one page
 const NEW = "new";
 const JOIN = "join";
 const pageOf = (id: string) => `${PATH}/${id.slice(4)}`;
@@ -105,7 +107,7 @@ async function sentPicture(form: FormData): Promise<Uint8Array | null | string> 
 const RETIRED = html`<span class="cm-flair">Retired</span>`;
 
 const NOTICES: Record<string, string> = {
-  created: "The bot is public. Create a key for it.", saved: "Saved.", deleted: "Bot deleted.", revoked: "Key revoked.",
+  created: "The bot is public. Create a key for it.", saved: "Saved.", deleted: "Bot deleted.", revoked: "Key revoked.", ignored: "Requests ignored.",
   approved: "Bot approved.", unapproved: "Approval removed.", bound: "Workflow bound.", unbound: "Workflow unbound.",
   retired: "The bot is retired.", unretired: "The bot is back. Create a key for it.",
   disconnected: "Server disconnected.", joined: "You’re in.", removed: "Removed.", invited: "Invite sent.", cancelled: "Invite cancelled.",
@@ -143,15 +145,16 @@ async function botRows(env: Env, ids: string[] | null): Promise<{ owner: string 
   const { results } = await env.DB.prepare(
     `SELECT u.id, u.custom_name, u.bot_owner, u.bot_retired_at, u.bot_avatar IS NOT NULL AS pic, u.photo_at,
             EXISTS (SELECT 1 FROM bot_grants g WHERE g.bot_id = u.id AND g.revoked_at IS NULL) OR EXISTS (SELECT 1 FROM bot_workflows w WHERE w.bot_id = u.id)
-              OR EXISTS (SELECT 1 FROM api_tokens t WHERE t.user_id = u.id AND t.name IS NOT NULL AND t.revoked_at IS NULL) AS connected
+              OR EXISTS (SELECT 1 FROM api_tokens t WHERE t.user_id = u.id AND t.name IS NOT NULL AND t.revoked_at IS NULL) AS connected,
+            (SELECT count(*) FROM review_requests r WHERE r.bot_id = u.id AND r.closed IS NULL) AS asks
        FROM users u WHERE u.bot_bio IS NOT NULL AND u.deleted_at IS NULL AND (?1 IS NULL OR u.bot_owner IN (SELECT value FROM json_each(?1))) ORDER BY u.bot_retired_at IS NOT NULL, u.custom_name, u.id`,
-  ).bind(ids && JSON.stringify(ids)).all<{ id: string; custom_name: string; bot_owner: string | null; bot_retired_at: string | null; pic: number; photo_at: string | null; connected: number }>();
+  ).bind(ids && JSON.stringify(ids)).all<{ id: string; custom_name: string; bot_owner: string | null; bot_retired_at: string | null; pic: number; photo_at: string | null; connected: number; asks: number }>();
   return results.map((b) => ({
     owner: b.bot_owner,
     retired: !!b.bot_retired_at,
     row: html`<a class="acct-row acct-link" href="${pageOf(b.id)}">
       ${avatar({ displayName: b.custom_name, avatar: b.pic ? uploadedPhotoUrl(b.id, b.photo_at) : "" })}
-      <span class="acct-main"><span class="acct-label">${b.custom_name}</span>${!b.bot_retired_at && html`<span class="acct-sub">${b.connected ? "Connected" : "Not connected"}</span>`}</span>
+      <span class="acct-main"><span class="acct-label">${b.custom_name}</span>${!b.bot_retired_at && html`<span class="acct-sub">${b.connected ? "Connected" : "Not connected"}${b.asks > 0 && ` · ${requestsWord(b.asks)}`}</span>`}</span>
       ${!!b.bot_retired_at && RETIRED}${chevron}</a>`,
   }));
 }
@@ -262,6 +265,7 @@ async function newPage(env: Env, who: Actor, org: Owner, typed?: Typed, err?: st
 
 /** /account/bots/<handle>: everything about one bot. `key`: one just created, shown this once. */
 async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Typed, err?: string, status = 200, key?: { name: string; token: string }): Promise<Response> {
+  const asksPage = Math.max(1, Math.min(9999, Math.floor(Number(url.searchParams.get("requests"))) || 1));
   const [user, keys, bot, asks] = await Promise.all([
     loadUser(env, id),
     env.DB.prepare("SELECT id, name, created_at FROM api_tokens WHERE user_id = ?1 AND name IS NOT NULL AND revoked_at IS NULL ORDER BY created_at DESC").bind(id).all<BotKey>(),
@@ -270,7 +274,7 @@ async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Type
          FROM users u LEFT JOIN bot_workflows w ON w.bot_id = u.id LEFT JOIN bot_grants g ON g.bot_id = u.id AND g.revoked_at IS NULL
         WHERE u.id = ?1 AND u.bot_bio IS NOT NULL AND u.deleted_at IS NULL`,
     ).bind(id).first<Bot>(),
-    openRequests(env, id),
+    wanted(env, id, ASKS_PAGE, (asksPage - 1) * ASKS_PAGE),
   ]);
   if (!user || !bot) return noBot(env);
   const v = typed ?? { name: user.displayName, handle: id.slice(4), bio: user.botBio ?? "", website: user.website ?? "", owner: "" };
@@ -296,7 +300,7 @@ async function editPage(env: Env, who: Actor, id: string, url: URL, typed?: Type
   ${websiteField(v.website)}
   <button class="btn hm-primary set-save" type="submit">Save</button>
 </form>
-${!bot.bot_retired_at && html`${asks.length > 0 && requestsSection(asks)}${keySection(bot, keys.results, hidden, who.user.role === "maintainer")}${who.user.role === "maintainer" && access(bot, hidden)}`}
+${!bot.bot_retired_at && html`${asks.papers.length > 0 && requestsSection(id, hidden, asks, asksPage)}${keySection(bot, keys.results, hidden, who.user.role === "maintainer")}${who.user.role === "maintainer" && access(bot, hidden)}`}
 ${bot.unused
   ? html`<section class="set-group bot-more"><h3 class="acct-h">Delete bot</h3>
   <details class="danger-confirm"><summary class="btn btn-sm btn-danger-outline">Delete bot…</summary>
@@ -310,21 +314,15 @@ ${bot.unused
   });
 }
 
-interface Ask {
-  target: string;
-  title: string | null;
-  requested_at: string;
-}
-/** The reviews readers asked this bot for that nobody has started, newest first. */
-const openRequests = async (env: Env, id: string): Promise<Ask[]> =>
-  (
-    await env.DB.prepare(
-      `SELECT s.target, s.requested_at, COALESCE((SELECT title FROM papers WHERE id = s.target), (SELECT title FROM manuscript_versions WHERE manuscript_id = s.target ORDER BY v DESC LIMIT 1)) AS title
-         FROM scans s WHERE s.bot_id = ?1 AND s.state = 'requested' AND s.requested_at > ?2 ORDER BY s.requested_at DESC LIMIT 50`,
-    ).bind(id, new Date(Date.now() - ASK_MS).toISOString()).all<Ask>()
-  ).results;
-const requestsSection = (asks: Ask[]): Html => html`<section class="set-group bot-more"><h3 class="acct-h">Requested reviews</h3>
-  <div class="acct-card">${asks.map((a) => html`<a class="acct-row acct-link" href="/${a.target}#bot-scans"><span class="acct-main"><span class="acct-label tex">${a.title || a.target}</span><span class="acct-sub">${a.target} · ${a.requested_at.slice(0, 10)}</span></span></a>`)}</div></section>`;
+/** The reviews readers asked this bot for: each paper, and how many people want it. */
+const requestsSection = (id: string, hidden: Html, w: { papers: Wanted[]; total: number }, page: number): Html => {
+  const pages = Math.ceil(w.total / ASKS_PAGE);
+  const to = (p: number) => `${pageOf(id)}?requests=${p}#requests`;
+  return html`<section class="set-group bot-more" id="requests"><h3 class="acct-h">Requested reviews</h3>
+  <div class="acct-card">${w.papers.map((a) => html`<div class="acct-row"><a class="acct-main acct-paper" href="/${a.target}?comment=seen#bot-scans"><span class="acct-label tex">${a.title || a.target}</span><span class="acct-sub">${a.target} · ${requestsWord(a.n)} · ${a.latest.slice(0, 10)}</span></a>
+    <form action="${PATH}" method="post">${hidden}<input type="hidden" name="paper" value="${a.target}"><button class="btn btn-sm btn-link" name="action" value="ignore" aria-label="Ignore ${a.target}">Ignore</button></form></div>`)}</div>
+  ${pager({ label: "Requested reviews", prev: page > 1 ? to(page - 1) : null, next: page < pages ? to(page + 1) : null, at: { page, pages } })}</section>`;
+};
 
 /** A bot's API keys. */
 const keySection = (bot: Bot, keys: BotKey[], hidden: Html, maintainer: boolean): Html => {
@@ -561,12 +559,16 @@ export async function handleBots(req: Request, env: Env, url: URL): Promise<Resp
     // What it had goes with it, so nothing is left for a later bot with the same handle.
     const [gone] = await env.DB.batch([
       env.DB.prepare(`DELETE FROM users WHERE id = ?1 AND ${UNUSED("users")} RETURNING id`).bind(bot.id),
-      ...[["api_tokens", "user_id"], ["bot_workflows", "bot_id"], ["bot_grants", "bot_id"], ["agent_connect", "bot_id"], ["scans", "bot_id"], ["scan_bots", "bot_id"]].map(([table, col]) =>
+      ...[["api_tokens", "user_id"], ["bot_workflows", "bot_id"], ["bot_grants", "bot_id"], ["agent_connect", "bot_id"], ["scans", "bot_id"], ["scan_bots", "bot_id"], ["review_requests", "bot_id"]].map(([table, col]) =>
         env.DB.prepare(`DELETE FROM ${table} WHERE ${col} = ?1 AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?1)`).bind(bot.id)),
     ]);
     return gone.results.length
       ? redirect303(`${bot.bot_owner ? orgPath(bot.bot_owner, "bots") : PATH}?saved=deleted`)
       : editPage(env, who, bot.id, url, undefined, "It has already posted, so it can only be retired.", 409);
+  }
+  if (action === "ignore") {
+    await ignoreRequests(env, bot.id, field("paper"));
+    return saved("ignored");
   }
   const unbind = env.DB.prepare("DELETE FROM bot_workflows WHERE bot_id = ?1").bind(bot.id);
   if (action === "retire") {

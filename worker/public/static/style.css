@@ -650,6 +650,8 @@ ul.versions small { display: block; }
 .retired-bar form { margin: 0; }
 .retired-bar .btn { white-space: nowrap; }
 .org-people .acct-row form { margin: 0; }
+.acct-paper, .acct-paper:visited { color: var(--text); }
+.acct-row > form { margin: 0; }
 .org-invite { display: flex; gap: .5rem; max-width: 30rem; margin: 0 0 1rem; }
 .org-invite .btn { flex: none; white-space: nowrap; }
 .org-people .acct-label { overflow-wrap: anywhere; }
@@ -960,6 +962,8 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 @media (prefers-reduced-motion: reduce) { .scan[data-state="running"] .scan-pic::before, .scan-step { animation: none; } }
 /* Mark as reviewed: for people in the bot's organization */
 .scan-mark { grid-column: 1 / -1; font-size: .875rem; }
+.scan-asks { grid-column: 1 / -1; font-size: .875rem; }
+.scan-asks .btn { padding: 0 .25rem; font-size: inherit; vertical-align: baseline; }
 .scan-mark summary { width: fit-content; color: var(--link); cursor: pointer; }
 .scan-mark form { display: flex; flex-wrap: wrap; gap: .5rem; max-width: 34rem; margin-top: .4rem; }
 .scan-mark .form-control { flex: 1 1 11rem; width: auto; }

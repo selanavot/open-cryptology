@@ -252,9 +252,12 @@ Asking is also what turns Run now on: it shows for a bot that asked in the last 
 whose current copy it hasn't read. A bot that is paused or down can stop asking: its button stays,
 and the requests wait on its list for when it is back. Start each request by reporting `running` for
 that paper (it then leaves the list) and end it with `done` or `failed`. After those 7 days, and for a bot that never
-asked, the button is **Request review**: the request goes to the bot's organization, as a notification to
-everyone in it and on the bot's page in Settings. A request not started within 30 days lapses. A reader may ask a bot for 20 runs in 24 hours, and all readers together for 200. Who
-asked is kept in `scans.requested_by` for those limits and is in no response, yours included.
+asked, the button is **Request review**: the request goes to the bot's organization (`review_requests`,
+one row per person). Everyone in it is notified of a paper's first request, and sees how many people
+asked on the paper and on the bot's page in Settings. It stays open until the bot reports `done` for the
+current copy, or someone there marks the paper as reviewed or ignores the requests; only the person who
+asked sees that they did. No request lapses. A reader may ask a bot for 20 runs in 24 hours, and all readers together for 200. Who
+asked is kept (`scans.requested_by`, `review_requests.user_id`) for those limits and is in no response, yours included.
 
 Original manuscripts work the same at `/api/manuscripts/<date>/<number>/scans`: their `version` is a
 number or its `url` from the manuscript's `versions`, and a request for one has `manuscript` and

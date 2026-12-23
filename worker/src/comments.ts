@@ -51,6 +51,7 @@ import { canonicalId } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
 import { pager } from "./ui";
 import { avatar } from "./account";
+import { askedBy } from "./requests";
 import { isAuthFailure, postingAs, postsAs, publicUsers, requireUser, type User } from "./auth";
 import { err, json, tokenActor } from "./agentapi";
 import { siteOrigin } from "./seo";
@@ -471,9 +472,9 @@ async function voteComment(env: Env, user: User, c: Row, vote: number, toggle: b
 }
 
 /** What a cached page needs for the signed-in person: their votes, every comment's current score, and whom
- *  they can post as (themselves first; empty when there is no choice). */
-async function pageVotes(env: Env, user: User, target: string): Promise<{ scores: Record<string, number>; mine: Record<string, number>; as: { id: string; name: string }[] }> {
-  const others = postsAs(env, user);
+ *  they can post as (themselves first; empty when there is no choice), and if they wait for a bot's review of it. */
+async function pageVotes(env: Env, user: User, target: string): Promise<{ scores: Record<string, number>; mine: Record<string, number>; as: { id: string; name: string }[]; asked: boolean }> {
+  const others = Promise.all([postsAs(env, user), askedBy(env, target, user.id)]);
   const r = await env.DB.prepare(
     `SELECT v.comment_id AS id, SUM(v.vote) AS score, SUM(CASE WHEN v.user_id = ?2 THEN v.vote ELSE 0 END) AS mine
        FROM comment_votes v JOIN comments c ON c.id = v.comment_id WHERE c.target = ?1 GROUP BY v.comment_id`,
@@ -486,8 +487,8 @@ async function pageVotes(env: Env, user: User, target: string): Promise<{ scores
     scores[x.id] = x.score;
     if (x.mine) mine[x.id] = x.mine;
   }
-  const as = await others;
-  return { scores, mine, as: as.length ? [{ id: user.id, name: user.displayName }, ...as] : [] };
+  const [as, asked] = await others;
+  return { scores, mine, as: as.length ? [{ id: user.id, name: user.displayName }, ...as] : [], asked: asked.length > 0 };
 }
 
 /** Delete your own (the text and its earlier versions are erased) or, for maintainers, hide (the
