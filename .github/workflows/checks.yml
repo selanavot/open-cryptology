@@ -42,4 +42,6 @@ jobs:
         run: python3 -m py_compile *.py
       - name: Citation sync tests
         working-directory: pipeline
-        run: python3 -I test_citations.py
+        run: |
+          python3 -I test_citations.py
+          python3 -I test_citation_backfill.py

@@ -224,6 +224,16 @@ class CitationTests(unittest.TestCase):
             ("2024/001", "2026-12-28", "a", 4, "title_author"),
             ("2024/002", "2026-12-21", "b", 0, "title_author"),
         ])
+        self.assertEqual(dict(self.db.query("SELECT key,value FROM meta WHERE key GLOB 'citations_pending:*'")), {
+            "citations_pending:2024/001": "2026-12-21", "citations_pending:2024/002": "2026-12-21"})
+
+    def test_first_matches_only_including_late_matches(self):
+        self.db.paper("2024/002", "Two")
+        self.sync(page(paper("a")))
+        self.db.batch([("DELETE FROM meta WHERE key='citations_pending:2024/001'", [])])
+        self.sync(page(paper("b", count=5), paper("c", "Two")), at="2026-12-28T05:13:00Z")
+        self.assertEqual(dict(self.db.query("SELECT key,value FROM meta WHERE key GLOB 'citations_pending:*'")),
+                         {"citations_pending:2024/002": "2026-12-28"})
 
     def test_failed_download_and_dry_run_write_nothing(self):
         first = page(paper("a"), token="more", total=2)
@@ -234,6 +244,7 @@ class CitationTests(unittest.TestCase):
                 self.sync(*pages)
         self.sync(page(paper("a")), dry_run=True)
         self.assertEqual(self.snapshots(), [])
+        self.assertFalse(self.db.query("SELECT * FROM meta WHERE key GLOB 'citations_pending:*'"))
         self.assertFalse(self.db.query("SELECT * FROM meta WHERE key='citations_last_run'"))
 
     def test_all_chunks_and_marker_commit_together(self):
@@ -249,6 +260,7 @@ class CitationTests(unittest.TestCase):
         self.db.conn.execute("DROP TRIGGER fail_before_last")
         self.sync(page(*records))
         self.assertEqual(len(self.snapshots()), 501)
+        self.assertEqual(len(self.db.query("SELECT * FROM meta WHERE key GLOB 'citations_pending:*'")), 501)
         summary = self.db.query("SELECT value FROM meta WHERE key='citations_last_run'")[0][0]
         self.assertEqual(json.loads(summary)["matched"], 501)
 

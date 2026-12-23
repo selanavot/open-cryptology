@@ -30,6 +30,21 @@ FIELDS = "title,authors,externalIds,citationCount,year"
 MAX_URL = 3900  # the API refuses request lines over 4094 bytes
 ROTATION = 8  # weeks to search for every title once
 SEARCH_MINUTES = 75  # then save what was found; the job has 120
+PENDING = "citations_pending:"
+
+
+def remote_db():
+    token = os.environ.get("CLOUDFLARE_API_TOKEN")
+    if not token:
+        raise HarvestError("Missing CLOUDFLARE_API_TOKEN")
+    return D1(token, os.environ.get("CF_ACCOUNT_ID") or DEFAULT_ACCOUNT,
+              os.environ.get("D1_DATABASE_ID") or DEFAULT_DB)
+
+
+def monday(day):
+    """UTC week key for both live observations and dated releases."""
+    d = date.fromisoformat(day)
+    return (d - timedelta(days=d.weekday())).isoformat()
 
 
 def ask(url, data=None):
@@ -83,15 +98,20 @@ def eprint_records():
     return records
 
 
+def batch_records(ids, fields):
+    """Pair each requested ID with its response, including misses and redirects."""
+    for i in range(0, len(ids), 500):
+        batch = ids[i:i + 500]
+        found = ask(BATCH + "?" + urllib.parse.urlencode({"fields": fields}),
+                    json.dumps({"ids": batch}).encode())
+        if not isinstance(found, list) or len(found) != len(batch):
+            raise FetchError("Invalid Semantic Scholar batch response")
+        yield from zip(batch, found)
+
+
 def known_records(ids):
     """The records we matched in earlier weeks, by ID."""
-    records = []
-    for i in range(0, len(ids), 500):
-        found = ask(BATCH + "?" + urllib.parse.urlencode({"fields": FIELDS}),
-                    json.dumps({"ids": ids[i:i + 500]}).encode())
-        if not isinstance(found, list):
-            raise FetchError("Invalid Semantic Scholar batch response")
-        records += [checked(r) for r in found if r is not None]
+    records = [checked(r) for _, r in batch_records(ids, FIELDS) if r is not None]
     log(f"Known records: {len(records)} of {len(ids)}")
     return records
 
@@ -257,20 +277,26 @@ def sync(db, dry_run=False, every_title=False):
                       "WHERE p.withdrawn = 0")
     if not papers:
         raise HarvestError("No live ePrint papers in DB")
-    known = [r["s2_id"] for r in db.query(
-        "SELECT s2_id, max(week) FROM citation_snapshots GROUP BY paper_id")]
+    # One primary-key lookup per paper instead of grouping every archived week.
+    known = {r["paper_id"]: r["s2_id"] for r in db.query(
+        "SELECT id AS paper_id, (SELECT s2_id FROM citation_snapshots "
+        "WHERE paper_id=p.id ORDER BY week DESC LIMIT 1) AS s2_id FROM papers AS p") if r["s2_id"]}
     at = now_iso()
-    day = date.fromisoformat(at[:10])
-    monday = day - timedelta(days=day.weekday())
-    week = monday.isoformat()
-    rows = gather(papers, venues, known, monday, every_title)
+    week = monday(at[:10])
+    rows = gather(papers, venues, known.values(), date.fromisoformat(week), every_title)
     if not rows:
         raise HarvestError("No ePrint matches with citation counts")
-    summary = {"week": week, "fetched_at": at, "papers": len(papers), "matched": len(rows),
+    new = [pid for pid, *_ in rows if pid not in known]
+    summary = {"week": week, "fetched_at": at, "papers": len(papers), "matched": len(rows), "new": len(new),
                "by_doi": sum(row[3] == "doi" for row in rows)}
     if not dry_run:
         stmts = [(UPSERT, [json.dumps(rows[i:i + 500], separators=(",", ":")), week, at])
                  for i in range(0, len(rows), 500)]
+        # Record the first live week atomically with the match. Retries and a different
+        # preferred version of a previously matched paper must not restart its history.
+        for i in range(0, len(new), 500):
+            stmts.append(("INSERT OR IGNORE INTO meta(key, value) SELECT ?1 || value, ?2 FROM json_each(?3)",
+                          [PENDING, week, json.dumps(new[i:i + 500])]))
         db.batch([*stmts, meta_stmt("citations_last_run", json.dumps(summary))])
     log("Dry run:" if dry_run else "Saved:", json.dumps(summary))
     return summary
@@ -283,15 +309,8 @@ def main():
     parser.add_argument("--every-title", action="store_true",
                         help="search for all titles, not only missing papers and this week's share")
     args = parser.parse_args()
-    if args.remote:
-        token = os.environ.get("CLOUDFLARE_API_TOKEN")
-        if not token:
-            parser.error("--remote requires CLOUDFLARE_API_TOKEN")
-        db = D1(token, os.environ.get("CF_ACCOUNT_ID") or DEFAULT_ACCOUNT,
-                os.environ.get("D1_DATABASE_ID") or DEFAULT_DB)
-    else:
-        db = LocalD1("DB")
     try:
+        db = remote_db() if args.remote else LocalD1("DB")
         sync(db, args.dry_run, args.every_title)
     except (FetchError, HarvestError, ValueError) as e:
         raise SystemExit(f"::error::Citation sync failed: {e}") from e
