@@ -658,9 +658,9 @@ CREATE INDEX IF NOT EXISTS follows_target ON follows(target, post);
 CREATE TABLE IF NOT EXISTS notifications (
   id       INTEGER PRIMARY KEY,
   user_id  TEXT NOT NULL,                    -- whose notification: users.id
-  key      TEXT NOT NULL,                    -- 'c:<comment>' | 'e:<event>' | 'a:<author_log>' | 's:<scan>:...'
+  key      TEXT NOT NULL,                    -- 'c:<comment>' | 'e:<event>' | 'a:<author_log>' | 's:<scan>:...' | 'q:<review request>:...' | 'r:<review request>:...'
   grp      TEXT NOT NULL,
-  kind     TEXT NOT NULL,                    -- post | reply | reply_you | mention | state | version | withdrawn | scan | author
+  kind     TEXT NOT NULL,                    -- post | reply | reply_you | mention | state | version | withdrawn | scan | ask | author
   target   TEXT NOT NULL,
   post     INTEGER,                          -- the conversation's first post
   comment  INTEGER,                          -- the comment it is about
@@ -706,7 +706,7 @@ UPDATE notifications SET emailed_at = at WHERE emailed_at IS NULL;
 -- A person's choices (Settings, Notifications). email_skip is about all notifications, not only emails.
 ALTER TABLE users ADD COLUMN email_off_at TEXT;    -- set while they want none
 ALTER TABLE users ADD COLUMN email_every INTEGER;  -- minutes after an email before the next; NULL = a day, 0 = none
-ALTER TABLE users ADD COLUMN email_skip TEXT;      -- kinds of notification they turned off, space-separated: you | papers | following | bots
+ALTER TABLE users ADD COLUMN email_skip TEXT;      -- kinds of notification they turned off, space-separated: you | papers | following | bots | asks
 ALTER TABLE users ADD COLUMN email_to TEXT;        -- which of their log-in methods' emails; NULL = the first one's
 ALTER TABLE users ADD COLUMN email_sent_at TEXT;   -- when their last email went out
 ALTER TABLE users ADD COLUMN email_key TEXT;       -- in the links of their emails: turns the emails off, no log-in needed
@@ -770,11 +770,12 @@ CREATE INDEX IF NOT EXISTS citation_snapshots_week ON citation_snapshots(week);
 --   sed -n '/^-- bot owners (2026-12)/,$p' db/schema.sql
 -- (the ALTERs fail with "duplicate column" if run twice; the CREATEs are idempotent).
 ALTER TABLE users ADD COLUMN bot_owner TEXT;     -- a bot's: users.id of the account that runs it; NULL = only the maintainers
-ALTER TABLE users ADD COLUMN bot_draft INTEGER;  -- a bot's: 1 = a draft only its managers see; NULL = visible
-ALTER TABLE users ADD COLUMN bot_limit INTEGER;  -- a person's or organization's: how many bots it may own; NULL = none
--- Other accounts that manage a bot, and the one-use links that add them. Not used yet.
+ALTER TABLE users ADD COLUMN bot_draft INTEGER;  -- not used any more (drafts were removed 2026-12-22): always NULL
+ALTER TABLE users ADD COLUMN bot_limit INTEGER;  -- set = the account is an organization, which may own this many bots
+-- The people an organization adds, who manage all of its bots, and the emailed one-use links that add them.
+-- bot_id is the organization's users.id (a bot's own id is kept for people added to one bot: not used yet).
 CREATE TABLE IF NOT EXISTS bot_admins (
-  bot_id      TEXT NOT NULL,                 -- users.id ('bot-<handle>')
+  bot_id      TEXT NOT NULL,                 -- see above
   user_id     TEXT NOT NULL,                 -- users.id
   added_by    TEXT NOT NULL,                 -- who made the link
   created_at  TEXT NOT NULL,
@@ -790,5 +791,41 @@ CREATE TABLE IF NOT EXISTS bot_invites (
   used_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS bot_invites_bot ON bot_invites(bot_id);
--- Who wrote a comment posted by hand as a bot (user_id is the bot). Never shown publicly. Not used yet.
+-- Who wrote a comment posted by hand as an organization or its bot (user_id is that account). Only maintainers see it.
 ALTER TABLE comments ADD COLUMN posted_by TEXT;
+
+-- invites by email (2026-12): worker/src/bots.ts. Run on an existing database, before the code that needs
+-- it, with:
+--   sed -n '/^-- invites by email (2026-12)/,$p' db/schema.sql
+-- (fails with "duplicate column" if run twice).
+ALTER TABLE bot_invites ADD COLUMN email TEXT;  -- who it was sent to, lower case: only an account with it can use the link. Cleared when used or cancelled
+
+-- named bot keys (2026-12): worker/src/bots.ts. Run on an existing database, before the code that needs
+-- it, with:
+--   sed -n '/^-- named bot keys (2026-12)/,$p' db/schema.sql
+-- (fails with "duplicate column" if run twice).
+ALTER TABLE api_tokens ADD COLUMN name TEXT;  -- a bot's lasting key, as its manager named it; null for every other token
+
+-- retired bots (2026-12): worker/src/bots.ts. Run on an existing database, before the code that needs
+-- it, with:
+--   sed -n '/^-- retired bots (2026-12)/,$p' db/schema.sql
+-- (fails with "duplicate column" if run twice).
+ALTER TABLE users ADD COLUMN bot_retired_at TEXT;  -- when those who manage the bot retired it: its page and comments stay, and it does nothing more
+
+-- review requests (2026-12): worker/src/requests.ts. Run on an existing database, before the code that needs
+-- it, with:
+--   sed -n '/^-- review requests (2026-12)/,$p' db/schema.sql
+-- (every statement is idempotent).
+-- Who asked a bot that takes no runs itself to review a paper: one row per person, bot and paper. Who asked is
+-- never shown, and never sent to anyone; the bot's people see how many.
+CREATE TABLE IF NOT EXISTS review_requests (
+  id            INTEGER PRIMARY KEY,
+  bot_id        TEXT NOT NULL,               -- users.id ('bot-<handle>')
+  target        TEXT NOT NULL,               -- '2024/123' (ePrint paper) or '2026-11-15/3' (manuscript)
+  user_id       TEXT,                        -- users.id of who asked; null once that account is deleted
+  requested_at  TEXT NOT NULL,
+  closed        TEXT,                        -- null while open | done (the bot read it) | ignored (its people said so)
+  closed_at     TEXT,
+  UNIQUE (user_id, bot_id, target)
+);
+CREATE INDEX IF NOT EXISTS review_requests_open ON review_requests(bot_id, target) WHERE closed IS NULL;

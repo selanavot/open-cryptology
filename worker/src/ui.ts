@@ -48,18 +48,18 @@ const ROBOT = raw(
 
 export interface PaperCounts {
   comments: number;
-  /** How many of the bots on the paper's page read the copy we serve; absent when none is there. */
-  bots?: { done: number; total: number };
+  /** How many bots read the copy we serve; absent when none did. */
+  bots?: number;
 }
 
-/** A paper's counts in a list row's lower right: bot reads ("1/2", when any bot is on its page) and
+/** A paper's counts in a list row's lower right: bot reads (when there are any) and
  *  comments (0 included), linking to each on its page. `link: false` inside a row that is a link already. */
 export function paperCounts(id: string, c: PaperCounts | undefined, o: { link?: boolean } = {}): Html {
   const n = c?.comments ?? 0;
   const one = (hash: string, title: string, inner: Val) =>
     o.link === false ? html`<span class="cm-n" title="${title}">${inner}</span>` : html`<a class="cm-n" href="/${id}#${hash}" title="${title}">${inner}</a>`;
   const b = c?.bots;
-  return html`<span class="paper-n">${b && one("bot-scans", `${b.done} of ${b.total} bot${b.total === 1 ? "" : "s"} scanned this version`, html`${ROBOT}${b.done}/${b.total}`)}${one(
+  return html`<span class="paper-n">${!!b && one("bot-scans", `${b} bot${b === 1 ? "" : "s"} scanned this version`, html`${ROBOT}${b}`)}${one(
     "comments",
     `${fmtInt(n)} comment${n === 1 ? "" : "s"}`,
     html`${BUBBLE}${fmtInt(n)}`,

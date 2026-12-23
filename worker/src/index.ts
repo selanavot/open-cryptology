@@ -12,6 +12,7 @@ import { gridFragment, yearPage } from "./years";
 import { apiMissing, missingPage } from "./missing";
 import { apiSearch, edgeCached, eprintPage, homePage, json, notFound, searchPage } from "./pages";
 import { privacyPage } from "./privacy";
+import { botDocsPage } from "./botdocs";
 import { severityPage } from "./severity";
 import { llmsTxt, robotsTxt } from "./text";
 import { handleFeedback, isFeedbackPath } from "./feedback";
@@ -19,8 +20,8 @@ import { handleBrowserReport, pruneBrowserReports, raiseBrowserReports, REPORT_P
 import { apiFulltext, serveText, serveTextPage } from "./fulltext";
 import { indexNowKeyFile, pingIndexNow } from "./indexnow";
 import { siteOrigin, sitemap, textSitemap } from "./seo";
-import { handleAuth, isAuthPath } from "./auth";
-import { botToken, handleBots, isBotsPath } from "./bots";
+import { authOrigin, handleAuth, isAuthPath } from "./auth";
+import { botToken, handleBots, isBotsPath, pruneInvites } from "./bots";
 import { handleAccount, isAccountPath } from "./account";
 import { handleManuscripts, isManuscriptPath } from "./manuscripts";
 import { handleAgentApi, isAgentApiPath } from "./agentapi";
@@ -308,6 +309,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext, reach: Reach
       return redirect(url, "/", 302);
     case "/privacy":
       return privacyPage(env);
+    case "/docs/bots":
+      return botDocsPage(env, authOrigin(env, url));
     case "/severity":
       return severityPage(env);
     case "/llms.txt":
@@ -567,6 +570,7 @@ export default {
     // Review emails are throttled per upload; this sends one for uploads queued since the last.
     if (env.SITE_URL) ctx.waitUntil(notifyReview(env, env.SITE_URL));
     ctx.waitUntil(pruneBrowserReports(env).then(() => {}, (e) => console.error("browser reports prune failed", e instanceof Error ? e.message : String(e))));
+    ctx.waitUntil(pruneInvites(env).then(() => {}, (e) => console.error("invites prune failed", e instanceof Error ? e.message : String(e))));
     // Old read events (the hourly counts are kept for good).
     ctx.waitUntil(
       prunePaperReads(env)

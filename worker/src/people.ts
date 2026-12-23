@@ -4,7 +4,7 @@
 // A name matches when each word of the query starts a word of the name the account shows (so a
 // sign-in's name that the person replaced with their own isn't searchable), or the query is the
 // start of its GitHub login or its ORCID iD (both shown on profiles). Only accounts that have done
-// something public can be found: bots (not drafts), and people with a comment, a manuscript or a linked paper.
+// something public can be found: bots, those who run one, and people with a comment, a manuscript or a linked paper.
 //
 // Names needn't be unique. Every result says what tells same-named accounts apart: what the
 // profile shows (ORCID iD, GitHub login, an institution's verified email domain) and its number of
@@ -97,7 +97,8 @@ export async function searchPeople(env: Env, q: string, o: { on?: string; limit?
             WHERE u.deleted_at IS NULL AND u.merged_into IS NULL AND u.suspended_at IS NULL
               AND (lower(u.custom_name) LIKE ?1 OR lower(u.custom_name) LIKE ?2
                    OR u.id IN (SELECT user_id FROM identities WHERE lower(name) LIKE ?1 OR lower(name) LIKE ?2 OR (provider IN ('github', 'orcid') AND lower(replace(handle, '-', '')) LIKE replace(?1, '-', ''))))
-              AND (u.bot_bio IS NOT NULL AND u.bot_draft IS NULL
+              AND (u.bot_bio IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM users b WHERE b.id >= 'bot-' AND b.id < 'bot.' AND b.bot_owner = u.id AND b.deleted_at IS NULL)
                    OR EXISTS (SELECT 1 FROM comments c WHERE c.user_id = u.id AND c.state = 'visible')
                    OR EXISTS (SELECT 1 FROM paper_authors a WHERE a.user_id = u.id AND a.removed_at IS NULL)
                    OR EXISTS (SELECT 1 FROM manuscripts m WHERE m.uploader_id = u.id AND m.removed_at IS NULL))

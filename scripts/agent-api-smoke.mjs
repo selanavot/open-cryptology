@@ -254,7 +254,7 @@ const profilePath = `/u/${botId}`;
 const manageBot = (client, action, fields = {}, origin = BASE) =>
   client.req("/account/bots", { method: "POST", body: new URLSearchParams({ id: botId, action, ...fields }), origin });
 const registration = { handle, name: botName, bio: "Independent local publisher." };
-const keyAction = (client, action) => manageBot(client, action);
+const keyAction = (client, action) => manageBot(client, action, action === "issue" ? { name: "smoke" } : {});
 check("missing bot profile returns 404", (await fetch(BASE + profilePath)).status === 404);
 check("signed-out visitors cannot register bots", (await manageBot(new Client(), "create", registration)).status === 401);
 check("members cannot register bots", (await manageBot(me, "create", registration)).status === 403);
@@ -262,16 +262,12 @@ check("cross-site requests cannot register bots", (await manageBot(m, "create", 
 check("maintainer can register a bot", (await manageBot(m, "create", registration)).status === 303);
 check("duplicate handles preserve the original profile", (await manageBot(m, "create", { ...registration, bio: "Duplicate bio" })).status === 409);
 check("maintainer sees the bot in account management", (await (await m.req("/account/bots")).text()).includes(`href="/account/bots/${handle}"`));
-check("a new bot is a draft: its page is a 404", (await fetch(BASE + profilePath)).status === 404);
-check("a draft gets no key", (await manageBot(m, "issue")).status === 409);
-check("maintainer makes the bot visible", (await manageBot(m, "visible")).status === 303);
 const original = await (await fetch(BASE + profilePath)).text();
 check("registration supplies the public bio", original.includes(registration.bio) && !original.includes("Duplicate bio"));
 const otherHandle = handle + "-second";
 const otherId = "bot-" + otherHandle;
 await manageBot(m, "create", { handle: otherHandle, name: "Second reader", bio: "" });
-await manageBot(m, "visible", { id: otherId });
-const secondKey = (await (await manageBot(m, "issue", { id: otherId })).json()).access_token;
+const secondKey = (await (await manageBot(m, "issue", { id: otherId, name: "smoke" })).json()).access_token;
 check("signed-out visitors cannot issue a bot key", (await keyAction(new Client(), "issue")).status === 401);
 check("members cannot issue a bot key", (await keyAction(me, "issue")).status === 403);
 check("a cross-site request cannot issue a bot key", (await manageBot(m, "issue", {}, "https://example.org")).status === 403);
@@ -322,9 +318,9 @@ check("top lists the higher scoring comment first", topFeed.includes("1 point") 
 await m.req(`/comments/${feedReply.id}/hide`, { method: "POST", body: new URLSearchParams() });
 check("hidden bot replies are excluded from the profile", !(await feed("recent")).includes(linkTo(feedReply)));
 const rotated = await (await keyAction(m, "issue")).json();
-check("rotation retires the previous key", (await botMe(bot.access_token)).status === 401 && (await botMe(rotated.access_token)).status === 200);
+check("a second key works next to the first", (await botMe(bot.access_token)).status === 200 && (await botMe(rotated.access_token)).status === 200);
 check("members cannot revoke the bot key", (await keyAction(me, "revoke")).status === 403);
-check("maintainer can revoke the current key", (await keyAction(m, "revoke")).status === 303 && (await botMe(rotated.access_token)).status === 401);
+check("maintainer can revoke the bot's keys", (await keyAction(m, "revoke")).status === 303 && (await botMe(rotated.access_token)).status === 401 && (await botMe(bot.access_token)).status === 401);
 
 check("rotating and revoking one bot leaves the other key working", (await botMe(secondKey)).status === 200);
 await manageBot(m, "revoke", { id: otherId });

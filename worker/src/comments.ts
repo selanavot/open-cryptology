@@ -51,7 +51,8 @@ import { canonicalId } from "./db";
 import { html, raw, safeUrl, type Html } from "./html";
 import { pager } from "./ui";
 import { avatar } from "./account";
-import { isAuthFailure, publicUsers, requireUser, type User } from "./auth";
+import { askedBy } from "./requests";
+import { isAuthFailure, postingAs, postsAs, publicUsers, requireUser, type User } from "./auth";
 import { err, json, tokenActor } from "./agentapi";
 import { siteOrigin } from "./seo";
 import { day } from "./pages";
@@ -91,6 +92,7 @@ interface Row {
   score: number; // up votes minus down votes
   issue_state: IssueState; // Issues only
   event: string | null; // event replies: what changed ("state:closed" or "state:open")
+  posted_by: string | null; // who wrote it, when posted as an organization or its bot; shown only to maintainers
 }
 type Person = User & { deleted: boolean };
 
@@ -301,7 +303,7 @@ async function addComment(
   env: Env,
   user: User,
   target: string,
-  f: { body: string; replyTo: number | null; tokenId?: string; kind?: string; title?: string; severity?: string; version?: unknown; state?: string },
+  f: { body: string; replyTo: number | null; tokenId?: string; kind?: string; title?: string; severity?: string; version?: unknown; state?: string; postedBy?: string },
 ): Promise<{ id: number; followed: boolean } | Fail> {
   if (user.suspended) return { error: "suspended" };
   const body = checkBody(f.body);
@@ -332,17 +334,17 @@ async function addComment(
   // The daily limit is checked in the same statement as the insert; the event only follows an insert.
   const [ins] = await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, title, severity, version, issue_state)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?9, ?10, ?11, ?12, ?13
+      `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, title, severity, version, issue_state, posted_by)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?9, ?10, ?11, ?12, ?13, ?14
         WHERE (SELECT count(*) FROM comments WHERE user_id = ?2 AND created_at > ?7) < ?8
        RETURNING id`,
-    ).bind(target, user.id, f.replyTo, body, f.tokenId ?? null, now.toISOString(), new Date(now.getTime() - 86400_000).toISOString(), await dailyLimit(env, user.id), k.kind, k.title, k.severity, version, st),
+    ).bind(target, user.id, f.replyTo, body, f.tokenId ?? null, now.toISOString(), new Date(now.getTime() - 86400_000).toISOString(), await dailyLimit(env, user.id), k.kind, k.title, k.severity, version, st, f.postedBy ?? null),
     newCommentEvent(env, user.id, now.toISOString()),
   ]);
   const r = (ins.results as { id: number }[])[0];
   if (!r) return { error: "rate" };
-  // People follow the conversations they write in; bots have no notifications.
-  return { id: r.id, followed: user.botBio === null && (await followOnPost(env, user.id, target, post ?? r.id)) };
+  // People follow the conversations they write in; bots have no notifications, and nobody follows as someone else.
+  return { id: r.id, followed: user.botBio === null && !f.postedBy && (await followOnPost(env, user.id, target, post ?? r.id)) };
 }
 
 /** Comments an account may post in 24 hours: DAILY, or more for an approved bot. */
@@ -409,7 +411,7 @@ export async function setIssueState(
   env: Env,
   user: User,
   c: Row & { owner: string },
-  f: { state: string; note?: string; tokenId?: string },
+  f: { state: string; note?: string; tokenId?: string; postedBy?: string },
 ): Promise<{ id: number } | Fail> {
   if (user.suspended) return { error: "suspended" };
   if (c.state !== "visible") return { error: "removed" };
@@ -437,8 +439,8 @@ export async function setIssueState(
   const out = await env.DB.batch([
     env.DB.prepare("UPDATE comments SET issue_state = ?2 WHERE id = ?1").bind(c.id, st),
     env.DB.prepare(
-      `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, version, event) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'comment', ?7, ?8) RETURNING id`,
-    ).bind(c.target, user.id, c.id, note, f.tokenId ?? null, now.toISOString(), vs.fresh ? vs.current : c.version, `state:${st}`),
+      `INSERT INTO comments (target, user_id, reply_to, body, token_id, created_at, kind, version, event, posted_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'comment', ?7, ?8, ?9) RETURNING id`,
+    ).bind(c.target, user.id, c.id, note, f.tokenId ?? null, now.toISOString(), vs.fresh ? vs.current : c.version, `state:${st}`, f.postedBy ?? null),
     env.DB.prepare(`${EVENT_COLS} VALUES (?1, 'issue.state', ?2, ?3, json_object('state', ?4, 'reply', last_insert_rowid()))`).bind(now.toISOString(), c.target, c.id, st),
   ]);
   return { id: (out[1].results as { id: number }[])[0].id };
@@ -469,8 +471,10 @@ async function voteComment(env: Env, user: User, c: Row, vote: number, toggle: b
   return { score: s?.score ?? 0, vote: next };
 }
 
-/** The signed-in person's votes on a page, and every comment's current score (pages are cached). */
-async function pageVotes(env: Env, user: User, target: string): Promise<{ scores: Record<string, number>; mine: Record<string, number> }> {
+/** What a cached page needs for the signed-in person: their votes, every comment's current score, and whom
+ *  they can post as (themselves first; empty when there is no choice), and if they wait for a bot's review of it. */
+async function pageVotes(env: Env, user: User, target: string): Promise<{ scores: Record<string, number>; mine: Record<string, number>; as: { id: string; name: string }[]; asked: boolean }> {
+  const others = Promise.all([postsAs(env, user), askedBy(env, target, user.id)]);
   const r = await env.DB.prepare(
     `SELECT v.comment_id AS id, SUM(v.vote) AS score, SUM(CASE WHEN v.user_id = ?2 THEN v.vote ELSE 0 END) AS mine
        FROM comment_votes v JOIN comments c ON c.id = v.comment_id WHERE c.target = ?1 GROUP BY v.comment_id`,
@@ -483,7 +487,8 @@ async function pageVotes(env: Env, user: User, target: string): Promise<{ scores
     scores[x.id] = x.score;
     if (x.mine) mine[x.id] = x.mine;
   }
-  return { scores, mine };
+  const [as, asked] = await others;
+  return { scores, mine, as: as.length ? [{ id: user.id, name: user.displayName }, ...as] : [], asked: asked.length > 0 };
 }
 
 /** Delete your own (the text and its earlier versions are erased) or, for maintainers, hide (the
@@ -661,6 +666,7 @@ function composer(action: string, o: { submit: string; replyTo?: number; value?:
   <div class="cm-bar">
     <button type="button" class="cm-tool" data-preview aria-pressed="false">Preview</button>
     <span class="cm-spacer"></span>
+    ${o.submit === "Save" ? "" : html`<label class="cm-as" hidden><span>Post as</span> <select name="as" disabled></select></label>`}
     <button type="button" class="cm-cancel">Cancel</button>
     <button type="submit" class="cm-submit">${o.submit}</button>
   </div>
@@ -843,7 +849,7 @@ function commentHtml(t: Thread, c: Row, kids: Map<number, Row[]>, keep: Set<numb
   const issue = post && c.kind === "issue";
   const parent = c.reply_to != null ? t.rows.find((x) => x.id === c.reply_to) : undefined;
   const gutter = html`<div class="cm-gutter">
-    ${live ? html`<a class="cm-avatar" href="/u/${live.id}" tabindex="-1">${avatar(live, "avatar-xs")}</a>` : html`<span class="avatar avatar-xs cm-avatar-gone" aria-hidden="true"></span>`}
+    ${live ? html`<a class="cm-avatar" href="/u/${live.id}" tabindex="-1"${live.owner ? html` title="${live.displayName}, run by ${live.owner.displayName}"` : ""}>${avatar(live, "avatar-xs")}${live.owner?.avatar && avatar(live.owner, "cm-org")}</a>` : html`<span class="avatar avatar-xs cm-avatar-gone" aria-hidden="true"></span>`}
     <button type="button" class="cm-expand" aria-label="Expand thread"${fold ? "" : " hidden"}>${ICON.plus}</button>
     ${line}
   </div>`;
@@ -1098,7 +1104,7 @@ async function form(req: Request, env: Env, path: string): Promise<Response> {
   if (vm) {
     if (req.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
     const who = await requireUser(env, req);
-    return isAuthFailure(who) ? json({ scores: {}, mine: {} }, 200, noStore) : json(await pageVotes(env, who.user, targetFrom(vm)), 200, noStore);
+    return isAuthFailure(who) ? json({ scores: {}, mine: {}, as: [] }, 200, noStore) : json(await pageVotes(env, who.user, targetFrom(vm)), 200, noStore);
   }
   if (req.method !== "POST") return new Response("Use the form on the page.\n", { status: 405, headers: { allow: "POST" } });
   const am = FORM_ACT_RE.exec(path);
@@ -1127,12 +1133,18 @@ async function form(req: Request, env: Env, path: string): Promise<Response> {
     const kind = replyTo ? "comment" : kindField() || "comment";
     const severity = kind === "issue" ? field("severity") : "";
     const state = kind === "issue" ? field("state") : "";
-    const r = await addComment(env, a.user, target, { body: field("body"), replyTo, kind, title: replyTo ? "" : field("title"), severity, state });
+    const user = await postingAs(env, a.user, field("as") || a.user.id);
+    if (!user) return back(env, target, a.user.suspended ? "suspended" : "not_yours");
+    const r = await addComment(env, user, target, { body: field("body"), replyTo, kind, title: replyTo ? "" : field("title"), severity, state, postedBy: user.id === a.user.id ? undefined : a.user.id });
     return "error" in r ? back(env, target, r.error) : back(env, target, "posted", r.id, r.followed);
   }
   const action = am![2];
+  // What an organization or its bot posted, its people edit, delete, close and reopen as that account.
+  const poster = action === "vote" || action === "hide" ? a.user : ((await postingAs(env, a.user, c!.owner)) ?? a.user);
   if (action === "status") {
-    const r = await setIssueState(env, a.user, c!, { state: field("state"), note: field("body") });
+    // Maintainers and the paper's authors change it as themselves: theirs is the last word.
+    const user = a.user.role === "maintainer" || (await authorIds(env, target)).has(a.user.id) ? a.user : poster;
+    const r = await setIssueState(env, user, c!, { state: field("state"), note: field("body"), postedBy: user.id === a.user.id ? undefined : a.user.id });
     return "error" in r ? back(env, target, r.error, c!.id) : back(env, target, "status", r.id);
   }
   if (action === "vote") {
@@ -1143,14 +1155,14 @@ async function form(req: Request, env: Env, path: string): Promise<Response> {
     action === "edit"
       ? await editComment(
           env,
-          a.user,
+          poster,
           c!,
           field("body"),
           f.has("title") ? field("title") : undefined,
           f.has("kind") ? kindField() : undefined,
           f.has("severity") ? field("severity") : undefined,
         )
-      : await removeComment(env, a.user, c!, action as "delete" | "hide");
+      : await removeComment(env, poster, c!, action as "delete" | "hide");
   const done = { edit: "edited", delete: "deleted", hide: "hidden" }[action]!;
   return back(env, target, r ? r.error : done, c!.id);
 }
@@ -1341,16 +1353,20 @@ function threadJson(origin: string, t: Thread, url: URL) {
   };
 }
 
-/** A JSON body as an object ({} if it isn't one). Form-encoded bodies work too. */
-export async function readFields(req: Request): Promise<Record<string, unknown>> {
+/** The request's JSON object (or form-encoded fields), or the error to send. */
+export async function readFields(req: Request): Promise<Record<string, unknown> | Response> {
   const type = (req.headers.get("content-type") ?? "").toLowerCase();
   try {
-    if (type.includes("form")) return Object.fromEntries((await req.formData()).entries());
-    const o = JSON.parse(await req.text());
-    return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+    if (type.includes("multipart/form-data")) return Object.fromEntries((await req.formData()).entries());
+    const text = await req.text();
+    // curl -d calls JSON a form unless told otherwise.
+    if (type.includes("form") && !/^\s*[{[]/.test(text)) return Object.fromEntries(new URLSearchParams(text));
+    const o = JSON.parse(text);
+    if (o && typeof o === "object" && !Array.isArray(o)) return o as Record<string, unknown>;
   } catch {
-    return {};
+    // not JSON
   }
+  return err(400, "bad_json", "The request's body must be a JSON object. Check its quotes, commas and backslashes (write \\\\ for each \\ in TeX).");
 }
 
 async function api(req: Request, env: Env, url: URL): Promise<Response> {
@@ -1368,6 +1384,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const who = await tokenActor(env, req, origin, "comments");
     if (who instanceof Response) return who;
     const f = await readFields(req);
+    if (f instanceof Response) return f;
     const r = await addComment(env, who.user, target, {
       state: typeof f.state === "string" ? f.state : f.state == null ? undefined : "?",
       body: typeof f.body === "string" ? f.body : "",
@@ -1393,6 +1410,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   const who = await tokenActor(env, req, origin, "comments");
   if (who instanceof Response) return who;
   const f = await readFields(req);
+  if (f instanceof Response) return f;
   const edit = f.body !== undefined || f.title !== undefined || f.kind !== undefined || f.severity !== undefined;
   const status = f.state !== undefined;
   if (!edit && !status)

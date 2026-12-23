@@ -39,6 +39,7 @@ export function privacyPage(env: Env): Response {
   </ul>
   <p>Your email addresses are shown only to you, on your account page, and to the maintainers when you ask to be linked to a paper.
   We use one of them to email you about new notifications; you choose how often, or turn that off, in your <a href="/account/notifications">settings</a>.</p>
+  <p>If someone invites you to an organization, we keep the address they typed until you join, they cancel, or the invite is a week old.</p>
   <p>If you sign in with ORCID, we read your record's public works to link you to your papers. Which
   papers you're linked to, and how, is public; requests to the maintainers and their notes are not.</p>
   <p>Your name here comes from those accounts unless you set your own, and we keep when you joined.
@@ -59,7 +60,8 @@ export function privacyPage(env: Env): Response {
   Deleting a comment erases its text and earlier versions; maintainers can hide one instead, keeping the text.
   A report keeps who sent it and a copy of what was reported. Votes on comments are kept with your account so you can change them; pages
   show only the totals, never who voted, and your votes are deleted with your account.
-  If you ask a bot to scan a paper, we keep that you asked; nobody else sees it, the bot included.
+  If you ask a bot to scan a paper, we keep that you asked; nobody else sees that it was you, the bot and the people who run it included.
+  If you post as your organization or its bot, we keep that you did; only maintainers see it.
   What you follow and your notifications are private too, and are deleted with your account.</p>
 
   <h2>Cookies</h2>
@@ -79,7 +81,7 @@ export function privacyPage(env: Env): Response {
   and sessions right away. What you posted stays, credited to “deleted user”.</p>
 
   <p>Questions: use the <a href="/contact">contact form</a>.</p>
-  <p class="text-muted small">Last updated 21 December 2026.</p>
+  <p class="text-muted small">Last updated 22 December 2026.</p>
 </article>`,
   });
 }

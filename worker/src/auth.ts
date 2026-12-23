@@ -30,6 +30,8 @@ export interface User {
   displayName: string; // customName, else the name from ORCID, Google or GitHub (in that order)
   customName: string | null;
   botBio: string | null; // null for a personal account
+  /** A bot's: the account that runs it, from publicUsers; absent when it has none to show. */
+  owner?: Pick<User, "id" | "displayName" | "avatar">;
   avatar: string; // the photo shown (see PhotoChoice), or "" (pages show initials)
   status: string | null; // one line under the name on the profile
   website: string | null; // an http(s) URL
@@ -37,6 +39,7 @@ export interface User {
   uploaded: string; // the uploaded photo's URL, or ""
   role: Role;
   identities: Identity[];
+  managesBots: boolean; // has bots to manage in the settings: a maintainer, an organization, or someone it added. Only loadUser fills it in
   suspended: boolean; // a maintainer suspended it (moderation.ts): it can't post, edit, vote or use agents
 }
 export type PhotoChoice = "upload" | "google" | "github" | "none";
@@ -312,6 +315,7 @@ interface UserRow {
   photo: string | null;
   photo_at: string | null;
   suspended_at: string | null;
+  manages?: number;
 }
 
 function toUser(env: Env, r: UserRow, identities: Identity[]): User {
@@ -329,14 +333,52 @@ function toUser(env: Env, r: UserRow, identities: Identity[]): User {
     uploaded,
     role: roleOf(env, r.id),
     identities,
+    managesBots: r.suspended_at === null && (roleOf(env, r.id) === "maintainer" || !!r.manages),
     suspended: r.suspended_at !== null,
   };
+}
+
+/** SQL for the ids of the organizations whose bots an account manages: itself, if it is one, and those
+ *  that added it. */
+const ORGS_OF = (who: string) =>
+  `SELECT o.id FROM users o WHERE o.bot_limit IS NOT NULL AND o.bot_bio IS NULL AND o.deleted_at IS NULL AND o.suspended_at IS NULL
+     AND (o.id = ${who} OR EXISTS (SELECT 1 FROM bot_admins a WHERE a.bot_id = o.id AND a.user_id = ${who}))`;
+
+/** The organizations whose bots this account manages. (Maintainers manage every bot besides.) */
+export const orgsOf = async (env: Env, u: User): Promise<string[]> =>
+  u.suspended ? [] : (await env.DB.prepare(ORGS_OF("?1")).bind(u.id).all<{ id: string }>()).results.map((r) => r.id);
+
+/** Whether the account manages this bot. */
+export async function managesBot(env: Env, u: User, botId: string): Promise<boolean> {
+  if (!u.managesBots) return false;
+  if (u.role === "maintainer") return true;
+  return !!(await env.DB.prepare(`SELECT 1 FROM users b WHERE b.id = ?2 AND b.bot_bio IS NOT NULL AND b.bot_owner IN (${ORGS_OF("?1")})`).bind(u.id, botId).first());
+}
+
+/** SQL for the accounts someone may post as besides their own: the organizations they are in, and the approved
+ *  bots of those. Maintainers get no others: they manage every bot, but don't speak for it. */
+const POSTS_AS = `SELECT id FROM users WHERE id <> ?1 AND deleted_at IS NULL AND suspended_at IS NULL AND bot_retired_at IS NULL
+     AND (id IN (${ORGS_OF("?1")}) OR (bot_bio IS NOT NULL AND bot_approved_at IS NOT NULL AND bot_owner IN (${ORGS_OF("?1")})))`;
+
+/** Those accounts, each organization before its bots. */
+export async function postsAs(env: Env, u: User): Promise<{ id: string; name: string }[]> {
+  if (u.suspended) return [];
+  const ids = (await env.DB.prepare(`${POSTS_AS} ORDER BY COALESCE(bot_owner, id), bot_bio IS NOT NULL, created_at, id`).bind(u.id).all<{ id: string }>()).results.map((r) => r.id);
+  const people = await publicUsers(env, ids);
+  return ids.flatMap((id) => (people.has(id) ? [{ id, name: people.get(id)!.displayName }] : []));
+}
+
+/** The account `id`, if `u` may post as it (their own included); else null. */
+export async function postingAs(env: Env, u: User, id: string): Promise<User | null> {
+  if (id === u.id) return u;
+  if (u.suspended || !(await env.DB.prepare(`${POSTS_AS} AND id = ?2`).bind(u.id, id).first())) return null;
+  return loadUser(env, id);
 }
 
 /** A live (not deleted) user with all identities, or null. */
 export async function loadUser(env: Env, id: string): Promise<User | null> {
   const [u, ids] = await env.DB.batch([
-    env.DB.prepare(`SELECT ${USER_COLS("u")} FROM users u WHERE u.id = ?1 AND u.deleted_at IS NULL`).bind(id),
+    env.DB.prepare(`SELECT ${USER_COLS("u")}, u.bot_bio IS NULL AND EXISTS (${ORGS_OF("?1")}) AS manages FROM users u WHERE u.id = ?1 AND u.deleted_at IS NULL`).bind(id),
     env.DB.prepare("SELECT * FROM identities WHERE user_id = ?1 ORDER BY created_at").bind(id),
   ]);
   const row = (u.results as UserRow[])[0];
@@ -346,35 +388,44 @@ export async function loadUser(env: Env, id: string): Promise<User | null> {
 
 /** Names, photos and sign-ins for many users at once (e.g. bylines), keyed by the ids asked for.
  *  An account merged into another comes back as that account; deleted users come back as
- *  "deleted user"; unknown ids and draft bots are left out. Safe for cached pages. */
+ *  "deleted user"; unknown ids are left out. Safe for cached pages. */
 export async function publicUsers(env: Env, userIds: string[]): Promise<Map<string, User & { deleted: boolean }>> {
   const out = new Map<string, User & { deleted: boolean }>();
   const ids = [...new Set(userIds)];
   if (!ids.length) return out;
   const list = JSON.stringify(ids);
+  // Those asked for, and whoever runs the bots among them.
+  const WANTED = `SELECT value FROM json_each(?1) UNION SELECT bot_owner FROM users WHERE id IN (SELECT value FROM json_each(?1)) AND bot_owner IS NOT NULL`;
   const [us, is] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT u.id AS asked, ${USER_COLS("e")}, e.deleted_at FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
-       WHERE u.id IN (SELECT value FROM json_each(?1)) AND e.bot_draft IS NULL`,
+      `SELECT u.id AS asked, ${USER_COLS("e")}, e.bot_owner, e.deleted_at FROM users u JOIN users e ON e.id = COALESCE(u.merged_into, u.id)
+       WHERE u.id IN (${WANTED})`,
     ).bind(list),
     env.DB.prepare(
       `SELECT * FROM identities WHERE user_id IN
-         (SELECT COALESCE(merged_into, id) FROM users WHERE id IN (SELECT value FROM json_each(?1))) ORDER BY created_at`,
+         (SELECT COALESCE(merged_into, id) FROM users WHERE id IN (${WANTED})) ORDER BY created_at`,
     ).bind(list),
   ]);
   const idsBy = new Map<string, Identity[]>();
   for (const r of is.results as unknown as IdentityRow[]) idsBy.set(r.user_id, [...(idsBy.get(r.user_id) ?? []), toIdentity(r)]);
   const byId = new Map<string, User & { deleted: boolean }>();
-  for (const r of us.results as (UserRow & { asked: string; deleted_at: string | null })[]) {
+  const all = new Map<string, User & { deleted: boolean }>();
+  const rows = us.results as (UserRow & { asked: string; bot_owner: string | null; deleted_at: string | null })[];
+  for (const r of rows) {
     let p = byId.get(r.id);
     if (!p) {
       p = r.deleted_at
-        ? { id: r.id, displayName: DELETED_NAME, customName: null, botBio: null, avatar: "", status: null, website: null, photo: null, uploaded: "", role: "member", identities: [], suspended: false, deleted: true }
+        ? { id: r.id, displayName: DELETED_NAME, customName: null, botBio: null, avatar: "", status: null, website: null, photo: null, uploaded: "", role: "member", identities: [], managesBots: false, suspended: false, deleted: true }
         : { ...toUser(env, r, idsBy.get(r.id) ?? []), deleted: false };
       byId.set(r.id, p);
     }
-    out.set(r.asked, p);
+    all.set(r.asked, p);
   }
+  for (const r of rows) {
+    const o = r.bot_owner ? all.get(r.bot_owner) : undefined;
+    if (o && !o.deleted && !o.suspended) byId.get(r.id)!.owner = { id: o.id, displayName: o.displayName, avatar: o.avatar };
+  }
+  for (const id of ids) if (all.has(id)) out.set(id, all.get(id)!);
   return out;
 }
 
@@ -1051,8 +1102,15 @@ export async function mergeAccounts(env: Env, keepId: string, goneId: string, of
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(goneId),
     env.DB.prepare("UPDATE api_tokens SET user_id = ?1 WHERE user_id = ?2").bind(keepId, goneId),
     env.DB.prepare("UPDATE scans SET requested_by = ?1 WHERE requested_by = ?2").bind(keepId, goneId),
+    env.DB.prepare("UPDATE OR IGNORE review_requests SET user_id = ?1 WHERE user_id = ?2").bind(keepId, goneId),
+    env.DB.prepare("DELETE FROM review_requests WHERE user_id = ?1").bind(goneId), // both had asked
     env.DB.prepare("UPDATE users SET bot_owner = ?1 WHERE bot_owner = ?2").bind(keepId, goneId),
+    env.DB.prepare("UPDATE comments SET posted_by = ?1 WHERE posted_by = ?2").bind(keepId, goneId),
     env.DB.prepare("UPDATE users SET bot_limit = max(COALESCE(users.bot_limit, 0), g.bot_limit) FROM (SELECT bot_limit FROM users WHERE id = ?2) AS g WHERE users.id = ?1 AND g.bot_limit IS NOT NULL").bind(keepId, goneId),
+    // Who manages an organization's bots, on both sides; an account isn't its own member.
+    env.DB.prepare("INSERT OR IGNORE INTO bot_admins (bot_id, user_id, added_by, created_at) SELECT CASE bot_id WHEN ?2 THEN ?1 ELSE bot_id END, CASE user_id WHEN ?2 THEN ?1 ELSE user_id END, added_by, created_at FROM bot_admins WHERE bot_id = ?2 OR user_id = ?2").bind(keepId, goneId),
+    env.DB.prepare("DELETE FROM bot_admins WHERE bot_id = ?2 OR user_id = ?2 OR (bot_id = ?1 AND user_id = ?1)").bind(keepId, goneId),
+    env.DB.prepare("UPDATE bot_invites SET bot_id = ?1 WHERE bot_id = ?2").bind(keepId, goneId),
     ...mergeFollows(env, keepId, goneId),
     env.DB.prepare("UPDATE users SET merged_into = ?1 WHERE merged_into = ?2").bind(keepId, goneId),
     env.DB.prepare(`UPDATE users SET custom_name = NULL, ${CLEAR_PROFILE}, deleted_at = ?3, merged_into = ?1 WHERE id = ?2 AND deleted_at IS NULL`).bind(keepId, goneId, nowIso()),
@@ -1077,7 +1135,10 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     env.DB.prepare("DELETE FROM identities WHERE user_id = ?1").bind(userId),
     env.DB.prepare("DELETE FROM comment_votes WHERE user_id = ?1").bind(userId),
     env.DB.prepare("UPDATE scans SET requested_by = NULL WHERE requested_by = ?1").bind(userId),
+    env.DB.prepare("UPDATE review_requests SET user_id = NULL WHERE user_id = ?1").bind(userId),
     env.DB.prepare("UPDATE users SET bot_owner = NULL WHERE bot_owner = ?1").bind(userId),
+    env.DB.prepare("DELETE FROM bot_admins WHERE bot_id = ?1 OR user_id = ?1").bind(userId),
+    env.DB.prepare("DELETE FROM bot_invites WHERE bot_id = ?1").bind(userId),
     ...deleteFollows(env, userId),
     env.DB.prepare(`UPDATE users SET custom_name = NULL, ${CLEAR_PROFILE}, email_to = NULL, email_key = NULL, deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL`).bind(userId, nowIso()),
   ]);

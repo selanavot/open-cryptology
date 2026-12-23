@@ -15,6 +15,8 @@ import {
   clearCookies,
   clearMergeCookie,
   currentUser,
+  orgsOf,
+  publicUsers,
   deleteAccount,
   devLogin,
   dropMerge,
@@ -53,16 +55,40 @@ import { EVERY, notifyChoice, saveNotifyChoice } from "./notifymail";
 import { CLAIM_LOGIN, CLAIM_NOTE, PAPERS, PAPERS_NOTICES, papersPost, papersSection } from "./authors";
 import { pageTitle, pills } from "./ui";
 
-/** The settings' pages, in the menu's order. A bot's account has only its log-in methods. */
-type Section = "profile" | "notifications" | "login" | "papers" | "bots" | "maintainer";
+/** A person's settings, in the menu's order. (An organization's: ORG_SECTIONS.) A bot's account has only its log-in methods. */
+type Section = "profile" | "notifications" | "login" | "papers" | "maintainer";
 const SECTIONS: { key: Section; path: string; label: string; show: (u: User) => boolean }[] = [
   { key: "profile", path: "/account", label: "Profile", show: (u) => u.botBio === null },
   { key: "login", path: "/account/login", label: "Account", show: () => true },
   { key: "notifications", path: "/account/notifications", label: "Notifications", show: (u) => u.botBio === null },
   { key: "papers", path: "/account/papers", label: "Your papers", show: (u) => u.botBio === null },
-  { key: "bots", path: "/account/bots", label: "Bots", show: (u) => u.role === "maintainer" }, // bots.ts
   { key: "maintainer", path: "/account/maintainer", label: "Maintainer", show: (u) => u.role === "maintainer" },
 ];
+
+/** An organization's settings, /account/org/<id>… (bots.ts). An account that is itself an organization has
+ *  the last two in its own menu: its profile is the account's. */
+export interface Org {
+  id: string;
+  name: string;
+  avatar: string;
+  login: boolean; // somebody can log in to it
+}
+export type OrgSection = "org" | "bots" | "people";
+const ORG_SECTIONS: { key: OrgSection; path: string; label: string }[] = [
+  { key: "org", path: "", label: "Profile" },
+  { key: "bots", path: "/bots", label: "Bots" },
+  { key: "people", path: "/people", label: "People" },
+];
+export const orgPath = (id: string, s: OrgSection): string => `/account/org/${id}${ORG_SECTIONS.find((x) => x.key === s)!.path}`;
+const orgMenu = (o: Org, at: string, own: boolean) =>
+  ORG_SECTIONS.filter((s) => s.key !== "org" || !(own || o.login)).map((s) => ({ href: orgPath(o.id, s.key), label: s.label, current: s.key === at }));
+
+/** Organizations by id, for the settings: by name, with their pictures. */
+export async function loadOrgs(env: Env, ids: string[]): Promise<Org[]> {
+  const us = await publicUsers(env, ids);
+  return ids.flatMap((id) => us.get(id) ?? []).map((u) => ({ id: u.id, name: u.displayName, avatar: u.avatar, login: u.identities.length > 0 }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
 
 export const isAccountPath = (path: string): boolean => path === "/account/merge" || SECTIONS.some((s) => s.path === path);
 
@@ -112,13 +138,13 @@ export const websiteChip = (url: string): Html =>
 
 /** A bot's website, as a link under its name. */
 export const botSiteLink = (url: string): Html =>
-  html`<a class="bot-site" href="${url}" rel="nofollow ugc noopener">${linkIcon}<span class="visually-hidden">Website: </span><span>${websiteLabel(url)}</span></a>`;
+  html`<a class="bot-site" href="${url}" rel="nofollow ugc noopener"><span class="visually-hidden">Website: </span>${websiteLabel(url)}</a>`;
 
 /** Icon + name, e.g. for a row label. */
 export const providerTag = (p: Provider): Html => html`<span class="provider-tag">${PROVIDER_ICON[p]}${PROVIDER_LABEL[p]}</span>`;
 
 const check = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-const chevron = html`<svg class="acct-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+export const chevron = html`<svg class="acct-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 function settingsPage(env: Env, title: string, body: Html, status = 200): Response {
   return page(env, { title, status, ...NO_STORE, width: "narrow", body });
@@ -231,7 +257,8 @@ function profileSection(u: User, d: { name: string; status: string; website: str
  *  before addresses were kept); GitHub gives its primary one. */
 async function notificationsSection(env: Env, u: User): Promise<Html> {
   const here = "/account/notifications";
-  const c = await notifyChoice(env, u.id);
+  const [c, orgs] = await Promise.all([notifyChoice(env, u.id), orgsOf(env, u)]);
+  const types = TYPES.filter(([k]) => k !== "asks" || orgs.length > 0);
   const row = (text: string, control: Html, under: Html | null = null): Html =>
     html`<label class="acct-row"><span class="acct-main"><span class="acct-label">${text}</span>${under && html`<span class="acct-sub">${under}</span>`}</span>${control}</label>`;
   const toggle = (name: string, value: string, on: boolean): Html => html`<input class="switch" type="checkbox" role="switch" name="${name}" value="${value}"${on ? raw(" checked") : ""}>`;
@@ -242,8 +269,8 @@ async function notificationsSection(env: Env, u: User): Promise<Html> {
   const several = c.addresses.length > 1;
   // Saved as it is changed (setupAutosave in app.js); the button is for when JavaScript is off.
   const form = html`<form method="post" action="${here}" class="set-notify" data-autosave="notifications">
-  <input type="hidden" name="action" value="notifications">${to && html`<input type="hidden" name="on" value="0">`}${to && !several ? html`<input type="hidden" name="to" value="${to}">` : ""}
-  ${group("What to notify me about", html`${TYPES.map(([k, label]) => row(label, toggle("type", k, !c.skip.has(k))))}`)}
+  <input type="hidden" name="action" value="notifications">${orgs.length > 0 && html`<input type="hidden" name="asks" value="1">`}${to && html`<input type="hidden" name="on" value="0">`}${to && !several ? html`<input type="hidden" name="to" value="${to}">` : ""}
+  ${group("What to notify me about", html`${types.map(([k, label]) => row(label, toggle("type", k, !c.skip.has(k))))}`)}
   ${to &&
   group(
     "Emails",
@@ -312,6 +339,7 @@ const linkRow = (href: string, label: string): Html =>
 const maintainerSection = (): Html => html`<div class="acct-card">
   ${linkRow("/review", "Upload review queue")}
   ${linkRow("/review/authors", "Authorship requests")}
+  ${linkRow("/account/bots", "Organizations and bots")}
 </div>`;
 
 /** The settings: their menu (down the left, or along the top on a phone) and one section. */
@@ -338,14 +366,26 @@ async function accountPage(env: Env, a: Actor, url: URL, want: Section, notice: 
   });
 }
 
-/** One settings page: the menu, and beside it a heading, a notice and the section's body. */
-export function settingsShell(
+/** One settings page: whose settings they are (a switch, for someone in an organization), their menu,
+ *  and beside it a heading, a notice and the section's body. `org`: the organization's settings. */
+export async function settingsShell(
   env: Env,
   u: User,
-  at: Section,
-  o: { title: string; aside?: Html | false; notice?: { ok?: string; err?: string }; body: Html; status?: number; katex?: boolean },
-): Response {
+  at: Section | OrgSection,
+  o: { org?: Org; title: string; aside?: Html | false; notice?: { ok?: string; err?: string }; body: Html; status?: number; katex?: boolean },
+): Promise<Response> {
   const notice = o.notice ?? {};
+  const mine = u.managesBots ? await loadOrgs(env, await orgsOf(env, u)) : [];
+  const self = mine.find((x) => x.id === u.id);
+  const org = o.org && o.org.id !== u.id ? o.org : null;
+  const orgs = mine.filter((x) => x !== self);
+  // A maintainer also opens the settings of organizations they aren't in.
+  if (org && !orgs.some((x) => x.id === org.id)) orgs.push(org);
+  const who = (href: string, name: string, picture: string, current: boolean) =>
+    html`<a href="${href}"${current ? raw(' aria-current="true"') : ""}>${avatar({ displayName: name, avatar: picture }, "avatar-xs")}<span>${name}</span></a>`;
+  const menu = org
+    ? orgMenu(org, at, false)
+    : [...SECTIONS.filter((s) => s.show(u)).map((s) => ({ href: s.path, label: s.label, current: s.key === at })), ...(self ? orgMenu(self, at, true) : [])];
   return page(env, {
     title: `${o.title} · Settings`,
     status: o.status ?? 200,
@@ -356,8 +396,9 @@ export function settingsShell(
       "Settings",
       html`<form method="post" action="/auth/logout"><input type="hidden" name="next" value="/"><button class="btn btn-sm btn-outline-dark" type="submit">Log out</button></form>`,
     )}
+${orgs.length > 0 && html`<nav class="set-who" aria-label="Whose settings">${who("/account", u.displayName, u.avatar, !org)}${orgs.map((x) => who(orgPath(x.id, "bots"), x.name, x.avatar, x.id === org?.id))}</nav>`}
 <div class="set">
-${pills("Settings", SECTIONS.filter((s) => s.show(u)).map((s) => ({ href: s.path, label: s.label, current: s.key === at })))}
+${pills(org ? `${org.name} settings` : "Settings", menu)}
 <div class="set-main">
 ${notice.ok && html`<p class="settings-notice" role="status">${notice.ok}</p>`}
 ${notice.err && html`<p class="settings-notice settings-notice-err" role="alert">${notice.err}</p>`}
@@ -465,6 +506,7 @@ async function accountPost(env: Env, req: Request): Promise<Response> {
     const on = form.getAll("on").at(-1)?.toString();
     const ok = await saveNotifyChoice(env, a.user.id, {
       types: form.getAll("type").map(String),
+      shown: TYPES.map(([k]) => k).filter((k) => k !== "asks" || form.has("asks")),
       ...(on === undefined ? {} : { email: { to: on === "1" ? (form.get("to")?.toString() ?? "") : null, every: Number(form.get("every")?.toString() || NaN) } }),
     });
     if (!ok) return back("notifications", { err: "Couldn’t save that. Try again." }, 400);

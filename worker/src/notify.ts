@@ -7,23 +7,25 @@ import { mentionHandles } from "./comments";
 import type { Env } from "./db";
 import { OWN_SQL } from "./follows";
 
-export type NotificationKind = "post" | "reply" | "reply_you" | "mention" | "state" | "version" | "withdrawn" | "scan" | "author";
+export type NotificationKind = "post" | "reply" | "reply_you" | "mention" | "state" | "version" | "withdrawn" | "scan" | "ask" | "author";
 
 /** What a person can turn off (Settings → Notifications, users.email_skip). Off, it makes no
  *  notification at all: the bell and the emails show the same. Each notification is one of the first
- *  three; "bots" is whatever a bot did, of any of them. */
-export type NotifyType = "you" | "papers" | "following" | "bots";
+ *  three; "bots" is whatever a bot did, of any of them. "asks" is a choice only for people who manage bots. */
+export type NotifyType = "you" | "papers" | "following" | "bots" | "asks";
 export const TYPES: [NotifyType, string][] = [
   ["you", "Replies and mentions"],
   ["papers", "Your papers"],
   ["following", "Papers and conversations you follow"],
   ["bots", "Include comments from bots"],
+  ["asks", "Review requests for your bots"],
 ];
 export const skipped = (s: string | null | undefined): Set<NotifyType> => new Set((s ?? "").split(" ").filter((t): t is NotifyType => TYPES.some(([k]) => k === t)));
 /** Whether a person who turned `skip` off hears of this: said to them (`yours`: their own Issue, for
  *  a state), on a paper of theirs (`own`), or on something they follow. How their scan or their
  *  authorship request ended they always do: they asked. */
 export function wants(skip: Set<NotifyType>, n: { kind: string; own: boolean; yours: boolean; bot: boolean }): boolean {
+  if (n.kind === "ask") return !skip.has("asks");
   if (n.kind === "scan" || n.kind === "author") return true;
   const type: NotifyType = n.kind === "reply_you" || n.kind === "mention" || (n.kind === "state" && n.yours) ? "you" : n.own ? "papers" : "following";
   return !skip.has(type) && !(n.bot && skip.has("bots"));
@@ -107,6 +109,7 @@ interface CommentRow {
   root: number;
   root_owner: string;
   parent_owner: string | null;
+  posted_by: string | null; // who wrote it, when posted as an organization or its bot
 }
 
 /** Comments by id, each with who wrote it, its conversation's first post and whom it answers
@@ -118,7 +121,8 @@ async function loadComments(env: Env, ids: number[]): Promise<Map<number, Commen
     `WITH RECURSIVE up(id, root, next) AS (
        SELECT id, id, reply_to FROM comments WHERE id IN (SELECT value FROM json_each(?1))
        UNION ALL SELECT up.id, p.id, p.reply_to FROM up JOIN comments p ON p.id = up.next)
-     SELECT c.id, c.target, c.state, c.body, c.reply_to, up.root, ${owner("c.id")} AS owner, (SELECT bot_bio IS NOT NULL FROM users WHERE id = c.user_id) AS bot, ${owner("up.root")} AS root_owner, ${owner("c.reply_to")} AS parent_owner
+     SELECT c.id, c.target, c.state, c.body, c.reply_to, up.root, ${owner("c.id")} AS owner, (SELECT bot_bio IS NOT NULL FROM users WHERE id = c.user_id) AS bot, ${owner("up.root")} AS root_owner, ${owner("c.reply_to")} AS parent_owner,
+            (SELECT COALESCE(merged_into, id) FROM users WHERE id = c.posted_by) AS posted_by
        FROM up JOIN comments c ON c.id = up.id WHERE up.next IS NULL`,
   )
     .bind(JSON.stringify(ids))
@@ -194,6 +198,7 @@ async function fromEvents(env: Env, cursor: number): Promise<number> {
       const mentioned = new Set(mentionHandles(c.body));
       const base = { key: `c:${c.id}`, grp: threadGroup(c.root), target, post: c.root, comment: c.id, actor: c.owner, at: e.at };
       for (const user of new Set([...f.people(target), ...mentioned, ...(c.parent_owner ? [c.parent_owner] : [])])) {
+        if (user === c.posted_by) continue;
         const here = f.choice(user, target, c.root);
         const own = f.isAuthor(user, target);
         const follows = here ?? f.choice(user, target, 0) ?? own;
@@ -280,6 +285,30 @@ async function fromAuthorLog(env: Env, cursor: number): Promise<number> {
   await env.DB.batch([...(notes.length ? [insertNotes(env, await toPeople(env, notes))] : []), ...posts, moveCursor(env, "notify_author", to)]);
   return to;
 }
+
+/** For requests.ts, right after someone asked for a review (at `at`): tell the people who manage the bot, its
+ *  organization's account and everyone in it, unless they turned these off or know others wait for that paper. Not
+ *  who asked. */
+export const reviewAsked = (env: Env, botId: string, target: string, userId: string, at: string): D1PreparedStatement =>
+  env.DB.prepare(
+    `INSERT OR IGNORE INTO notifications ${COLS}
+     SELECT u.id, 'q:' || r.id || ':' || r.requested_at, 'q:' || r.bot_id || ':' || r.target, 'ask', r.target, NULL, NULL, r.bot_id, NULL, r.requested_at
+       FROM review_requests r JOIN users b ON b.id = r.bot_id JOIN users u ON u.deleted_at IS NULL
+        AND (u.id = b.bot_owner OR u.id IN (SELECT a.user_id FROM bot_admins a WHERE a.bot_id = b.bot_owner))
+        AND ' ' || COALESCE(u.email_skip, '') || ' ' NOT LIKE '% asks %'
+      WHERE r.user_id = ?3 AND r.bot_id = ?1 AND r.target = ?2 AND r.requested_at = ?4 AND r.closed IS NULL
+        AND NOT EXISTS (SELECT 1 FROM review_requests o WHERE o.bot_id = ?1 AND o.target = ?2 AND o.closed IS NULL AND o.id <> r.id)`,
+  ).bind(botId, target, userId, at);
+
+/** For requests.ts, when the bot has read a paper people asked it to review: tell each of them. */
+export const reviewDone = (env: Env, botId: string, target: string, at: string): D1PreparedStatement =>
+  env.DB.prepare(
+    `INSERT OR IGNORE INTO notifications ${COLS}
+     SELECT u.id, 'r:' || r.id || ':' || r.requested_at, 'r:' || r.id || ':' || r.requested_at, 'scan', r.target, NULL, NULL, r.bot_id,
+            json_object('state', 'done'), ?3
+       FROM review_requests r JOIN users u ON u.id = r.user_id AND u.deleted_at IS NULL
+      WHERE r.bot_id = ?1 AND r.target = ?2 AND r.closed IS NULL`,
+  ).bind(botId, target, at);
 
 /** For scans.ts, after a bot reports on its run: tell whoever asked for it that it ended. Once per
  *  request, and again only if it had failed and is now done. */

@@ -189,13 +189,20 @@ test("GitHub rotates its keys: an unknown key id fetches the JWKS again", async 
   assert.equal(jwksFetches, before + 1);
 });
 
-test("a suspended or revoked bot gets no key", async () => {
+test("Unbind ends the workflow's keys, not the bot's own; a suspended bot gets no key", async () => {
   const { t, mod, bot, key } = await setup();
   await act(t, mod, bot, "approve");
   await bind(t, mod, bot);
   const j = (await (await exchange(t, await sign(key, claims()))).json()) as { access_token: string };
+  const own = (await (await act(t, mod, bot, "issue", { name: "own" })).json()) as { access_token: string };
   await act(t, mod, bot, "revoke");
-  assert.equal((await comment(t, { id: bot.id, token: j.access_token })).status, 401, "Revoke key covers workflow keys");
+  assert.equal((await comment(t, { id: bot.id, token: own.access_token })).status, 401);
+  assert.equal((await comment(t, { id: bot.id, token: j.access_token })).status, 201, "Revoke is for its own keys");
+  const own2 = (await (await act(t, mod, bot, "issue", { name: "own 2" })).json()) as { access_token: string };
+  await act(t, mod, bot, "unbind");
+  assert.equal((await comment(t, { id: bot.id, token: j.access_token })).status, 401);
+  assert.equal((await comment(t, { id: bot.id, token: own2.access_token })).status, 201);
+  await bind(t, mod, bot);
   t.d1.run("UPDATE users SET suspended_at = '2026-01-01' WHERE id = ?1", bot.id);
   assert.equal((await exchange(t, await sign(key, claims()))).status, 403);
 });
