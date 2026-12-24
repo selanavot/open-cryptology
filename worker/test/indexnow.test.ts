@@ -142,3 +142,16 @@ test("IndexNow: an endpoint that answers 429 hands over to the next; other refus
     restore();
   }
 });
+
+test("IndexNow: any 2xx answer (Bing has sent 203) counts as accepted", async () => {
+  const { t, asked, answers, restore } = await setup();
+  try {
+    answers["api.indexnow.org"] = 429;
+    answers["www.bing.com"] = 203;
+    const r = await pingIndexNow(t.env);
+    assert.deepEqual(r.text, { sent: 5, status: 203, via: "www.bing.com", first: true });
+    assert.deepEqual(asked, ["api.indexnow.org", "www.bing.com"]);
+  } finally {
+    restore();
+  }
+});
