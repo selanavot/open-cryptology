@@ -51,8 +51,8 @@ async function send(origin: string, key: string, urlList: string[]): Promise<{ s
     for (; ; at++) {
       if (at >= ENDPOINTS.length) throw new Error(`IndexNow: no endpoint took the request (${refused.join("; ")})`);
       const res = await fetch(ENDPOINTS[at], { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body });
-      // 200 OK / 202 Accepted (key check pending).
-      if (res.status === 200 || res.status === 202) {
+      // 200 OK / 202 Accepted (key check pending); Bing has also answered 203. Any 2xx took it.
+      if (res.status >= 200 && res.status < 300) {
         status = res.status;
         break;
       }
