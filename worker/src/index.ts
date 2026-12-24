@@ -3,7 +3,7 @@ import { handleReview, isReviewPath } from "./review";
 import { handleModeration, isModerationPath } from "./moderation";
 import { notifyReview } from "./quarantine";
 import { contactPage, handleContact } from "./contact";
-import { checkHarvestStaleness } from "./staleness";
+import { checkHarvestStaleness, checkTools, noteTool } from "./staleness";
 import { canonicalId, nearestReplica, type Env } from "./db";
 import { html } from "./html";
 import { messagePage } from "./layout";
@@ -429,6 +429,7 @@ export default {
       if (g?.gate.denied && !fromCopy(res) && res.status < 500) res = busy(env, u.pathname, 10);
       const ms = Date.now() - t0;
       const line = logRequest(env, asked, u, res.status, ms, res);
+      ctx.waitUntil(noteTool(env, line).catch((e) => console.error("note tool", e instanceof Error ? e.message : String(e))));
       // Reads logging can wait out an overload (burst.ts), and signed-out views stay within their
       // own small budget (budget.ts): past it, a read isn't recorded.
       if (!shedding())
@@ -558,6 +559,13 @@ export default {
       checkHarvestStaleness(env).then(
         (r) => console.log("harvest staleness", JSON.stringify(r)),
         (e) => console.error("harvest staleness check failed", e instanceof Error ? e.stack : String(e)),
+      ),
+    );
+    // The same for the checks that look for trouble: the hourly site check and the daily agent.
+    ctx.waitUntil(
+      checkTools(env).then(
+        (stopped) => stopped.length && console.log("checks stopped", stopped.join(" ")),
+        (e) => console.error("checks staleness failed", e instanceof Error ? e.stack : String(e)),
       ),
     );
     // Tell search engines (IndexNow) about new and changed paper pages and new text pages.
