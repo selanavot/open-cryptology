@@ -63,7 +63,7 @@ export async function paperPage(
   const scans = await loadScans(env, thread, !withdrawn);
   const title = p.title || `Withdrawn paper ${id}`;
 
-  // ‹ is the newer paper and › the older one, as for the years on the home page (← and → in app.js)
+  // ‹ is the older paper and › the newer one, the way ePrint's numbers run (← and → in app.js)
   const arrow = (dir: "prev" | "next", label: string, n: Neighbor | null) =>
     navArrow(dir, n && { href: `/${n.id}`, label: `${label} (${n.id})`, title: `${n.id}: ${n.title}` });
 
@@ -79,7 +79,7 @@ export async function paperPage(
       <h4>${id}</h4>
       ${dates && html`<time datetime="${p.submitted}" title="${dates}">${day(p.submitted)}</time>`}
       ${p.category && html`<a rel="nofollow" href="/search?${new URLSearchParams({ q: p.category }).toString()}">${categoryBadge(p.category)}</a>`}
-      <div class="paper-nav">${arrow("prev", "Newer paper", beside.newer)}${arrow("next", "Older paper", beside.older)}</div>
+      <div class="paper-nav">${arrow("prev", "Older paper", beside.older)}${arrow("next", "Newer paper", beside.newer)}</div>
     </div>
     ${withdrawn && html`<div class="alert alert-warning withdrawn-notice" role="note">
       <strong>Withdrawn</strong> by the authors on ePrint${p.withdrawn_on ? html` on <time datetime="${p.withdrawn_on}">${day(p.withdrawn_on)}</time>` : ""}.

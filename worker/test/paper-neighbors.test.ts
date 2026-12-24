@@ -6,10 +6,10 @@ import { testWorker } from "./harness";
 const links = (page: string) => {
   const nav = /<div class="paper-nav">([\s\S]*?)<\/div>/.exec(page)![1];
   const href = (cls: string) => new RegExp(`<a class="grid-nav ${cls}" href="([^"]+)"`).exec(nav)?.[1] ?? null;
-  return { newer: href("prev"), older: href("next"), nav };
+  return { older: href("prev"), newer: href("next"), nav };
 };
 
-test("a paper links to the newer and the older one, across years, past papers with no title", async () => {
+test("‹ is the older paper and › the newer one, across years, past papers with no title", async () => {
   const t = await testWorker();
   for (const id of ["2025/999", "2025/1000", "2026/001", "2026/002", "2026/003"]) t.paper(id, ["Ada Lovelace"]);
   t.d1.run("UPDATE papers SET title = '', withdrawn = 1 WHERE id = '2026/002'");
@@ -24,6 +24,6 @@ test("a paper links to the newer and the older one, across years, past papers wi
   // The ends: no link, but the arrow keeps its place.
   const newest = links(await t.text("/2026/003"));
   assert.equal(newest.newer, null);
-  assert.match(newest.nav, /<span class="grid-nav prev off"/);
+  assert.match(newest.nav, /<span class="grid-nav next off"/);
   assert.equal(links(await t.text("/2025/999")).older, null);
 });
