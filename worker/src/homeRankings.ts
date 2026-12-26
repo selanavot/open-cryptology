@@ -1,3 +1,4 @@
+import { coalesced } from "./burst";
 import { citationRanks, RANK_LIMIT, type CitationMode, type CitationRanks } from "./citationRanks";
 import { listCounts } from "./counts";
 import { parseAuthors, type Env } from "./db";
@@ -18,8 +19,9 @@ function href(view: View, shown?: number) {
   return `/${q.size ? "?" + q : ""}#hm-popular`;
 }
 
-async function citedRows(env: Env, ranks: CitationRanks, trend: boolean, shown: number) {
-  const ids = ranks.papers.map((p) => p.id);
+async function citedRows(env: Env, ranks: CitationRanks, trend: boolean, shown: number, limit: number) {
+  const papers = ranks.papers.slice(0, limit);
+  const ids = papers.map((p) => p.id);
   if (!ids.length) return [];
   // Titles, withdrawals and discussion counts can change between weekly snapshots.
   const [meta, counts] = await Promise.all([
@@ -29,7 +31,7 @@ async function citedRows(env: Env, ranks: CitationRanks, trend: boolean, shown: 
   ]);
   const byId = new Map(meta.results.map((p) => [p.id, p]));
   const items: Html[] = [];
-  for (const { id, points } of ranks.papers) {
+  for (const { id, points } of papers) {
     const p = byId.get(id);
     if (!p) continue;
     const totals = points.map(([, total]) => total);
@@ -53,25 +55,46 @@ async function citedRows(env: Env, ranks: CitationRanks, trend: boolean, shown: 
 export async function homeRankings(env: Env, url: URL): Promise<Html> {
   const q = url.searchParams;
   const rank = q.get("rank");
-  let view: View = q.has("days") ? periodOf(url) : rank === "cited" || rank === "year" ? rank : "trending";
+  const view: View = q.has("days") ? periodOf(url) : rank === "cited" || rank === "year" ? rank : "trending";
   const shown = Math.min(RANK_LIMIT, Math.max(STEP, Number.parseInt(q.get("popular") ?? "", 10) || STEP));
+  if (q.get("part") === "rankings") return rankingCard(env, view, shown);
+
+  // Switching tabs or periods should never need a round trip. Only the selected
+  // list includes its hidden rows. Inactive lists load the rest on Show more.
+  const batched = { ...env, DB: coalesced(env.DB) };
+  const views: View[] = ["trending", "cited", "year", ...PERIODS.map(([days]) => days)];
+  const [active, ...others] = await Promise.all([
+    rankingCard(batched, view, shown),
+    ...views.filter((other) => other !== view).map(async (other) => {
+      const card = await rankingCard(batched, other, STEP, true);
+      return card.value && html`<template data-rank-href="${href(other)}">${card}</template>`;
+    }),
+  ]);
+  return active.value ? html`${active}${others}` : active;
+}
+
+async function rankingCard(env: Env, requested: View, shown: number, preview = false): Promise<Html> {
+  let view = requested;
+  // One extra result tells us whether to include the Show more link.
+  const limit = preview ? STEP + 1 : RANK_LIMIT;
   let items: Html[] = [];
   let filters: Html, caption: string, unit: string, empty: string;
   let ranks: CitationRanks | null = null;
   if (typeof view !== "number") {
     try {
       ranks = await citationRanks(env, view);
-      if (ranks) items = await citedRows(env, ranks, view === "trending", shown);
+      if (ranks) items = await citedRows(env, ranks, view === "trending", shown, limit);
     } catch (e) {
       console.error("home citations", e instanceof Error ? e.message : String(e));
       ranks = null;
     }
-    // Keep the old homepage useful until the first rankings have been built.
+    // Never save an unavailable list or the reads fallback as another tab's content.
+    if (!ranks && preview) return html``;
     if (!ranks && view === "trending") view = 1;
   }
   if (typeof view === "number") {
-    const reads = await mostRead(env, view, 0, RANK_LIMIT);
-    if (!reads.count && !q.has("days")) return html``;
+    const reads = await mostRead(env, view, 0, limit);
+    if (!reads.count && requested === "trending") return html``;
     items = reads.papers.map((p, i) => readRow(p, reads.period, { hidden: i >= shown }));
     filters = pills("Period", PERIODS.map(([days, label]) => ({ href: href(days), label, current: days === view })));
     caption = "Full-paper reads";
@@ -105,7 +128,7 @@ export async function homeRankings(env: Env, url: URL): Promise<Html> {
     </div>
     <div class="rank-byline"><span>${caption}</span><span>${unit}</span></div>
     <div class="eprintCardContent">
-      ${items.length ? rows(items) : html`<p class="mt-2">${empty}</p>`}
+      ${items.length ? rows(preview ? items.slice(0, STEP) : items) : html`<p class="mt-2">${empty}</p>`}
       ${items.length > shown && html`<a class="hm-more" href="${href(view, shown + STEP)}" rel="nofollow" data-step="${STEP}">Show more</a>`}
     </div>
   </section>`;

@@ -468,12 +468,15 @@
     });
   }
 
-  // Home rankings are real links. Fetch only the chosen list, and keep each
-  // visited list (including its revealed rows) for the lifetime of this page.
+  // First pages ship as inert templates. Swap them synchronously and keep the
+  // expanded rows and last filter of each tab when switching back.
   function setupHomeRankings() {
     var box = document.querySelector("#hm-popular");
     if (!box || !box.querySelector(".rank-tabs")) return;
     var lists = new Map(), last = new Map(), request = 0;
+    document.querySelectorAll("template[data-rank-href]").forEach(function (t) {
+      lists.set(new URL(t.dataset.rankHref, location.href).href, t);
+    });
     function remember() {
       var current = box.querySelector(".rank-tabs [aria-current]");
       lists.set(current.href, box);
@@ -483,29 +486,32 @@
       });
     }
     remember();
-    async function show(link) {
+    async function show(link, more) {
       var id = ++request, href = link.href, filter = link.closest(".pills");
       var next = lists.get(href);
-      box.setAttribute("aria-busy", "true");
+      var offset = more && box.querySelectorAll("ol.rows > li").length;
       try {
         if (!next) {
+          box.setAttribute("aria-busy", "true");
           var url = new URL(href);
           url.searchParams.set("part", "rankings");
           var response = await fetch(url.pathname + url.search);
           if (!response.ok) throw new Error(response.status);
-          var template = document.createElement("template");
-          template.innerHTML = await response.text();
-          next = template.content.querySelector("#hm-popular");
+          next = document.createElement("template");
+          next.innerHTML = await response.text();
+        }
+        if (id !== request) return;
+        if (next.content) {
+          next = next.content.querySelector("#hm-popular");
           if (!next) throw new Error("Missing ranking");
           next.querySelectorAll(".tex").forEach(texIn);
         }
-        if (id !== request) return;
         box.removeAttribute("aria-busy");
         if (box !== next) box.replaceWith(next);
         box = next;
         remember();
-        history.replaceState(history.state, "", href);
-        var focus = filter && box.querySelector(".pills [aria-current]");
+        if (!more) history.replaceState(history.state, "", href);
+        var focus = more ? box.querySelectorAll("ol.rows > li .result-title")[offset] : filter && box.querySelector(".pills [aria-current]");
         (focus || box.querySelector(".rank-tabs [aria-current]")).focus({ preventScroll: true });
       } catch (err) {
         if (id === request) location.href = href;
@@ -515,8 +521,10 @@
       var a = ev.target.closest && ev.target.closest("#hm-popular a");
       if (!a || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
       if (a.matches(".hm-more")) {
-        ev.preventDefault();
         var hidden = box.querySelectorAll("ol.rows > li[hidden]");
+        if (!hidden.length && !window.fetch) return;
+        ev.preventDefault();
+        if (!hidden.length) return show(a, true);
         var step = Number(a.dataset.step);
         for (var i = 0; i < hidden.length && i < step; i++) hidden[i].hidden = false;
         if (hidden.length <= step) a.remove();

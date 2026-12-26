@@ -19,7 +19,8 @@ async function fixture() {
 }
 
 function ids(s: string, visible = false) {
-  return [...s.matchAll(/<li class="read-row"( hidden)?><div class="row-main"><a class="result-title tex" href="\/([\d/]+)"/g)]
+  const active = s.split("<template data-rank-href=")[0];
+  return [...active.matchAll(/<li class="read-row"( hidden)?><div class="row-main"><a class="result-title tex" href="\/([\d/]+)"/g)]
     .filter((m) => !visible || !m[1]).map((m) => m[2]);
 }
 
@@ -121,12 +122,29 @@ test("citation rankings are bounded, and Show more links preserve the selected r
     t.snapshot(id, end, 1 + n);
   }
   await refreshCitationRanks(t.env, now);
+  // Every tab and filter can open from the initial HTML. Only include the
+  // first ten rows of inactive views, with a regular link for the rest.
+  const home = await t.text("/");
+  const templates = new Map([...home.matchAll(/<template data-rank-href="([^"]+)">([\s\S]*?)<\/template>/g)].map((m) => [m[1], m[2]]));
+  assert.deepEqual([...templates.keys()], ["/?rank=cited#hm-popular", "/?rank=year#hm-popular", "/?days=1#hm-popular", "/?days=7#hm-popular"]);
+  for (const rank of ["cited", "year"]) {
+    const card = templates.get(`/?rank=${rank}#hm-popular`)!;
+    assert.deepEqual(ids(card), ids(home, true));
+    assert.ok(card.includes(`href="/?rank=${rank}&amp;popular=20#hm-popular"`));
+  }
+  assert.match(templates.get("/?days=1#hm-popular")!, /aria-current="page">Day/);
+  assert.match(templates.get("/?days=7#hm-popular")!, /aria-current="page">Week/);
+  const direct = await t.text("/?days=7");
+  assert.match(direct, /<template data-rank-href="\/#hm-popular">/);
+  assert.doesNotMatch(direct, /<template data-rank-href="\/\?days=7#hm-popular">/);
   for (const prefix of ["", "rank=cited&", "rank=year&"]) {
     const list = await t.text("/?" + prefix + "part=rankings");
+    assert.doesNotMatch(list, /data-rank-href/);
     assert.equal(ids(list).length, 50);
     assert.equal(ids(list, true).length, 10);
     assert.ok(list.includes(`href="/?${prefix.replaceAll("&", "&amp;")}popular=20#hm-popular"`));
     assert.equal(ids(await t.text("/?" + prefix + "popular=20"), true).length, 20);
-    assert.doesNotMatch(await t.text("/?" + prefix + "popular=50"), /class="hm-more"/);
+    const full = await t.text("/?" + prefix + "popular=50");
+    assert.doesNotMatch(full.split("<template data-rank-href=")[0], /class="hm-more"/);
   }
 });

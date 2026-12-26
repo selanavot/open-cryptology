@@ -180,6 +180,10 @@ the prebuilt homepage. A failed rebuild leaves the previous lists in place. Unti
 first build, the homepage falls back to the day's reads. Most read otherwise opens on
 the week and still supports `/?days=1` and `/?days=7`.
 
+The homepage includes the first ten papers for each other tab and filter in HTML
+templates. Switching lists needs no request. Show more fetches the remaining rows
+once per list, and the links work without JavaScript.
+
 ## Monthly citation history
 
 When the weekly sync matches an ePrint paper for the first time, it writes a
