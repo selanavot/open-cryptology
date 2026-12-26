@@ -5,13 +5,13 @@ import { HL_CLOSE, HL_OPEN, highlighted, html, stripMarks, type Html } from "./h
 import { apiFulltext, wantsFulltext } from "./fulltext";
 import { RANKED_MAX, rankedSearch, type RankedHit } from "./rank";
 import { listCounts } from "./counts";
-import { paperCounts, pager, pills, row, rows, shortAuthors, type PaperCounts } from "./ui";
-import { card, categoryBadge, hasTex, messagePage, page } from "./layout";
+import { paperCounts, pager, row, rows, shortAuthors, type PaperCounts } from "./ui";
+import { categoryBadge, hasTex, messagePage, page } from "./layout";
 import { missingCard } from "./years";
 import { ogImage, siteOrigin } from "./seo";
 import { manuscriptMatchesJson, searchManuscripts } from "./manuscripts";
 import { nameQuery, peopleRows, searchPeople } from "./people";
-import { mostRead, periodOf, PERIODS, readRow } from "./reads";
+import { homeRankings } from "./homeRankings";
 import { PDF_SOURCES } from "./versions";
 
 export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
@@ -65,27 +65,15 @@ function snippetLine(p: ListItem, hit?: SearchHit | RankedHit): Html | "" {
 
 // ---------------------------------------------------------------------------- home
 
-const POPULAR_STEP = 10;
-const POPULAR_MAX = 50;
-// The homepage opens on the last 24 hours (/popular on the week).
-const POPULAR_PERIOD = 1;
-
 // The letter is Sela's (drafted together on 2026-11-16, rewritten 2026-12-02, trimmed
 // by Sela 2026-12-05, rewritten together 2026-12-12); don't reword it without asking.
 export async function homePage(env: Env, url: URL): Promise<Response> {
-  // most read: ?days=7 for the week, else the last 24 hours
-  const days = periodOf(url, POPULAR_PERIOD);
-  const [{ card: byYear }, popular] = await Promise.all([missingCard(env, url.origin), mostRead(env, days, 0, POPULAR_MAX)]);
-  // ?popular=20 shows 20 (the "Show more" link without JS; with JS, app.js reveals rows in place)
-  const asked = Number.parseInt(url.searchParams.get("popular") ?? "", 10);
-  const shown = Number.isFinite(asked) ? Math.min(POPULAR_MAX, Math.max(POPULAR_STEP, asked)) : POPULAR_STEP;
-  const homeHref = (o: { days?: number; popular?: number }) => {
-    const q = new URLSearchParams();
-    const d = o.days ?? days;
-    if (d !== POPULAR_PERIOD) q.set("days", String(d));
-    if (o.popular) q.set("popular", String(o.popular));
-    return `/${q.size ? `?${q}` : ""}#hm-popular`;
-  };
+  if (url.searchParams.get("part") === "rankings") {
+    return new Response((await homeRankings(env, url)).toString(), {
+      headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", "cache-control": "public, max-age=120" },
+    });
+  }
+  const [{ card: byYear }, popular] = await Promise.all([missingCard(env, url.origin), homeRankings(env, url)]);
   const letter = html`  <article class="home-letter hm-letter">
     <p>Hello cryptographers!</p>
     <p>We believe in open, fast-moving science, in cryptology especially, and that discussion is
@@ -106,9 +94,7 @@ export async function homePage(env: Env, url: URL): Promise<Response> {
   const body = html`<div class="hm">
   <div class="hm-main">
   ${letter}
-  ${(popular.count > 0 || days !== POPULAR_PERIOD) &&
-  card("Most read", html`${popular.papers.length ? rows(popular.papers.map((p, i) => readRow(p, popular.period, { hidden: i >= shown }))) : html`<p class="mt-2">No reads yet.</p>`}
-    ${popular.papers.length > shown && html`<a class="hm-more" href="${homeHref({ popular: shown + POPULAR_STEP })}" rel="nofollow" data-step="${POPULAR_STEP}">Show more</a>`}`, "hm-popular", "hm-popular", pills("Period", PERIODS.map(([d, label]) => ({ href: homeHref({ days: d }), label, current: d === days }))))}
+  ${popular}
   </div>
   <aside class="hm-side">
   <nav class="hm-nav" aria-label="Open Cryptology">

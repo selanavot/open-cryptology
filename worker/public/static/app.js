@@ -468,6 +468,78 @@
     });
   }
 
+  // Home rankings are real links. Fetch only the chosen list, and keep each
+  // visited list (including its revealed rows) for the lifetime of this page.
+  function setupHomeRankings() {
+    var box = document.querySelector("#hm-popular");
+    if (!box || !box.querySelector(".rank-tabs")) return;
+    var lists = new Map(), last = new Map(), request = 0;
+    function remember() {
+      var current = box.querySelector(".rank-tabs [aria-current]");
+      lists.set(current.href, box);
+      last.set(current.dataset.rank, current.href);
+      box.querySelectorAll(".rank-tabs a").forEach(function (a) {
+        if (last.has(a.dataset.rank)) a.href = last.get(a.dataset.rank);
+      });
+    }
+    remember();
+    async function show(link) {
+      var id = ++request, href = link.href, filter = link.closest(".pills");
+      var next = lists.get(href);
+      box.setAttribute("aria-busy", "true");
+      try {
+        if (!next) {
+          var url = new URL(href);
+          url.searchParams.set("part", "rankings");
+          var response = await fetch(url.pathname + url.search);
+          if (!response.ok) throw new Error(response.status);
+          var template = document.createElement("template");
+          template.innerHTML = await response.text();
+          next = template.content.querySelector("#hm-popular");
+          if (!next) throw new Error("Missing ranking");
+          next.querySelectorAll(".tex").forEach(texIn);
+        }
+        if (id !== request) return;
+        box.removeAttribute("aria-busy");
+        if (box !== next) box.replaceWith(next);
+        box = next;
+        remember();
+        history.replaceState(history.state, "", href);
+        var focus = filter && box.querySelector(".pills [aria-current]");
+        (focus || box.querySelector(".rank-tabs [aria-current]")).focus({ preventScroll: true });
+      } catch (err) {
+        if (id === request) location.href = href;
+      }
+    }
+    document.addEventListener("click", function (ev) {
+      var a = ev.target.closest && ev.target.closest("#hm-popular a");
+      if (!a || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
+      if (a.matches(".hm-more")) {
+        ev.preventDefault();
+        var hidden = box.querySelectorAll("ol.rows > li[hidden]");
+        var step = Number(a.dataset.step);
+        for (var i = 0; i < hidden.length && i < step; i++) hidden[i].hidden = false;
+        if (hidden.length <= step) a.remove();
+        if (hidden.length) hidden[0].querySelector("a").focus({ preventScroll: true });
+      } else if (a.closest(".rank-nav") && window.fetch && window.history.replaceState) {
+        ev.preventDefault();
+        show(a);
+      }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || !ev.target.closest || !ev.target.closest(".rank-tabs")) return;
+      var tabs = Array.from(box.querySelectorAll(".rank-tabs a"));
+      var i = tabs.indexOf(ev.target);
+      if (i < 0) return;
+      var next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[ev.key];
+      if (next === undefined) return;
+      ev.preventDefault();
+      var tab = tabs[(next + tabs.length) % tabs.length];
+      tab.focus();
+      tab.click();
+    });
+  }
+
   // Year pages: picking another month (or a page of search results) swaps in that list
   // (?part=papers) instead of reloading the page, so it stays where you are.
   function setupYearPapers() {
@@ -1576,6 +1648,7 @@
   scrollToHash();
   setupGridNav();
   setupYearPapers();
+  setupHomeRankings();
   setupCopy();
   setupUpload();
   setupNavSearch();
@@ -1621,22 +1694,6 @@
     a.textContent = "Add or remove papers";
     more.hidden = false;
   }, function () { /* the search link stays */ });
-})();
-
-// "Show more" under a list with hidden rows (the homepage's popular papers): show the next
-// data-step rows in place instead of loading the link (which shows them without JS).
-(function () {
-  document.querySelectorAll("a.hm-more[data-step]").forEach(function (more) {
-    more.addEventListener("click", function (ev) {
-      var list = more.parentElement.querySelector("ol.rows");
-      if (!list) return;
-      ev.preventDefault();
-      var next = list.querySelectorAll(":scope > li[hidden]");
-      var step = Number(more.getAttribute("data-step")) || 10;
-      for (var i = 0; i < next.length && i < step; i++) next[i].hidden = false;
-      if (next.length <= step) more.remove();
-    });
-  });
 })();
 
 // The ⋯ menus on the "Your papers" page close when you click elsewhere.

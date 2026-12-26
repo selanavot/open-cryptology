@@ -166,6 +166,20 @@ SELECT week, citation_count, s2_id, matched_by, fetched_at
 FROM citation_snapshots WHERE paper_id = '2024/120' ORDER BY week DESC;
 ```
 
+## Homepage rankings
+
+Trending compares the latest week with the week 12 Mondays earlier, covering 13 weekly
+slots. Both endpoints must exist for the same Semantic Scholar ID. Only positive net
+changes qualify. Most cited uses the latest week's totals, either for all ePrint papers
+or for papers posted in the current UTC year. Equal scores sort by ePrint ID.
+
+The hourly Worker job checks the latest week and `citations_last_run`. After a change,
+and once per UTC day to pick up backfills and withdrawals, it saves the top 50 for each
+list and their chart points together in `meta` under `citation_ranks:*`. It then refreshes
+the prebuilt homepage. A failed rebuild leaves the previous lists in place. Until the
+first build, the homepage falls back to the day's reads. Most read otherwise opens on
+the week and still supports `/?days=1` and `/?days=7`.
+
 ## Monthly citation history
 
 When the weekly sync matches an ePrint paper for the first time, it writes a

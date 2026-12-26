@@ -792,10 +792,49 @@ a.hm-primary:visited, a.hm-primary:visited:hover { color: #fff; }
 .hm-item-title::after { content: " \2192"; color: var(--muted); }
 .hm-item:hover .hm-item-title { text-decoration: underline; text-underline-offset: 3px; }
 .hm-item-sub { display: block; color: var(--muted); font-size: .9rem; margin-top: .1rem; }
-.hm-popular { margin-top: 1.5rem; scroll-margin-top: calc(var(--nav-h) + .75rem); } /* Day / Week jump here: keep the title in view */
+.hm-popular { container-type: inline-size; margin-top: 1.5rem; scroll-margin-top: calc(var(--nav-h) + 1.1rem); }
 .hm .eprintCardHeader h3 { font-size: 1.25rem; }
-.hm-popular .eprintCardContent { padding: .75rem .75rem 0; }
-@media (max-width: 575.98px) { .hm-popular .eprintCardContent { padding: .75rem 0 0; } }
+.hm-popular .eprintCardContent { padding: 0 .75rem; }
+.hm-popular[aria-busy] .eprintCardContent { opacity: .65; }
+.rank-nav { display: flex; justify-content: space-between; align-items: center; gap: .65rem 1rem; border-bottom: 1px solid var(--border); }
+.rank-tabs { display: flex; gap: 1.4rem; padding-left: .15rem; }
+.rank-tabs a { padding: .5rem .1rem .65rem; margin-bottom: -1px; border-bottom: 3px solid transparent; font-size: 1.19rem; line-height: 1.3; font-weight: 550; color: var(--link); text-decoration: none; white-space: nowrap; }
+.rank-tabs a:hover { border-color: var(--border); color: var(--link-hover); }
+.rank-tabs a[aria-current] { font-weight: 650; color: var(--text); border-color: var(--nav); }
+.rank-nav .pills { margin: 0 .2rem .15rem 0; }
+.rank-nav .pills a { padding: .25rem .7rem; }
+.rank-times { font-size: .88rem; color: var(--muted); padding-right: .45rem; }
+.rank-byline { display: flex; gap: .3rem; justify-content: space-between; color: var(--muted); font-size: .813rem; line-height: 1.4; padding: .72rem .25rem .6rem; }
+.rank-byline span:last-child { text-align: right; }
+.hm-popular .reads-n { flex: none; font-size: .94rem; }
+.hm-popular .row-main { text-wrap: pretty; overflow-wrap: anywhere; }
+@media (min-width: 576px) {
+  .hm-popular ol.rows > li { column-gap: 1rem; }
+  .hm-popular .reads-n { min-width: 3.4rem; }
+  .hm-popular .reads-chart.spark { margin-left: .6rem; margin-right: .5rem; }
+}
+/* The second homepage column can leave less room here than on a tablet. */
+@container (max-width: 36rem) {
+  .rank-nav { flex-direction: column; align-items: stretch; border-bottom: 0; }
+  .rank-tabs { border-bottom: 1px solid var(--border); gap: 1.3rem; padding-left: 0; }
+  .rank-tabs a { font-size: 1.12rem; }
+  .rank-nav .pills { margin: 0; }
+  .rank-times { padding: .25rem 0; }
+  .rank-byline { padding: .7rem 0 .52rem; font-size: .79rem; }
+}
+@media (max-width: 575.98px) {
+  .hm-popular .eprintCardContent { padding: 0; }
+  .rank-tabs { gap: .25rem; }
+  .rank-tabs a { flex: 1; text-align: center; font-size: clamp(.8rem, 4.1vw, 1.03rem); }
+  .rank-nav .pills { justify-content: center; }
+  .rank-nav .pills a { padding: .45rem .8rem; }
+  .rank-times { text-align: center; }
+  .rank-byline { font-size: clamp(.71rem, 3.1vw, .76rem); }
+  .hm-popular .row-main { padding-bottom: .1rem; }
+}
+@media (max-width: 370px) {
+  .hm-popular .read-row .row-meta { gap: .4rem; }
+}
 .hm-side .eprintCardHeader { margin: 0; padding: .6rem; }
 .hm-side .eprintCardContent { padding: .75rem 0 0; }
 /* 8 year tiles a row, so the years fill whole rows */

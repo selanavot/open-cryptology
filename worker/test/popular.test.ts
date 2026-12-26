@@ -77,9 +77,10 @@ test("people's and agents' reads are counted per address and day; the homepage l
   await countReads(t.env);
   clearRankCache();
   const home = await t.text("/");
-  const popular = home.match(/<section class="eprintCard hm-popular" id="hm-popular">\s*<div class="eprintCardHeader with-beside"><h3>Most read<\/h3>(<nav class="pills"[\s\S]*?<\/nav>)<\/div>([\s\S]*?)<\/section>/)!.slice(1).join("");
-  // Day / Week on the title's line, the day by default (/popular opens on the week)
-  assert.match(popular, /^<nav class="pills" aria-label="Period"><a href="\/#hm-popular" aria-current="page">Day<\/a><a href="\/\?days=7#hm-popular">Week<\/a><\/nav>/);
+  const popular = home.match(/<section class="eprintCard hm-popular"[\s\S]*?<\/section>/)![0];
+  // Before the first citation ranking, the homepage still opens on the day's reads.
+  assert.match(popular, /aria-current="page">Most read<\/a>/);
+  assert.match(popular, /<nav class="pills" aria-label="Period"><a href="\/\?days=1#hm-popular" aria-current="page">Day<\/a><a href="\/\?days=7#hm-popular">Week<\/a><\/nav>/);
   assert.deepEqual([...popular.matchAll(/<a class="result-title tex" href="\/(\d{4}\/\d+)"/g)].map((m) => m[1]), ["2025/200", "2025/100"]);
   assert.match(popular, /<ol class="rows">[\s\S]*<div class="row-sub">Alan Turing<\/div>/);
   assert.match(popular, /<svg class="reads-chart spark"[\s\S]*?<\/svg><span class="reads-n" [^>]*>3<\/span>/);
@@ -101,7 +102,7 @@ test("the homepage shows ten popular papers, then ten more per Show more", async
   const r1 = rowsOf(first);
   assert.equal(r1.length, 25, "all 25 papers are in the page");
   assert.deepEqual(r1.filter((r) => !r.hidden).map((r) => r.id), Array.from({ length: 10 }, (_, i) => `2025/${String(i + 1).padStart(3, "0")}`));
-  assert.match(first, /<a class="hm-more" href="\/\?popular=20#hm-popular" rel="nofollow" data-step="10">Show more<\/a>/);
+  assert.match(first, /<a class="hm-more" href="\/\?days=1&amp;popular=20#hm-popular" rel="nofollow" data-step="10">Show more<\/a>/);
 
   // without JS, the link shows ten more; at the end there is no link
   assert.equal(rowsOf(section(await t.text("/?popular=20"))).filter((r) => !r.hidden).length, 20);

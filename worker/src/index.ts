@@ -32,6 +32,7 @@ import { handlePeople, isPeoplePath } from "./people";
 import { logRequest } from "./reqlog";
 import { prunePaperReads, recordPaperRead } from "./popular";
 import { countReads, popularPage, READS_CRON } from "./reads";
+import { refreshCitationRanks } from "./citationRanks";
 import { syncVectors } from "./dense";
 import { emailUnvouchedLinks, handleAuthors, isAuthorsPath, linkUploaders } from "./authors";
 import { apiEvents } from "./events";
@@ -42,7 +43,7 @@ import { fanOut } from "./notify";
 import { MAIL_CRON, sendDue } from "./notifymail";
 import { busy, coalesced, fromCopy, isOverloaded, MAX_AGE_MS, noteOverload, pageCached, pageKey, shedding } from "./burst";
 import { Budget, credentialKnown, credentialOf, gateEnv, isBudgetDenied, sha256hex, verifyCredential, withoutSession } from "./budget";
-import { kvStore, MINUTE_CRON, MISSING_COUNTS_MS, pdfFacts, refreshAfterWrite, refreshFromEvents, sweep } from "./prebuilt";
+import { kvStore, MINUTE_CRON, MISSING_COUNTS_MS, pdfFacts, refreshAfterWrite, refreshFromEvents, refreshLists, sweep } from "./prebuilt";
 import { paperOf } from "./reqlog";
 
 export { Budget };
@@ -515,6 +516,11 @@ export default {
     }
     // Every hour, just after it ends: count paper reads (reads.ts), so they are never an hour behind.
     if (ctrl.cron === READS_CRON) {
+      ctx.waitUntil(
+        refreshCitationRanks(env)
+          .then(async (changed) => { if (changed) await refreshLists(env, [], origin); })
+          .catch((e) => console.error("citation rankings failed", e instanceof Error ? e.message : String(e))),
+      );
       ctx.waitUntil(
         countReads(env).then(
           (days) => console.log("reads counted", days.join(" ")),
