@@ -294,10 +294,7 @@ export function activityChart(r: Pick<Reads, "ends" | "counts" | "first">, o: Ch
   const before = r.first > 0
     ? `<path class="rc-line rc-before" d="M${x(0).toFixed(1)},${base}H${x(from).toFixed(1)}"/>`
     : "";
-  // List sparklines can cover hundreds of weeks. One tooltip and an endpoint
-  // keep them small, including the single-observation case.
-  const compact = citations && !o.axes;
-  const days = compact ? [] : r.ends.map((end, i) => {
+  const days = r.ends.map((end, i) => {
     if (i < r.first) return "";
     const x0 = Math.max(left, x(i) - step / 2), x1 = Math.min(left + w, x(i) + step / 2);
     const v = r.counts[i];
@@ -324,7 +321,7 @@ export function activityChart(r: Pick<Reads, "ends" | "counts" | "first">, o: Ch
   const paths = citations && n === 1 ? "" : `${before}<path class="rc-area" d="${area}"/>${recent}<path class="rc-line" d="${line}"/>`;
   return html`<svg class="reads-chart${o.axes ? "" : " spark"}${citations && span > 25 ? " rc-dense" : ""}" viewBox="0 0 ${o.width} ${o.height}" width="${o.width}" height="${o.height}" role="img" aria-label="${o.label}">${raw(
     `${axes}${paths}${days.join("")}`,
-  )}${compact && html`<title>${o.label}</title><circle cx="${x(n - 1).toFixed(1)}" cy="${y(r.counts[n - 1]).toFixed(1)}" r="1.8" fill="var(--link)"/>`}</svg>`;
+  )}</svg>`;
 }
 
 /** The paper page's block: all its reads and the last 7 × 24 hours', keyed to the chart's light and
@@ -392,16 +389,10 @@ export function readRow(p: ReadPaper, days: number, o: { hidden?: boolean } = {}
   const when = days === 1 ? "last 24 h" : `last ${days} days`;
   // the AI/people split is over the wave's windows: say it only when those are the period's
   const ai = p.reads.total && p.reads.ends.length <= days ? ` · ${split(p.reads)}` : "";
-  const chart = readsChart(p.reads, { width: 96, height: 24, label: `Reads per 24 hours of ${p.id}` });
-  return metricRow(p, chart, fmtInt(p.n), `${fmtInt(p.n)} full-paper read${p.n === 1 ? "" : "s"}, ${when}${ai}`, o);
-}
-
-/** Shared by read and citation rankings. */
-export function metricRow(p: Pick<ReadPaper, "id" | "title" | "authors" | "counts">, chart: Html, value: string, label: string, o: { hidden?: boolean }): Html {
   return row(
     html`<a class="result-title tex" href="/${p.id}">${p.title}</a>`,
     p.authors.length ? shortAuthors(p.authors) : "",
-    html`<a class="paperlink" href="/${p.id}">${p.id}</a>${chart}<span class="reads-n" title="${label}">${value}</span>`,
+    html`<a class="paperlink" href="/${p.id}">${p.id}</a>${readsChart(p.reads, { width: 96, height: 24, label: `Reads per 24 hours of ${p.id}` })}<span class="reads-n" title="${fmtInt(p.n)} full-paper read${p.n === 1 ? "" : "s"}, ${when}${ai}">${fmtInt(p.n)}</span>`,
     { ...o, corner: paperCounts(p.id, p.counts), cls: "read-row" },
   );
 }
@@ -410,7 +401,7 @@ const PER_PAGE = 20;
 // In 24-hour windows. Reads were first recorded on Nov 27, 2026: add Month (30) and longer once there is that much.
 export const PERIODS: Array<[number, string]> = [[1, "Day"], [7, "Week"]];
 export const DEFAULT_PERIOD = 7;
-/** The period ?days= asks for, else `fallback`. */
+/** The period ?days= asks for, else `fallback`: the week on /popular, the day on the homepage. */
 export function periodOf(url: URL, fallback = DEFAULT_PERIOD): number {
   const asked = Number(url.searchParams.get("days"));
   return PERIODS.some(([d]) => d === asked) ? asked : fallback;
