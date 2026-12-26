@@ -125,7 +125,7 @@ test("citation rankings are bounded, and Show more links preserve the selected r
     const list = await t.text("/?" + prefix + "part=rankings");
     assert.equal(ids(list).length, 50);
     assert.equal(ids(list, true).length, 10);
-    assert.ok(list.includes(`href="/?${prefix.replace("&", "&amp;")}popular=20#hm-popular"`));
+    assert.ok(list.includes(`href="/?${prefix.replaceAll("&", "&amp;")}popular=20#hm-popular"`));
     assert.equal(ids(await t.text("/?" + prefix + "popular=20"), true).length, 20);
     assert.doesNotMatch(await t.text("/?" + prefix + "popular=50"), /class="hm-more"/);
   }
