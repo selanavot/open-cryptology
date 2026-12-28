@@ -3,6 +3,7 @@
 // (/api/fulltext, and fulltext: terms in /api/search) and the text of a paper as Markdown
 // (/YYYY/NNN.md, optionally ?page=N). The text is machine-generated, for search; the PDF is the
 // source of truth, and every response says so.
+import { isOverloaded } from "./burst";
 import { canonicalId, commentStats, getPaper, parseAuthors, type Env, type Paper } from "./db";
 import { commentInfo, commentsFrontMatter, commentsLine, commentsNote, countJson, setCommentHeaders } from "./commentinfo";
 import { HL_CLOSE, HL_OPEN, html, stripMarks } from "./html";
@@ -78,10 +79,14 @@ export interface TextDoc {
   extracted_at: string;
 }
 
+/** For the text's own pages: a busy database throws (a 503 to retry), never "no text". */
+async function readTextDoc(env: Env, id: string): Promise<TextDoc | null> {
+  return env.TEXT ? env.TEXT.prepare("SELECT * FROM docs WHERE paper_id = ?1").bind(id).first<TextDoc>() : null;
+}
+
 export async function textDoc(env: Env, id: string): Promise<TextDoc | null> {
-  if (!env.TEXT) return null;
   try {
-    return await env.TEXT.prepare("SELECT * FROM docs WHERE paper_id = ?1").bind(id).first<TextDoc>();
+    return await readTextDoc(env, id);
   } catch {
     return null; // the text database is optional: a paper page must never fail because of it
   }
@@ -238,6 +243,8 @@ export async function apiFulltext(env: Env, url: URL, q: string, bareIsText: boo
   try {
     res = await searchText(env.TEXT, tq, after);
   } catch (e) {
+    if (isOverloaded(e)) throw e; // a 503 to retry (index.ts)
+    console.error("full-text search failed", q, (e as Error).message);
     return json({ query: q, error: `Full-text search failed: ${(e as Error).message}`, total: 0, results: [] }, 500, "no-store");
   }
   const ids = [...new Set(res.hits.map((h) => h.id))];
@@ -354,7 +361,7 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
   const origin = url.origin;
   const p = await getPaper(env, id);
   if (!p) return plain(404, (await unlisted(env, origin, year, num, id)).message, "public, max-age=60");
-  const doc = await textDoc(env, id);
+  const doc = await readTextDoc(env, id);
   if (!doc) {
     return plain(
       404,
@@ -367,7 +374,7 @@ export async function serveText(env: Env, url: URL, year: number, num: number): 
 
 /** /<id>.md of a manuscript (manuscripts.ts). */
 export async function manuscriptMarkdown(env: Env, url: URL, t: TextOf): Promise<Response> {
-  const doc = await textDoc(env, t.id);
+  const doc = await readTextDoc(env, t.id);
   return doc ? markdown(env, url, t, doc) : plain(404, `We have no text for this manuscript yet. The PDF: ${url.origin}/${t.id}.pdf`, "public, max-age=60");
 }
 
@@ -442,7 +449,7 @@ export async function serveTextPage(env: Env, url: URL, year: number, num: numbe
         ? html`<p>This paper isn’t in the mirror. New ePrint papers show up here within a few hours.</p>${agentUploadLine(url.origin, id)}`
         : html`<p>This paper isn’t in the mirror.</p>`,
     );
-  const doc = await textDoc(env, id);
+  const doc = await readTextDoc(env, id);
   if (!doc) {
     return messagePage(
       env,
@@ -459,7 +466,7 @@ export async function serveTextPage(env: Env, url: URL, year: number, num: numbe
 
 /** /<id>/text of a manuscript (manuscripts.ts). */
 export async function manuscriptTextPage(env: Env, url: URL, t: TextOf): Promise<Response> {
-  const doc = await textDoc(env, t.id);
+  const doc = await readTextDoc(env, t.id);
   if (doc) return textPage(env, url, t, doc);
   return messagePage(env, 404, "No text yet", html`<p>We have no text for this manuscript yet. Read <a href="/${t.id}.pdf">the PDF</a>.</p>`, { cache: "public, max-age=60" });
 }

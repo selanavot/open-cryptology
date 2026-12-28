@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeD1, TEXT_SCHEMA, testWorker } from "./harness";
+import { resetShedding } from "../src/burst";
 import { decodeRowid, pageRowid, parseTextQuery } from "../src/fulltext";
 
 const SHA = "a".repeat(64);
@@ -91,6 +92,44 @@ test("fulltext: in /api/search goes to full text; mixed with other terms it says
   assert.deepEqual([r.results[0].id, r.results[0].page], ["2019/114", 3]);
   const bad = await t.get("/api/search?q=" + encodeURIComponent('fulltext:"weak" ECDSA'));
   assert.equal(bad.status, 400);
+});
+
+test("a busy text database: search answers 503 with retry-after; another failure stays a 500", async () => {
+  const t = await setup();
+  const text = t.env.TEXT!;
+  const failWith = (m: string) =>
+    (t.env.TEXT = { prepare: (sql: string) => text.prepare(sql), batch: async () => { throw new Error(m); } } as unknown as D1Database);
+  try {
+    failWith("D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.");
+    for (const p of ["/api/fulltext?q=attack", "/api/search?q=fulltext:attack"]) {
+      const r = await t.get(p);
+      assert.equal(r.status, 503, p);
+      assert.equal(r.headers.get("retry-after"), "30", p);
+      assert.equal(((await r.json()) as { error: string }).error, "busy", p);
+    }
+    failWith("D1_ERROR: no such table: pages_fts");
+    const r = await t.get("/api/fulltext?q=attack");
+    assert.equal(r.status, 500);
+    assert.match(((await r.json()) as { error: string }).error, /no such table/);
+  } finally {
+    resetShedding();
+  }
+});
+
+test("a busy text database: a paper's text answers 503, never \"no text\"; the paper itself still loads", async () => {
+  const t = await setup();
+  t.env.TEXT = { prepare: () => { throw new Error("D1_ERROR: D1 DB is overloaded."); } } as unknown as D1Database;
+  try {
+    assert.equal((await t.get("/api/papers/2019/114")).status, 200);
+    for (const p of ["/2019/114.md", "/2019/114/text"]) {
+      const r = await t.get(p);
+      assert.equal(r.status, 503, p);
+      assert.equal(r.headers.get("retry-after"), "30", p);
+      resetShedding();
+    }
+  } finally {
+    resetShedding();
+  }
 });
 
 test("/YYYY/NNN.md: front matter, a page or all, empty pages kept", async () => {
