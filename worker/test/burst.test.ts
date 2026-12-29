@@ -306,6 +306,30 @@ test("D1 overloaded: any page answers 503 with retry-after, not 500, and reads l
   assert.ok(!shedding());
 });
 
+test("D1 overloaded: the APIs that answer their own errors, and search, say busy too; other failures stay a 500", async () => {
+  const t = await testWorker();
+  t.paper("2026/100", ["Ada Lovelace"]);
+  const { db, failWith } = counted(t.d1);
+  t.env.DB = db;
+  const bearer = { authorization: "Bearer oct_test" };
+  try {
+    for (const [p, headers] of [["/api/papers/2026/100/comments", {}], ["/api/me", bearer], ["/api/search?q=lattice", {}], ["/search?q=lattice", {}]] as const) {
+      resetShedding();
+      failWith(OVERLOAD);
+      const r = await t.get(p, undefined, headers);
+      assert.equal(r.status, 503, p);
+      assert.equal(r.headers.get("retry-after"), "30", p);
+      if (p.startsWith("/api/")) assert.equal(((await r.json()) as { error: string }).error, "busy", p);
+    }
+    failWith("D1_ERROR: no such table: comments");
+    const r = await t.get("/api/papers/2026/100/comments");
+    assert.equal(r.status, 500);
+    assert.equal(((await r.json()) as { error: string }).error, "server_error");
+  } finally {
+    resetShedding();
+  }
+});
+
 test("an overloaded D1 in a cached page with a copy: the copy", async () => {
   resetShedding();
   const { cache } = fakeCache();

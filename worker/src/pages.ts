@@ -1,3 +1,4 @@
+import { isOverloaded } from "./burst";
 import { commentStats, homeData, parseAuthors, search, toFtsQuery, unknownOperator, type Env, type ListItem, type SearchHit } from "./db";
 import { countJson } from "./commentinfo";
 import { INLINE, matchesHaveTex, matchesJson, matchesSection, tryComments } from "./commentsearch";
@@ -224,6 +225,7 @@ export async function runSearch(env: Env, sp: SearchParams) {
     const r = await search(env, fts, sp.page, PER_PAGE, sp.sort);
     return { fts, total: r.total, totalAllTerms: null, hits: r.hits as (SearchHit | RankedHit)[], error: null, timing: "" };
   } catch (e) {
+    if (isOverloaded(e)) throw e; // a 503 to retry (index.ts), not a fault in the query
     console.warn("search failed", fts, String(e));
     return { ...none, error: "Could not run that search." };
   }

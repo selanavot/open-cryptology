@@ -48,6 +48,7 @@
 // the HTML but hidden, and app.js reveals them from the oc_login cookie and /api/me.
 import type { Env } from "./db";
 import { canonicalId } from "./db";
+import { isOverloaded } from "./burst";
 import { html, raw, safeUrl, type Html } from "./html";
 import { pager } from "./ui";
 import { avatar } from "./account";
@@ -1082,7 +1083,7 @@ export async function handleComments(req: Request, env: Env, url: URL): Promise<
   try {
     return isApi ? await api(req, env, url) : await form(req, env, path);
   } catch (e) {
-    if (!isApi) throw e;
+    if (!isApi || isOverloaded(e)) throw e; // overloaded: a 503 to retry (index.ts)
     console.error("comments API", path, e);
     return err(500, "server_error", "Something went wrong on our side. Try again in a minute; if it keeps happening, tell the person.");
   }

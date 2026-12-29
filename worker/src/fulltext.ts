@@ -508,12 +508,8 @@ ${pages.map(
 /** Ids of the papers and manuscripts that have a text page worth indexing, with when the text was extracted. */
 export async function textPageIds(env: Env): Promise<{ id: string; mod: string | null }[]> {
   if (!env.TEXT) return [];
-  let docs: { paper_id: string; extracted_at: string | null }[];
-  try {
-    docs = (await env.TEXT.prepare("SELECT paper_id, extracted_at FROM docs").all<{ paper_id: string; extracted_at: string | null }>()).results ?? [];
-  } catch {
-    return []; // the text database is optional
-  }
+  // A failure throws: an empty list would be kept as the sitemap.
+  const docs = (await env.TEXT.prepare("SELECT paper_id, extracted_at FROM docs").all<{ paper_id: string; extracted_at: string | null }>()).results ?? [];
   const skip = await env.DB.prepare("SELECT id FROM papers WHERE withdrawn <> 0 UNION ALL SELECT id FROM manuscripts WHERE withdrawn_at IS NOT NULL OR removed_at IS NOT NULL").all<{ id: string }>();
   const out = new Set((skip.results ?? []).map((r) => r.id));
   return docs

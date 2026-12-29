@@ -7,6 +7,7 @@
 // stored, and it's minted when the agent collects it. A token can post and read manuscripts, and
 // post and edit comments (comments.ts), as that person, nothing else: it can't change the account
 // or remove anything.
+import { isOverloaded } from "./burst";
 import { rememberCredential } from "./budget";
 import type { Env } from "./db";
 import { html, type Html } from "./html";
@@ -264,7 +265,8 @@ export async function handleAgentApi(req: Request, env: Env, url: URL): Promise<
   try {
     return await routeAgentApi(req, env, url);
   } catch (e) {
-    if (url.pathname === "/connect") throw e; // a page: the site's usual error page
+    // A page gets the site's usual error page; an overloaded database, a 503 to retry (index.ts).
+    if (url.pathname === "/connect" || isOverloaded(e)) throw e;
     console.error("agent API", url.pathname, e);
     return err(500, "server_error", "Something went wrong on our side. Try again in a minute; if it keeps happening, tell the person.");
   }

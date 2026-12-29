@@ -121,7 +121,7 @@ test("a busy text database: a paper's text answers 503, never \"no text\"; the p
   t.env.TEXT = { prepare: () => { throw new Error("D1_ERROR: D1 DB is overloaded."); } } as unknown as D1Database;
   try {
     assert.equal((await t.get("/api/papers/2019/114")).status, 200);
-    for (const p of ["/2019/114.md", "/2019/114/text"]) {
+    for (const p of ["/2019/114.md", "/2019/114/text", "/sitemap-text.xml"]) {
       const r = await t.get(p);
       assert.equal(r.status, 503, p);
       assert.equal(r.headers.get("retry-after"), "30", p);
