@@ -111,7 +111,7 @@ await section("Pages people didn't get (4xx on GET, browsers only)", async () =>
 
 await section("Logging in: visitors who pressed the button, and who came back from the provider", async () => {
   const rows = await sql(`SELECT ${AGO}, blob3 AS path, double1 AS status, blob7 AS ip, blob13 AS ua, COUNT() AS n FROM ${T}
-    WHERE ${WEEK} AND ((blob5 = 'POST' AND blob3 IN ('/auth/github', '/auth/google', '/auth/orcid')) OR (blob3 IN ('/auth/github/callback', '/auth/google/callback', '/auth/orcid/callback')))
+    WHERE ${WEEK} AND blob1 != 'site' AND ((blob5 = 'POST' AND blob3 IN ('/auth/github', '/auth/google', '/auth/orcid')) OR (blob3 IN ('/auth/github/callback', '/auth/google/callback', '/auth/orcid/callback')))
     GROUP BY ago, path, status, ip, ua LIMIT 5000`);
   const browser = (ua) => (/iPhone|iPad/.test(ua) ? "iPhone/iPad" : /Android/.test(ua) ? "Android" : /Firefox/.test(ua) ? "Firefox" : /Chrome/.test(ua) ? "Chrome/Edge" : /Safari/.test(ua) ? "Safari" : "other");
   const by = new Map();

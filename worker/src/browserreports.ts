@@ -93,8 +93,9 @@ export async function handleBrowserReport(req: Request, env: Env, url: URL): Pro
     return done(400);
   }
   const r = readReport(body, url.origin);
-  // Crawlers run old or odd browsers in which our scripts fail for reasons people never meet.
-  if (!r || clientOf(requestLine(req, url, 204, 0)).client === "crawler") return done();
+  // Crawlers run old or odd browsers in which our scripts fail for reasons people never meet. Our own
+  // site check (sitecheck/) says itself what it met.
+  if (!r || ["crawler", "site"].includes(clientOf(requestLine(req, url, 204, 0)).client)) return done();
   const at = new Date();
   await env.DB.prepare(
     `INSERT INTO browser_reports (problem, visitor, at, page, browser, detail)

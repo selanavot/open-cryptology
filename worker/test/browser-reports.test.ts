@@ -93,6 +93,7 @@ test("only what can be ours is kept", async () => {
 test("crawlers, junk and oversized bodies leave nothing", async () => {
   const t = await testWorker();
   assert.equal((await post(t, csp({}), "192.0.2.1", "Mozilla/5.0 (compatible; examplebot/1.0)")).status, 204);
+  assert.equal((await post(t, csp({}), "192.0.2.1", `${IPHONE} open-cryptology-browser-check/1.0`)).status, 204); // our own check
   assert.equal((await post(t, "not json")).status, 400);
   assert.equal((await post(t, "x".repeat(20_000))).status, 413);
   assert.equal((await t.get("/api/browser-report")).status, 405);
