@@ -129,6 +129,13 @@ test("only signed-out views without an action's result share a copy; tracking pa
   assert.equal(pageKey(new Request("https://opencryptology.org/2026/1", { method: "POST" }), u("/2026/1")), null);
 });
 
+test("a path starting with a double slash still gets a key on our own host", () => {
+  const u = (p: string) => new URL(`https://opencryptology.org${p}`);
+  const req = new Request("https://opencryptology.org/");
+  assert.equal(pageKey(req, u("//")), "https://opencryptology.org//");
+  assert.equal(pageKey(req, u("//example.com/x")), "https://opencryptology.org//example.com/x");
+});
+
 test("the copy is served for a minute, made again after, and kept for when D1 is overloaded", async () => {
   resetShedding();
   const { cache, m } = fakeCache();

@@ -189,7 +189,8 @@ export const signedIn = (req: Request): boolean => SESSION_RE.test(req.headers.g
 export function pageKey(req: Request, url: URL, params: string[] = PAGE_PARAMS): string | null {
   if ((req.method !== "GET" && req.method !== "HEAD") || signedIn(req)) return null;
   if (ACTION_PARAMS.some((p) => url.searchParams.has(p))) return null;
-  const k = new URL(url.pathname, url.origin);
+  // Not new URL(pathname, origin): a path starting "//" would read as a host (or throw for "//").
+  const k = new URL(url.origin + url.pathname);
   for (const p of params) {
     const v = url.searchParams.get(p);
     if (v !== null) k.searchParams.set(p, v);
