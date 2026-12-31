@@ -175,9 +175,9 @@ const CC = "x-oc-cache-control";
 
 /** Query parameters a page shows a result of an action for (uploads, comments, bot runs): never cached. */
 const ACTION_PARAMS = ["upload", "comment", "scan", "bot"];
-/** Parameters that change a paper page (the discussion's pages); any others don't, and are left
+/** Parameters that change a paper page (the discussion and reference lists); any others are left
  *  out of the cache key, so ?utm_source=chatgpt.com shares the plain page's copy. */
-export const PAGE_PARAMS = ["page", "show", "thread"];
+export const PAGE_PARAMS = ["page", "show", "thread", "links", "links_page"];
 
 const SESSION_RE = /(?:^|;\s*)__Host-oc_session=/;
 

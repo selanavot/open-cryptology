@@ -190,8 +190,8 @@ test("a table that should be in the dump and isn't fails the export", async (t) 
   await assert.rejects(exportDump(join(dir, "dump.sql"), []), /the dump lacks tables: reads/);
 });
 
-test("only the citation counts are skipped, and db/schema.sql still has that table", () => {
-  assert.deepEqual(SKIP_ROWS, ["citation_snapshots"]);
+test("only rebuildable citation data is skipped, and db/schema.sql still has those tables", () => {
+  assert.deepEqual(SKIP_ROWS, ["citation_snapshots", "reference_sources", "paper_references"]);
   const schema = readFileSync(join(dirname(DUMP), "..", "..", "db", "schema.sql"), "utf8");
   for (const name of SKIP_ROWS) assert.ok(schema.includes(`CREATE TABLE IF NOT EXISTS ${name} (`));
 });

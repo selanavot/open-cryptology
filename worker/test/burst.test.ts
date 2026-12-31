@@ -124,6 +124,7 @@ test("only signed-out views without an action's result share a copy; tracking pa
   const get = (h: Record<string, string> = {}) => new Request("https://opencryptology.org/2026/1", { headers: h });
   assert.equal(pageKey(get(), u("/2026/1?utm_source=chatgpt.com")), "https://opencryptology.org/2026/1");
   assert.equal(pageKey(get(), u("/2026/1?show=issues&page=2&x=1")), "https://opencryptology.org/2026/1?page=2&show=issues");
+  assert.equal(pageKey(get(), u("/2026/1?links=cited-by&links_page=2")), "https://opencryptology.org/2026/1?links=cited-by&links_page=2");
   assert.equal(pageKey(get({ cookie: "a=1; __Host-oc_session=abc" }), u("/2026/1")), null);
   for (const q of ["upload=live", "comment=empty", "scan=asked&bot=b"]) assert.equal(pageKey(get(), u(`/2026/1?${q}`)), null, q);
   assert.equal(pageKey(new Request("https://opencryptology.org/2026/1", { method: "POST" }), u("/2026/1")), null);

@@ -131,7 +131,7 @@ export function check(dumpPath, dbPath) {
 
 /** Tables whose rows stay out of the backup; it keeps the empty table. Every other table is backed
  *  up, one added later too. Only for data that can be had again: docs/BACKUP.md says how. */
-export const SKIP_ROWS = ["citation_snapshots"];
+export const SKIP_ROWS = ["citation_snapshots", "reference_sources", "paper_references"];
 
 async function api(path, body) {
   const { CLOUDFLARE_API_TOKEN: token, CF_ACCOUNT_ID: account, D1_DATABASE_ID: database } = process.env;

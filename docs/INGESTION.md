@@ -102,6 +102,36 @@ each paper matched to ePrint by title and authors, then by the script's `MATCHES
 `data/venues-unmatched.txt` lists what is left). Run it by hand when proceedings appear, and now and
 then to pick up papers posted to ePrint later (`--local` for the dev database).
 
+## Internal paper references
+
+On an ePrint paper, **Cited by** lists other ePrint papers here that cite it.
+**References** follows the same links in reverse. Both counts are distinct papers.
+The charts still use [Semantic Scholar totals](#weekly-citation-counts), which cover a different corpus.
+
+`pipeline/references.py` reads the existing TEXT database and writes matched pairs to
+`paper_references` in DB. It looks for a References or Bibliography heading, then ePrint
+URLs or an unambiguous normalized title with nearby author names. It skips short titles
+and self-links. Missing PDFs, extraction errors and renamed papers leave gaps, and a
+mention can be mistaken for a citation. No PDFs are downloaded.
+
+1. Apply the additive statements to DB before deploying. Extract them with
+   `sed -n '/^-- Internal paper references/,/^-- End paper references/p' db/schema.sql`.
+2. Try `python3 -I pipeline/references.py --limit 50 --dry-run` with populated local DB and TEXT
+   bindings. Omit `--dry-run` to save. The **Paper references** workflow does the same on
+   production with `--remote`, using the same credentials as **Paper text**.
+3. Run the workflow with `dry_run` unchecked to backfill, newest first. Each completed batch
+   replaces its source papers' links and records their PDF hashes and extraction times in
+   `reference_sources`, even for empty lists. Repeat until the log shows no papers due.
+   Set repository variable `INDEX_REFERENCES=true` to process up to 1,000 sources daily at
+   04:27 UTC. New and changed texts take priority. After 90 days the job revisits older
+   bibliographies to pick up later deposits and changed titles.
+
+To spot-check a pair, get a row with
+`SELECT citing_id, cited_id FROM paper_references LIMIT 1`. Open
+`/<citing_id>?links=references` and `/<cited_id>?links=cited-by`. The tabs appear only
+when a paper has a visible match in either direction. The Worker filters out withdrawn
+papers and links from superseded PDFs. Previously cached pages can still show older lists.
+
 ## Weekly citation counts
 
 The **Semantic Scholar citations** workflow (`.github/workflows/citations.yml`) runs

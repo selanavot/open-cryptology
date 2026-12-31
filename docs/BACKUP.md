@@ -45,6 +45,8 @@ All of this can be had again, or isn't worth keeping:
   The job can recover verified observations back to May 2022 while Semantic Scholar offers
   the releases. The weekly job's exact observations from 2026-12-21 onward cannot be
   reconstructed from releases made on different days or missing some papers.
+- **Internal references** (`paper_references` and `reference_sources`). After restoring the text
+  database, rerun the [bibliography indexer](INGESTION.md#internal-paper-references).
 - **The text database** (`open-cryptology-text-2`): run the "Paper text" workflow with `bulk: yes`
   (`.github/workflows/text.yml`).
 - **Search vectors** (Vectorize index `open-cryptology-papers`): the hourly cron embeds every paper

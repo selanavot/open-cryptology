@@ -1,0 +1,40 @@
+name: Paper references
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Maximum number of source papers"
+        default: "1000"
+        required: true
+      dry_run:
+        description: "Match bibliographies without writing"
+        type: boolean
+        default: true
+  schedule:
+    - cron: "27 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-references
+  cancel-in-progress: false
+
+jobs:
+  index:
+    if: github.event_name == 'workflow_dispatch' || vars.INDEX_REFERENCES == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Match ePrint references
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TEXT_DATABASE_ID: 4172e375-2b70-4cf3-8512-8ef96ea7e7cc
+          LIMIT: ${{ inputs.limit || '1000' }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=(--remote --limit "$LIMIT")
+          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+          python3 -I pipeline/references.py "${args[@]}"

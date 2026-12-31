@@ -1,5 +1,6 @@
 import { paperReads, readsJson } from "./reads";
 import { paperCitations } from "./citations";
+import { paperLinks } from "./references";
 import { publications } from "./venues";
 import { pendingDuplicate, queueForReview } from "./quarantine";
 import { publishUpload } from "./publish";
@@ -44,7 +45,7 @@ export async function paperPage(
   const parts = Promise.all([
     getVersions(env, id), loadThread(env, id), paperReads(env, id), linkedPositions(env, id),
     commentStats(env, [id]), paperCitations(env, id, true), publications(env, id),
-    getNeighbors(env, year, num),
+    getNeighbors(env, year, num), paperLinks(env, id, url),
   ]);
   parts.catch(() => {}); // awaited below; not left unhandled if getPaper fails first
   const p = await getPaper(env, id);
@@ -59,7 +60,7 @@ export async function paperPage(
   const authors = parseAuthors(p.authors);
   const affs = parseAffiliations(p.affiliations);
   const pdfHref = p.pdf_key ? `/${id}.pdf` : null;
-  const [[versions, thread, reads, linked, counts, citations, published, beside], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
+  const [[versions, thread, reads, linked, counts, citations, published, beside, links], doc] = await Promise.all([parts, pdfHref ? textDoc(env, id) : null]);
   const scans = await loadScans(env, thread, !withdrawn);
   const title = p.title || `Withdrawn paper ${id}`;
 
@@ -92,6 +93,7 @@ export async function paperPage(
     ${pdfHref && !outdated ? uploadNotice(url.searchParams.get("upload")) : ""}
     ${(!pdfHref || outdated) && uploadForm(env, p, orig, uploadNotice(url.searchParams.get("upload")))}`,
     abstract: p.abstract,
+    paperLinks: withdrawn ? null : links,
     pdfHref,
     note: outdated && html`<p class="meta-note"><a href="#upload">PDF may be outdated</a></p>`,
     versions: versionsList(id, versions),
@@ -112,7 +114,8 @@ export async function paperPage(
     title: `${id}: ${title}${withdrawn ? " (withdrawn)" : ""}`,
     description,
     body,
-    katex: hasTex(p.title, p.abstract) || threadHasTex(thread),
+    katex: hasTex(p.title, p.abstract) || links?.katex || threadHasTex(thread),
+    noindex: !!links?.list,
     texPreview: true,
     original: orig,
     originalLabel: `View paper ${id} on the original ePrint`,
