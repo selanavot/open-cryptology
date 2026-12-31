@@ -26,6 +26,15 @@
     document.querySelectorAll(".tex").forEach(texIn);
   }
 
+  // A score link from Overview lands on the explanation, including on Back/Forward.
+  function revealMatch() {
+    if (!location.hash.startsWith("#match-")) return;
+    var match = document.getElementById(location.hash.slice(1));
+    if (match && match.matches("details.related-detail")) match.open = true;
+  }
+  revealMatch();
+  window.addEventListener("hashchange", revealMatch);
+
   // Copy-to-clipboard buttons: <button data-copy="elementId">.
   function setupCopy() {
     document.querySelectorAll("[data-copy]").forEach(function (btn) {
