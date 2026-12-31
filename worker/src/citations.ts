@@ -14,11 +14,11 @@ interface Snapshot {
 const WEEK_MS = 7 * DAY_MS;
 const observation = (s: Snapshot) => ({ week: s.week, fetched_at: s.fetched_at, total: s.citation_count });
 
-/** Keep the API's consecutive weeks bounded. Only the paper page needs the full history. */
-export async function paperCitations(env: Env, id: string, includeHistory = false) {
+/** Only the paper page needs the full history and the ID for external links. */
+export async function paperCitations(env: Env, id: string, forPage = false) {
   try {
     const { results } = await env.DB.prepare(
-      "SELECT s2_id, week, fetched_at, citation_count FROM citation_snapshots WHERE paper_id = ?1 ORDER BY week DESC" + (includeHistory ? "" : " LIMIT 13"),
+      "SELECT s2_id, week, fetched_at, citation_count FROM citation_snapshots WHERE paper_id = ?1 ORDER BY week DESC" + (forPage ? "" : " LIMIT 13"),
     ).bind(id).all<Snapshot>();
     const latest = results[0];
     if (!latest) return null;
@@ -31,7 +31,8 @@ export async function paperCitations(env: Env, id: string, includeHistory = fals
     return {
       source: "Semantic Scholar", url, citing_papers_url: `${url}#citing-papers`,
       total: latest.citation_count, fetched_at: latest.fetched_at, weekly: weekly.reverse(),
-      ...(includeHistory && results.length > weekly.length
+      ...(forPage ? { s2_id: latest.s2_id } : {}),
+      ...(forPage && results.length > weekly.length
         ? { history: results.filter((r) => r.s2_id === latest.s2_id).reverse().map(observation) }
         : {}),
     };

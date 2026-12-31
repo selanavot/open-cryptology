@@ -45,6 +45,22 @@ test("the paper page leaves out zero citations, while the API tells zero from un
   assert.doesNotMatch(await t.text(`/${id}`), /Semantic Scholar/);
 });
 
+test("Connected Papers links use the latest valid match even with zero citations", async () => {
+  const t = await testWorker();
+  t.paper(id, ["Ada"]);
+  t.d1.run("UPDATE papers SET title = 'A / B: a #test?'");
+  const page = () => t.text(`/${id}`);
+  assert.doesNotMatch(await page(), /connectedpapers/);
+  add(t, "2026-12-07", 0);
+  assert.ok((await page()).includes(`href="https://www.connectedpapers.com/main/${sid}/A-B-a-test/graph" target="_blank" rel="noopener noreferrer"`));
+  assert.ok(!("s2_id" in (await metadata(t)).citations!));
+  t.d1.run("UPDATE papers SET withdrawn = 1");
+  assert.doesNotMatch(await page(), /connectedpapers/);
+  t.d1.run("UPDATE papers SET withdrawn = 0");
+  add(t, "2026-12-14", 2, "invalid");
+  assert.doesNotMatch(await page(), /connectedpapers/);
+});
+
 test("one citation snapshot shows a dated point without a change or trend", async () => {
   const t = await testWorker();
   t.paper(id, ["Ada"]);
