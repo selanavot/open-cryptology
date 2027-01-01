@@ -15,6 +15,8 @@ export interface RecordBody {
   /** Above the abstract: number, title, authors and any notices. */
   head: Val;
   abstract: string | null;
+  /** The selected citation list replaces just the abstract. */
+  paperLinks?: { tabs: Html; list?: Html } | null;
   pdfHref: string | null;
   /** The side column, under PDF and Follow: a note, the versions, the reads chart, small links. */
   note?: Val;
@@ -32,8 +34,9 @@ export function recordBody(r: RecordBody): Html {
   return html`<div class="paper-row">
   <div class="paper-main">
     ${r.head}
-    <h5 class="mt-3">Abstract</h5>
-    <div class="paper-abstract cm-body tex">${r.abstract || "No abstract available."}</div>
+    ${r.paperLinks?.tabs}
+    ${r.paperLinks?.list ?? html`<h5 class="mt-3">Abstract</h5>
+    <div class="paper-abstract cm-body tex">${r.abstract || "No abstract available."}</div>`}
   </div>
   <div id="metadata" class="paper-meta">
     <div class="meta-top">
