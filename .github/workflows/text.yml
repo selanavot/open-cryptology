@@ -102,7 +102,7 @@ jobs:
           fi
       - name: Upload SQL
         if: inputs.bulk == 'yes'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: text-sql-${{ matrix.shard }}
           path: text-${{ matrix.shard }}.sql.gz
